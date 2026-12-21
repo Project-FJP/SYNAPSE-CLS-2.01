@@ -159,11 +159,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
     engine.initialize(hydrate=True)
 
+    vault_target = paths.vault_dir if args.vault_dir.strip() or os.environ.get("SYNAPSE_VAULT_DIR", "").strip() else None
+
     if args.mode == "mcp":
         from synapse_cls.mcp.server import create_mcp_server
 
         try:
-            mcp_server = create_mcp_server(engine)
+            mcp_server = create_mcp_server(engine, vault_dir=vault_target)
             mcp_server.run()
         finally:
             engine.close()
@@ -174,7 +176,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from synapse_cls.api.app import create_app
 
-    vault_target = paths.vault_dir if args.vault_dir.strip() or os.environ.get("SYNAPSE_VAULT_DIR", "").strip() else None
     app = create_app(
         engine,
         require_auth=require_auth,

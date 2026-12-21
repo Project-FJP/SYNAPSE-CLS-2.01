@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "synapse-cls-memory": {
+      "command": "python",
+      "args": ["-m", "synapse_cls", "--mode", "mcp"],
+      "env": {
+        "SYNAPSE_DB_PATH": "/absolute/path/to/synapse.db",
+        "SYNAPSE_VAULT_DIR": "",
+        "SYNAPSE_MCP_AGENT_ID": ""
+      }
+    }
+  }
+}

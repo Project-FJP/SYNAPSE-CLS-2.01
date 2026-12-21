@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/core/settingsValidator.test.ts src/core/windowManager.test.ts src/engine/synapseEngine.test.ts src/engine/setupGenerator.test.ts src/utils/cognitiveSeed.test.ts src/server/osBridge.test.ts",
+    "test": "tsx --test src/core/settingsValidator.test.ts src/core/windowManager.test.ts src/engine/apiClient.test.ts src/engine/synapseEngine.test.ts src/engine/setupGenerator.test.ts src/utils/cognitiveSeed.test.ts src/server/osBridge.test.ts",
     "package:python": "python3 scripts/package_synapse_cls.py --verify"
   },
   "dependencies": {

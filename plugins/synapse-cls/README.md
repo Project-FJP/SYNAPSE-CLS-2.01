@@ -1,21 +1,62 @@
-# SYNAPSE-CLS Memory Plugin
+# SYNAPSE-CLS Memory Plugin (`synapse-cls-memory`)
 
-Continual hybrid memory plugin connecting AI coding agents to `synapse_cls` v5.0 via FastMCP over stdio.
+Continual hybrid memory plugin connecting Antigravity and compatible MCP hosts to `synapse_cls` v5.0 via FastMCP over stdio.
 
 ## Prerequisites
 
-- Python 3.12+ with `synapse-cls[api,mcp]` installed (in `<repo>/.venv`, `~/.local/share/synapse-cls-app/.venv`, or global PATH)
-- Node.js 20+ (used by the portable stdio launcher `launch_mcp.mjs` to auto-resolve `.env`, `~`, and platform-specific `.venv` paths)
+- Python 3.12+ with `synapse-cls[api,mcp]` installed (in `<repo>/.venv`, `~/.local/share/synapse-cls-app/.venv`, or global `PATH`)
+- Node.js 20+ (optional, for the portable stdio launcher `launch_mcp.mjs` that auto-resolves `.env`, `~`, and OS-specific `.venv` paths)
+
+## Install into Antigravity (`~/.gemini/config/plugins/synapse-cls/`)
+
+### Automated (cross-platform)
+
+```bash
+node plugins/synapse-cls/scripts/install_plugin.mjs
+# Optional explicit overrides:
+node plugins/synapse-cls/scripts/install_plugin.mjs \
+  --db-path ~/.local/share/synapse-cls/synapse.db \
+  --python-bin /path/to/.venv/bin/python
+```
+
+This copies the plugin bundle into `~/.gemini/config/plugins/synapse-cls/` and rewrites `mcp_config.json` with the absolute launcher path, `SYNAPSE_REPO_ROOT`, and your optional `SYNAPSE_DB_PATH` / `SYNAPSE_PYTHON_BIN`.
+
+### Manual direct-Python setup (without Node.js)
+
+Copy `plugins/synapse-cls/mcp_config.template.json` to `mcp_config.json`, replace `python` with your `.venv` interpreter path (e.g. `.venv/bin/python` or `.venv\Scripts\python.exe`), and set `SYNAPSE_DB_PATH`:
+
+```json
+{
+  "mcpServers": {
+    "synapse-cls-memory": {
+      "command": "/absolute/path/to/.venv/bin/python",
+      "args": ["-m", "synapse_cls", "--mode", "mcp"],
+      "env": {
+        "SYNAPSE_DB_PATH": "/absolute/path/to/synapse.db"
+      }
+    }
+  }
+}
+```
 
 ## Configuration
 
-The launcher loads `~/.config/synapse-cls/.env` without overriding explicit environment variables, expands `~` for `SYNAPSE_*` path variables, and verifies `import synapse_cls, mcp` before starting `python -m synapse_cls --mode mcp`.
+The launcher loads `~/.config/synapse-cls/.env` without overriding explicit environment variables, expands leading `~` for `SYNAPSE_*` path variables, checks `SYNAPSE_REPO_ROOT`, and verifies `import synapse_cls, mcp` before starting `python -m synapse_cls --mode mcp`.
 
-Override the Python executable explicitly with `SYNAPSE_PYTHON_BIN=/path/to/python`.
-Override privileged MCP tool identity with `SYNAPSE_MCP_AGENT_ID=system_admin` (only in trusted local setups).
+- `SYNAPSE_DB_PATH`: SQLite WAL database path (empty string keeps `.env` / XDG default `~/.local/share/synapse-cls/synapse.db`).
+- `SYNAPSE_PYTHON_BIN`: Optional explicit path to Python interpreter with `synapse_cls` and `mcp` installed.
+- `SYNAPSE_MCP_AGENT_ID`: Optional privileged identity for admin tools like `set_quantum_config` (trusted local setups only).
+- `SYNAPSE_VAULT_DIR`: Optional Obsidian vault root for `sync_obsidian_vault`.
 
-## Included Skills
+## Included Rules, Skills & Resources
 
-- `synapse-memory-workflow` — Session briefing, recall-first retrieval, and structured memory writes.
-- `synapse-conflict-and-hypothesis-review` — Human-in-the-loop triage for open contradictions and REM hypotheses.
-- `synapse-ops-and-vault` — Sleep consolidation, Obsidian vault sync, audit log inspection, and portable MCP launcher.
+- **Rules**: `rules/AGENTS.md` (plain Markdown, no frontmatter — always active when plugin is enabled).
+- **Skills**:
+  - `synapse-memory` — Complete practical guide (session start briefing, episode tagging, multi-hop reasoning, trust governance, safe unlearning).
+  - `synapse-memory-workflow` — Concise recall-first workflow + `references/predicates-and-trust.md`.
+  - `synapse-conflict-and-hypothesis-review` — Human-in-the-loop triage for open contradictions and REM hypotheses.
+  - `synapse-ops-and-vault` — Sleep consolidation, Obsidian vault sync, audit log inspection, and portable MCP launcher.
+- **MCP Resources**:
+  - `synapse://context/briefing` (`text/markdown`)
+  - `synapse://context/health` (`application/json`)
+  - `ui://synapse-cls/inspector.html` (`text/html;profile=mcp-app`) — read-only side-pane memory inspector.

@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, RotateCcw, Save } from 'lucide-react';
-import { getBackendApiToken, setBackendApiToken } from '../../engine/apiClient';
+import { PlugZap, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import {
+  classifyBackendError,
+  getBackendApiToken,
+  probeBackendHealth,
+  setBackendApiToken,
+} from '../../engine/apiClient';
 import {
   DEFAULT_OBSERVATORY_SETTINGS,
   validateObservatorySettings,
 } from '../../core/settingsValidator';
 import type { HostAdapterMode, ObservatorySettings } from '../../core/types';
+import { TermHint } from '../TermHint';
 
 interface SettingsWindowProps {
   settings: ObservatorySettings;
@@ -24,10 +30,40 @@ export function SettingsWindow({
   const [apiTokenInput, setApiTokenInput] = useState<string>(() => getBackendApiToken());
   const [errors, setErrors] = useState<Partial<Record<keyof ObservatorySettings, string>>>({});
   const [statusBanner, setStatusBanner] = useState<{ text: string; ok: boolean } | null>(null);
+  const [testingConnection, setTestingConnection] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  async function handleTestConnection() {
+    const validation = validateObservatorySettings(draft);
+    if (validation.errors.backendUrl) {
+      setErrors((prev) => ({ ...prev, backendUrl: validation.errors.backendUrl }));
+      setStatusBanner({ text: validation.errors.backendUrl, ok: false });
+      return;
+    }
+    setTestingConnection(true);
+    try {
+      const probe = await probeBackendHealth(validation.normalized.backendUrl, apiTokenInput);
+      const authNote = probe.authEnabled ? 'Bearer-Auth aktiv' : 'keine Auth erforderlich';
+      setStatusBanner({
+        text: `Verbunden (${probe.latencyMs} ms) · Backend: ${probe.semanticBackend ?? 'python'} · ${authNote}`,
+        ok: true,
+      });
+    } catch (err) {
+      const diag = classifyBackendError(err);
+      const prefix =
+        diag.errorKind === 'auth'
+          ? 'Auth-Fehler (401/403)'
+          : diag.errorKind === 'unreachable'
+            ? 'Backend nicht erreichbar'
+            : 'HTTP-Fehler';
+      setStatusBanner({ text: `${prefix}: ${diag.errorMessage}`, ok: false });
+    } finally {
+      setTestingConnection(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -147,9 +183,20 @@ export function SettingsWindow({
             placeholder="Optional – nur erforderlich, wenn die Python-API mit --require-auth läuft"
             className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
           />
-          <span className="text-[11px] text-on-surface-variant">
-            Wird aus Sicherheitsgründen nicht in localStorage oder auf der Festplatte gespeichert.
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className="text-[11px] text-on-surface-variant">
+              Wird aus Sicherheitsgründen nicht in localStorage oder auf der Festplatte gespeichert.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleTestConnection()}
+              disabled={testingConnection}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-surface-container-low border border-outline-variant text-[11px] font-medium text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer"
+            >
+              <PlugZap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+              <span>{testingConnection ? 'Prüfe...' : 'Verbindung testen'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Refresh Interval */}
@@ -196,8 +243,12 @@ export function SettingsWindow({
 
         {/* Pruning Threshold */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-prune-threshold" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-prune-threshold" className="text-[12px] font-medium text-on-surface flex items-center">
             Retention-Pruning-Schwelle (0.05 – 0.60)
+            <TermHint
+              term="Retention-Schwelle"
+              explanation="Was bewirkt das? Niedrig bewertete Episoden unterhalb dieses Schwellenwerts werden bei 'Sicher bereinigen' als Löschkandidaten vorgeschlagen."
+            />
           </label>
           <input
             id="setting-prune-threshold"
@@ -218,8 +269,9 @@ export function SettingsWindow({
 
         {/* Max Pruning Error */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-max-error" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-max-error" className="text-[12px] font-medium text-on-surface flex items-center">
             Circuit-Breaker Fehlerlimit (0.01 – 0.15)
+            <TermHint term="4-%-Circuit-Breaker" />
           </label>
           <input
             id="setting-max-error"
@@ -240,8 +292,12 @@ export function SettingsWindow({
 
         {/* WM Capacity */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-wm-cap" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-wm-cap" className="text-[12px] font-medium text-on-surface flex items-center">
             Working-Memory-Kapazität (4 – 64 Slots)
+            <TermHint
+              term="Working Memory"
+              explanation="Was bewirkt das? Begrenzt die Anzahl gleichzeitig aktiver Kurzzeit-Slots im Arbeitsgedächtnis, bevor ältere Inhalte verdrängt oder konsolidiert werden."
+            />
           </label>
           <input
             id="setting-wm-cap"

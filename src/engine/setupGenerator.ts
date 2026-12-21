@@ -37,7 +37,7 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'plugin',
     fileName: 'plugins/synapse-cls/plugin.json',
-    summaryDe: 'Antigravity-Plugin-Bundle mit portablem Launcher, Rules & 3 Skills',
+    summaryDe: 'Antigravity-Plugin-Bundle (synapse-cls-memory) mit Launcher, Rules & Skills',
     ready: true,
   },
   {
@@ -239,11 +239,12 @@ export function buildAntigravityPluginConfig(
   return JSON.stringify(
     {
       mcpServers: {
-        'synapse-cls': {
+        'synapse-cls-memory': {
           command: 'node',
           args: [launcherPath],
           env: {
             SYNAPSE_DB_PATH: dbPath,
+            SYNAPSE_PYTHON_BIN: '',
           },
         },
       },

@@ -85,14 +85,21 @@ test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP to
   assert.ok(CORE_MCP_TOOLS.some((t) => t.name === 'sync_obsidian_vault'));
 
   const ag = JSON.parse(buildAntigravityPluginConfig('windows', 'C:/dev/SYNAPSE')) as {
-    mcpServers: { 'synapse-cls': { command: string; args: string[]; env: { SYNAPSE_DB_PATH: string } } };
+    mcpServers: {
+      'synapse-cls-memory': {
+        command: string;
+        args: string[];
+        env: { SYNAPSE_DB_PATH: string; SYNAPSE_PYTHON_BIN: string };
+      };
+    };
   };
-  assert.equal(ag.mcpServers['synapse-cls'].command, 'node');
-  assert.match(ag.mcpServers['synapse-cls'].args[0], /launch_mcp\.mjs$/);
+  assert.equal(ag.mcpServers['synapse-cls-memory'].command, 'node');
+  assert.match(ag.mcpServers['synapse-cls-memory'].args[0], /launch_mcp\.mjs$/);
   assert.equal(
-    ag.mcpServers['synapse-cls'].env.SYNAPSE_DB_PATH,
+    ag.mcpServers['synapse-cls-memory'].env.SYNAPSE_DB_PATH,
     '%USERPROFILE%\\.local\\share\\synapse-cls\\synapse.db'
   );
+  assert.equal(ag.mcpServers['synapse-cls-memory'].env.SYNAPSE_PYTHON_BIN, '');
 
   const quickstart = buildVenvQuickstartCommands('linux');
   assert.match(quickstart, /pip install -e "\.\/synapse_cls\[api,mcp\]"/);

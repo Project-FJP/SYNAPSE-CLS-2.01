@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   createOsBridge,
   expandHomePath,
+  getProcessPreflightError,
   resolvePythonRuntime,
   resolveUnifiedSynapseEnv,
 } from './osBridge.ts';
@@ -213,4 +214,47 @@ test('OS Bridge marks one-shot profiles as completed on exit code 0', async () =
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fs.rm(tmpData, { recursive: true, force: true });
   }
+});
+
+test('OS Bridge preflight check returns actionable hints for missing Python or packages', () => {
+  const noPython = getProcessPreflightError('synapse-api-server', {
+    available: false,
+    command: 'python3',
+    baseArgs: [],
+    bin: null,
+    version: null,
+    modules: { synapse_cls: false, fastapi: false, mcp: false },
+  });
+  assert.ok(noPython && noPython.includes('pip install -e "./synapse_cls[api,mcp]"'));
+
+  const missingFastApi = getProcessPreflightError('synapse-api-server', {
+    available: true,
+    command: '/venv/bin/python',
+    baseArgs: [],
+    bin: '/venv/bin/python',
+    version: 'Python 3.12.4',
+    modules: { synapse_cls: true, fastapi: false, mcp: false },
+  });
+  assert.ok(missingFastApi && missingFastApi.includes('fastapi'));
+
+  const ready = getProcessPreflightError('synapse-api-server', {
+    available: true,
+    command: '/venv/bin/python',
+    baseArgs: [],
+    bin: '/venv/bin/python',
+    version: 'Python 3.12.4',
+    modules: { synapse_cls: true, fastapi: true, mcp: true },
+  });
+  assert.equal(ready, null);
+
+  // Simulator profiles do not require Python pre-flight checks
+  const simCheck = getProcessPreflightError('synapse-memory-worker', {
+    available: false,
+    command: 'python3',
+    baseArgs: [],
+    bin: null,
+    version: null,
+    modules: { synapse_cls: false, fastapi: false, mcp: false },
+  });
+  assert.equal(simCheck, null);
 });

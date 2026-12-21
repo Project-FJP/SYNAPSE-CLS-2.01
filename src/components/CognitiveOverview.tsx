@@ -10,9 +10,10 @@ import { TermHint } from './TermHint';
 interface CognitiveOverviewProps {
   state: SynapseObservatoryState;
   isLive?: boolean;
+  onOpenSimulator?: () => void;
 }
 
-export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewProps) {
+export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: CognitiveOverviewProps) {
   const [selectedNode, setSelectedNode] = useState<GraphNodeId>('hippocampal');
   const inspector = GRAPH_NODE_INSPECTOR[selectedNode];
 
@@ -50,7 +51,7 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
           <header className="flex items-center justify-between gap-2">
             <h2 className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant flex items-center">
               Arbeitsgedächtnis (Working Memory)
-              <TermHint term="SDR" />
+              <TermHint term="SDR-Sparsity" />
             </h2>
             <span className="font-mono text-[11px] text-primary tabular-nums">{wmPct}%</span>
           </header>
@@ -77,7 +78,7 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
           <header className="flex items-center justify-between gap-2">
             <h2 className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant flex items-center">
               Hippocampus-Index (CA3)
-              <TermHint term="CA3" />
+              <TermHint term="CA3-Attraktor" />
             </h2>
             <span className="font-mono text-[11px] text-verified">{isLive ? 'Live' : 'Demo'}</span>
           </header>
@@ -112,22 +113,23 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
           </div>
         </article>
 
-        {/* KPI 4: Active Conflicts / Quarantined */}
+      {/* Active Conflicts / Quarantined */}
         <article className="h-full bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-col justify-between gap-3">
           <header className="flex items-center justify-between gap-2">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant whitespace-nowrap">
-              Active Conflicts / Quarantined
+            <h2 className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant whitespace-nowrap flex items-center">
+              Konflikte &amp; Quarantäne
+              <TermHint term="MarginGuard" />
             </h2>
           </header>
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <p className="font-mono text-[22px] font-semibold leading-7 tracking-[-0.02em] text-probable tabular-nums">
                 {state.conflictCount}{' '}
-                <span className="font-sans text-[12px] font-normal text-on-surface-variant">flagged traces</span>
+                <span className="font-sans text-[12px] font-normal text-on-surface-variant">markierte Traces</span>
               </p>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-probable-container border border-probable text-on-probable-container shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-probable shrink-0" aria-hidden="true" />
-                <span className="font-mono text-[11px]">QUARANTINED</span>
+                <span className="font-mono text-[11px]">QUARANTÄNE</span>
               </span>
             </div>
             <p className="font-mono text-[11px] text-quarantined tabular-nums">{state.conflictDetail}</p>
@@ -136,24 +138,24 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
       </section>
 
       {/* Main 2-Column Workspace (7 / 5 cols on xl) */}
-      <section aria-label="Live Memory Architecture and Telemetry" className="grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1 items-stretch">
+      <section aria-label="Speicherarchitektur und Telemetrie" className="grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1 items-stretch">
         {/* Left Column: Dual-Memory Architecture & Live Flow */}
         <article className="xl:col-span-7 bg-surface-container-low border border-outline-variant rounded-[8px] p-5 flex flex-col justify-between gap-4">
           <header className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
               <h2 className="text-[14px] font-semibold leading-5 tracking-[-0.01em] text-on-surface">
-                Dual-Memory Architecture &amp; Live Flow
+                Dual-Speicher-Architektur &amp; Datenfluss
               </h2>
               <p className="text-[12px] text-on-surface-variant">
-                Click any cognitive subsystem node to inspect sparse-bit activation and flow rate.
+                Wähle ein Subsystem aus, um Bit-Dichte, Durchsatz und Latenz zu prüfen.
               </p>
             </div>
             <div className="flex items-center gap-4">
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-primary">
-                <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" /> Fast Encoding
+                <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" /> Schnelle Aufnahme
               </span>
               <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-verified">
-                <span className="w-2 h-2 rounded-full bg-verified" aria-hidden="true" /> Consolidation
+                <span className="w-2 h-2 rounded-full bg-verified" aria-hidden="true" /> Konsolidierung
               </span>
             </div>
           </header>
@@ -309,12 +311,15 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
           {/* Node Inspector Bar */}
           <footer className="bg-surface border border-outline-variant rounded-[8px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="font-mono text-[11px] text-primary shrink-0">SELECTED</span>
+              <span className="font-mono text-[11px] text-primary shrink-0">AUSGEWÄHLT</span>
               <span className="text-[14px] font-semibold text-on-surface truncate">{inspector.name}</span>
             </div>
             <div className="flex flex-wrap items-center gap-4 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] text-on-surface-variant">Sparsity:</span>
+              <div className="flex items-center gap-1">
+                <span className="text-[12px] text-on-surface-variant flex items-center">
+                  Sparsity
+                  <TermHint term="SDR-Sparsity" />:
+                </span>
                 <span className="font-mono text-[11px] text-on-surface tabular-nums">{inspector.sparsity}</span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -322,7 +327,7 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
                 <span className="font-mono text-[11px] text-primary tabular-nums">{inspector.rate}</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-[12px] text-on-surface-variant">Latency:</span>
+                <span className="text-[12px] text-on-surface-variant">Latenz:</span>
                 <span className="font-mono text-[11px] text-verified tabular-nums">{inspector.latency}</span>
               </div>
             </div>
@@ -385,10 +390,13 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
             {/* Sparkline */}
             <div className="pt-3 border-t border-outline-variant flex flex-col gap-1">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] text-on-surface-variant">Prediction Error (30m)</span>
+                <span className="text-[12px] text-on-surface-variant flex items-center">
+                  Prädiktionsfehler (30m)
+                  <TermHint term="RPE" />
+                </span>
                 <span className="font-mono text-[11px] text-primary tabular-nums">{rmse.toFixed(3)} RMSE</span>
               </div>
-              <svg viewBox="0 0 360 54" className="w-full h-14 overflow-visible" role="img" aria-label="Prediction Error sparkline">
+              <svg viewBox="0 0 360 54" className="w-full h-14 overflow-visible" role="img" aria-label="Verlauf des Prädiktionsfehlers">
                 <defs>
                   <linearGradient id="spark-fill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.25" />
@@ -409,7 +417,7 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
               <div className="flex items-center justify-between">
                 <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">-30m</span>
                 <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">-15m</span>
-                <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">Now</span>
+                <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">Jetzt</span>
               </div>
             </div>
           </article>
@@ -418,7 +426,7 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
           <article className="flex-1 bg-surface-container-low border border-outline-variant rounded-[8px] p-5 flex flex-col gap-3">
             <header className="flex items-center justify-between gap-2">
               <h2 className="text-[14px] font-semibold leading-5 tracking-[-0.01em] text-on-surface">
-                Recent Episodic Encodings
+                Neueste episodische Einträge
               </h2>
               <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
                 STREAM · {state.episodes.length}
@@ -426,9 +434,20 @@ export function CognitiveOverview({ state, isLive = false }: CognitiveOverviewPr
             </header>
 
             {state.episodes.length === 0 ? (
-              <p className="py-6 text-center text-[12px] text-on-surface-variant">
-                No episodic traces currently stored. Encode a trace in Trace Simulator.
-              </p>
+              <div className="py-6 flex flex-col items-center gap-2.5 text-center">
+                <p className="text-[12px] text-on-surface-variant">
+                  Noch keine episodischen Traces gespeichert. Lege die erste Episode im Trace-Simulator an.
+                </p>
+                {onOpenSimulator && (
+                  <button
+                    type="button"
+                    onClick={onOpenSimulator}
+                    className="px-3 py-1.5 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium hover:bg-on-primary-container cursor-pointer"
+                  >
+                    Trace-Simulator öffnen
+                  </button>
+                )}
+              </div>
             ) : (
               <ul className="flex flex-col divide-y divide-outline-variant">
                 {state.episodes.slice(0, 6).map((ep) => {

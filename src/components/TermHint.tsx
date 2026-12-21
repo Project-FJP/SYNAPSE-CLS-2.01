@@ -14,9 +14,19 @@ export const SYNAPSE_GLOSSARY: GlossaryEntry[] = [
     detail: 'Binäre, dünn besetzte Bit-Vektoren (z. B. 8.192 Bits, ~2 % aktiv). Ähnliche Begriffe teilen sich überlappende Bits, was fehlertolerante Suche und schnelle Vergleiche ermöglicht.',
   },
   {
+    term: 'SDR-Sparsity',
+    short: 'Bit-Dichte der Codierung',
+    detail: 'Was bewirkt das? Der Anteil aktiver Bits (typisch ~2 %). Niedrige Dichte verhindert Verwechslungen und senkt den Speicherbedarf, zu niedrige Dichte verringert die Fehlertoleranz.',
+  },
+  {
     term: 'CA3',
     short: 'Hippocampus-Mustervervollständigung',
     detail: 'Assoziatives Gedächtnisnetzwerk, das aus unvollständigen Hinweisen (Partial Cues) die zugehörige gespeicherte Episode wiederherstellt.',
+  },
+  {
+    term: 'CA3-Attraktor',
+    short: 'Stabile Abruf-Konvergenz',
+    detail: 'Was bewirkt das? Bei verrauschten oder unvollständigen Suchanfragen zieht das CA3-Netz den Zustand iterativ in die nächstgelegene gelernte Erinnerung statt Zufallstreffer zu liefern.',
   },
   {
     term: 'Dentate Gyrus',
@@ -26,12 +36,17 @@ export const SYNAPSE_GLOSSARY: GlossaryEntry[] = [
   {
     term: 'ACh-Gate',
     short: 'Acetylcholin-Modus-Schalter',
-    detail: 'Steuert die Balance zwischen Neuaufnahme (Encoding, hoher ACh-Wert) und Abruf/Stabilisierung bestehenden Wissens (Retrieval, niedriger ACh-Wert).',
+    detail: 'Was bewirkt das? Steuert die Balance zwischen Neuaufnahme (Encoding, hoher ACh-Wert) und Abruf/Stabilisierung bestehenden Wissens (Retrieval, niedriger ACh-Wert).',
   },
   {
     term: 'MarginGuard',
     short: 'Abruf-Sicherheitsabstand',
-    detail: 'Prüft, ob der beste Treffer deutlich vor dem zweitbesten liegt. Bei zu kleinem Abstand wird die Antwort als unsicher markiert statt zu raten.',
+    detail: 'Was bewirkt das? Prüft, ob der beste Treffer deutlich vor dem zweitbesten liegt. Bei zu kleinem Abstand wird die Antwort als unsicher markiert statt zu raten.',
+  },
+  {
+    term: 'RPE',
+    short: 'Reward Prediction Error',
+    detail: 'Was bewirkt das? Differenz zwischen erwartetem und tatsächlichem Ergebnis. Hohe Abweichungen markieren wichtige Ereignisse für bevorzugtes Lernen und Schlaf-Replay.',
   },
   {
     term: 'Phasor',
@@ -51,7 +66,7 @@ export const SYNAPSE_GLOSSARY: GlossaryEntry[] = [
   {
     term: '4-%-Circuit-Breaker',
     short: 'Pruning-Notbremse',
-    detail: 'Verwirft Bereinigungsläufe (Safe Pruning) automatisch und stellt den vorherigen Snapshot wieder her, sobald der Recall-Fehler um mehr als 4 % steigt.',
+    detail: 'Was bewirkt das? Verwirft Bereinigungsläufe (Safe Pruning) automatisch und stellt den vorherigen Snapshot wieder her, sobald der Recall-Fehler um mehr als den eingestellten Grenzwert steigt.',
   },
   {
     term: 'TOON',

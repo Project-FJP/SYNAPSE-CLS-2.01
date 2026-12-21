@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import os
 from collections.abc import Callable
@@ -133,6 +134,81 @@ def _safe_mcp_call(fn: Callable[[], _T]) -> _T | dict[str, str]:
         return _structured_error(exc)
     except Exception as exc:
         return _structured_error(exc)
+
+
+def _safe_mcp_text(fn: Callable[[], str]) -> str:
+    try:
+        return fn()
+    except Exception as exc:
+        err = _structured_error(exc)
+        return f"ERROR [{err['code']}]: {err['error']}\nHint: {err['hint']}"
+
+
+def render_inspector_html(tools: SynapseMCPTools) -> str:
+    """Render a self-contained, read-only HTML memory inspector for MCP-App side-pane hosts."""
+    health = tools.get_health_snapshot()
+    conflicts = tools.list_open_conflicts(limit=8)
+    hypotheses = tools.list_hypotheses(status="hypothesis", limit=8)
+    briefing = tools.get_agent_briefing(max_chars=1800)
+
+    def _esc(value: Any) -> str:
+        return html.escape(str(value), quote=True)
+
+    conflict_rows = "".join(
+        f"<li><strong>{_esc(c.get('conflict_id', ''))}</strong> "
+        f"<span class='muted'>({_esc(c.get('conflict_reason', 'conflict'))})</span><br/>"
+        f"<span class='muted'>existing:</span> {_esc(c.get('existing_target_id', '-'))} "
+        f"&middot; <span class='muted'>new:</span> {_esc(c.get('new_episode_id', '-'))}</li>"
+        for c in conflicts
+    ) or "<li class='muted'>No open conflicts.</li>"
+
+    hypothesis_rows = "".join(
+        f"<li><strong>{_esc(h.get('subject', ''))}</strong> "
+        f"{_esc(h.get('predicate', ''))} "
+        f"<strong>{_esc(h.get('object', ''))}</strong> "
+        f"<span class='muted'>({float(h.get('confidence', 0.0)):.2f} &middot; {_esc(h.get('triple_id', ''))})</span></li>"
+        for h in hypotheses
+    ) or "<li class='muted'>No pending hypotheses.</li>"
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SYNAPSE-CLS Memory Inspector</title>
+  <style>
+    :root {{ color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; }}
+    body {{ margin: 0; padding: 16px; background: #0B0F17; color: #F1F5F9; font-size: 13px; line-height: 1.45; }}
+    h1 {{ font-size: 15px; margin: 0 0 4px; color: #ACEDFF; }}
+    h2 {{ font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #94A3B8; margin: 16px 0 6px; }}
+    .badge {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #003824; color: #6FFBBE; margin-bottom: 10px; }}
+    .grid {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }}
+    .card {{ background: #141B29; border: 1px solid #1E293B; border-radius: 8px; padding: 10px; }}
+    .val {{ font-family: ui-monospace, monospace; font-size: 18px; color: #06B6D4; font-weight: 600; }}
+    .muted {{ color: #94A3B8; }}
+    ul {{ margin: 0; padding-left: 16px; }}
+    li {{ margin-bottom: 6px; }}
+    pre {{ background: #101622; border: 1px solid #1E293B; border-radius: 8px; padding: 10px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; font-size: 11px; max-height: 260px; overflow: auto; }}
+  </style>
+</head>
+<body>
+  <h1>SYNAPSE-CLS Memory Inspector</h1>
+  <div class="badge">READ-ONLY &middot; v{_esc(health['version'])} &middot; {_esc(health['preset'])}</div>
+  <div class="grid">
+    <div class="card"><div class="muted">Active Episodes</div><div class="val">{_esc(health['episodes_active'])}</div></div>
+    <div class="card"><div class="muted">Semantic Nodes / Edges</div><div class="val">{_esc(health['semantic_nodes'])} / {_esc(health['semantic_edges'])}</div></div>
+    <div class="card"><div class="muted">Open Conflicts</div><div class="val">{_esc(health['open_conflicts'])}</div></div>
+    <div class="card"><div class="muted">Procedural Policies</div><div class="val">{_esc(health['procedural_policies'])}</div></div>
+  </div>
+  <p class="muted">Backend: <code>{_esc(health['semantic_backend'])}</code> &middot; DB: <code>{_esc(health['db_path'])}</code></p>
+  <h2>Open Conflicts ({len(conflicts)})</h2>
+  <div class="card"><ul>{conflict_rows}</ul></div>
+  <h2>Pending REM Hypotheses ({len(hypotheses)})</h2>
+  <div class="card"><ul>{hypothesis_rows}</ul></div>
+  <h2>Live Briefing</h2>
+  <pre>{_esc(briefing)}</pre>
+</body>
+</html>"""
 
 
 def _resolve_admin_agent_id(explicit_agent_id: str | None) -> str:
@@ -515,7 +591,7 @@ def create_mcp_server(
         ttl_seconds: Annotated[float | None, Field(description="Optional TTL in seconds after which the episode expires automatically.")] = None,
         role_preset: Annotated[RolePresetName | None, Field(description="Optional role governance preset ('untrusted_reader', 'worker', 'supervisor').")] = None,
     ) -> dict[str, Any]:
-        """Store a new episodic memory trace and structured triples in SYNAPSE-CLS with predictive-coding gating, conflict detection, and SQLite-WAL persistence."""
+        """Store a new episodic memory trace and structured triples in SYNAPSE-CLS with predictive-coding gating, conflict detection, and SQLite-WAL persistence. Returns {accepted, episode_id, dropped_by_predictive_coding, conflicts, ...} or {error, code, hint} on failure."""
         return _safe_mcp_call(
             lambda: tools.remember(
                 agent_id=agent_id,
@@ -546,7 +622,7 @@ def create_mcp_server(
         output_format: Annotated[OutputFormat | None, Field(description="Optional token-efficient serializer ('auto', 'markdown', 'yaml', 'json', 'toon').")] = None,
         format_purpose: Annotated[str, Field(description="Formatting purpose hint (e.g. 'rules_or_briefing', 'table_or_list').")] = "rules_or_briefing",
     ) -> dict[str, Any]:
-        """Retrieve relevant facts from SYNAPSE-CLS via hybrid SDR + CA3 completion. Returns semantic_triples, confidence verdict ('gesichert' | 'wahrscheinlich' | 'rekonstruiert/unsicher'), provenance, and optional formatted_output."""
+        """Retrieve relevant facts from SYNAPSE-CLS via hybrid SDR + CA3 completion. Returns {semantic_triples, verdict ('gesichert' | 'wahrscheinlich' | 'rekonstruiert/unsicher'), provenance, formatted_output?} or {error, code, hint} on failure."""
         return _safe_mcp_call(
             lambda: tools.recall(
                 query_text=query_text,
@@ -591,7 +667,7 @@ def create_mcp_server(
         new_symbols: Annotated[list[str] | None, Field(description="Updated symbolic tokens.")] = None,
         conflict_id: Annotated[str | None, Field(description="Optional open conflict_id resolved by this update.")] = None,
     ) -> dict[str, Any]:
-        """Directly overwrite and re-hash an existing episode (requires reconsolidate privilege). For triaging flagged contradictions between two records, prefer list_open_conflicts + resolve_memory_conflict."""
+        """Directly overwrite and re-hash an existing episode (requires can_reconsolidate privilege). Returns the updated episode payload or {error, code, hint} (e.g. GOVERNANCE_DENIED, NOT_FOUND). For flagged contradictions, prefer list_open_conflicts + resolve_memory_conflict."""
         return _safe_mcp_call(
             lambda: tools.reconsolidate(
                 agent_id=agent_id,
@@ -608,7 +684,7 @@ def create_mcp_server(
         agent_id: Annotated[str, Field(description="Authorized admin agent_id with can_unlearn permission.")],
         tag: Annotated[str, Field(description="Exact tag to cascade-delete across episodes, semantic nodes, edges, policies, and WAL.")],
     ) -> dict[str, Any]:
-        """DESTRUCTIVE: Deterministically purge all episodes and derived memory artifacts matching `tag` with a SQLite WAL TRUNCATE checkpoint. Always confirm with the user before calling."""
+        """DESTRUCTIVE: Deterministically purge all episodes and derived memory artifacts matching `tag` with a SQLite WAL TRUNCATE checkpoint. Always confirm with the user first. Returns deletion certificate counts or {error, code, hint} (e.g. GOVERNANCE_DENIED)."""
         return _safe_mcp_call(lambda: tools.unlearn_tag(agent_id=agent_id, tag=tag))
 
     @mcp.tool()
@@ -667,7 +743,7 @@ def create_mcp_server(
         decision: Annotated[ConflictDecision, Field(description="Resolution strategy: quarantine new, accept & reconsolidate, or keep both separate.")],
         confirmed_triples: Annotated[list[SemanticTriple] | None, Field(description="Optional user-confirmed triples when decision='accept_new_reconsolidate'.")] = None,
     ) -> dict[str, Any]:
-        """Resolve an open memory conflict under human-in-the-loop governance and record an audit trail entry. Confirm destructive or overwrite decisions with the user first."""
+        """Resolve an open memory conflict under human-in-the-loop governance and record an audit trail entry. Confirm overwrite/quarantine decisions with the user first. Returns resolution record or {error, code, hint} (GOVERNANCE_DENIED, NOT_FOUND, VALIDATION_ERROR)."""
         return _safe_mcp_call(
             lambda: tools.resolve_memory_conflict(
                 agent_id=agent_id,
@@ -723,13 +799,13 @@ def create_mcp_server(
     def get_agent_briefing(
         max_chars: Annotated[int, Field(ge=64, le=32000, description="Hard character budget for the returned Markdown briefing.")] = 2400,
     ) -> str:
-        """Generate a compact Markdown system briefing containing memory counts, top trusted facts, active routines, and up to 3 open conflicts."""
-        return tools.get_agent_briefing(max_chars=max_chars)
+        """Generate a compact Markdown system briefing containing memory counts, top trusted facts, active routines, and up to 3 open conflicts. Returns Markdown or 'ERROR [CODE]: ...' with a hint on failure."""
+        return _safe_mcp_text(lambda: tools.get_agent_briefing(max_chars=max_chars))
 
     @mcp.tool()
     def export_knowledge_markdown() -> str:
-        """Export all consolidated semantic concepts, [[Wikilink]] edges, bi-temporal triples, and procedural routines as Markdown."""
-        return tools.export_knowledge_markdown()
+        """Export all consolidated semantic concepts, [[Wikilink]] edges, bi-temporal triples, and procedural routines as Markdown. Returns Markdown or 'ERROR [CODE]: ...' with a hint on failure."""
+        return _safe_mcp_text(tools.export_knowledge_markdown)
 
     @mcp.tool()
     def set_memory_preset(
@@ -793,6 +869,11 @@ def create_mcp_server(
     def health_resource() -> str:
         """JSON runtime health snapshot including DB path, active preset, backend, and conflict count."""
         return json.dumps(tools.get_health_snapshot(), ensure_ascii=False, indent=2)
+
+    @mcp.resource("ui://synapse-cls/inspector.html", mime_type="text/html;profile=mcp-app")
+    def inspector_app_resource() -> str:
+        """Read-only HTML memory inspector (aux_pane / MCP-App profile) showing live KPIs, open conflicts, pending hypotheses, and briefing."""
+        return render_inspector_html(tools)
 
     return mcp
 

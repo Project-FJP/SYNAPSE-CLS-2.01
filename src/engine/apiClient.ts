@@ -1,3 +1,5 @@
+export type BackendErrorKind = 'auth' | 'unreachable' | 'http';
+
 export interface BackendConnectionStatus {
   mode: 'local' | 'connected' | 'error';
   apiBase: string;
@@ -6,6 +8,7 @@ export interface BackendConnectionStatus {
   authEnabled?: boolean;
   sleepSchedulerRunning?: boolean;
   nextSleepInSec?: number | null;
+  errorKind?: BackendErrorKind;
   errorMessage?: string;
 }
 
@@ -16,13 +19,47 @@ export class ApiHttpError extends Error {
   constructor(status: number, detail: string) {
     const message =
       status === 401
-        ? 'Nicht autorisiert (401). Bitte gültiges SYNAPSE_API_TOKEN eingeben.'
-        : detail || `HTTP ${status}`;
+        ? 'Nicht autorisiert (HTTP 401). Bitte gültiges SYNAPSE_API_TOKEN eingeben.'
+        : status === 403
+          ? 'Zugriff verweigert (HTTP 403). Bitte Berechtigungen oder SYNAPSE_API_TOKEN prüfen.'
+          : detail || `HTTP ${status}`;
     super(message);
     this.name = 'ApiHttpError';
     this.status = status;
     this.detail = detail;
   }
+}
+
+export function classifyBackendError(err: unknown): {
+  errorKind: BackendErrorKind;
+  errorMessage: string;
+} {
+  if (err instanceof ApiHttpError) {
+    if (err.status === 401 || err.status === 403) {
+      return { errorKind: 'auth', errorMessage: err.message };
+    }
+    return { errorKind: 'http', errorMessage: err.message };
+  }
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (
+    err instanceof TypeError ||
+    (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+    lower.includes('fetch') ||
+    lower.includes('network') ||
+    lower.includes('timeout') ||
+    lower.includes('aborted') ||
+    lower.includes('econnrefused')
+  ) {
+    return {
+      errorKind: 'unreachable',
+      errorMessage: 'Backend nicht erreichbar oder Zeitüberschreitung. Prüfe URL & Serverstatus.',
+    };
+  }
+  return {
+    errorKind: 'http',
+    errorMessage: raw || 'Verbindung fehlgeschlagen',
+  };
 }
 
 let sessionApiToken = '';

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import type { TimeSeriesPoint } from '../../core/types';
 import type { SynapseObservatoryState, VerificationStatus } from '../../engine/synapseEngine';
+import { TermHint } from '../TermHint';
 
 interface DashboardWindowProps {
   state: SynapseObservatoryState;
@@ -173,8 +174,9 @@ export function DashboardWindow({
       <section className="bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[13px] font-semibold text-on-surface">
+            <h3 className="text-[13px] font-semibold text-on-surface flex items-center">
               Zeitreihe: Recall-Latenz (ms) &amp; Prädiktionsfehler
+              <TermHint term="RPE" />
             </h3>
             <p className="text-[11px] text-on-surface-variant">
               Cyan = Latenz (ms) · Amber = Prädiktionsfehler (RPE)
@@ -262,8 +264,27 @@ export function DashboardWindow({
             <tbody className="divide-y divide-outline-variant text-[12px]">
               {filteredEpisodes.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-4 px-3 text-center text-on-surface-variant">
-                    Keine passenden Einträge für die aktuellen Filter gefunden.
+                  <td colSpan={5} className="py-6 px-3 text-center">
+                    <div className="flex flex-col items-center gap-2">
+                      <span className="text-[12px] text-on-surface-variant">
+                        {state.episodes.length === 0
+                          ? 'Noch keine episodischen Traces gespeichert.'
+                          : 'Keine passenden Einträge für die aktuellen Filter gefunden.'}
+                      </span>
+                      {(searchTerm || subsystemFilter !== 'all' || trustFilter !== 'ALL') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchTerm('');
+                            setSubsystemFilter('all');
+                            setTrustFilter('ALL');
+                          }}
+                          className="px-3 py-1 rounded-[5px] bg-surface border border-outline text-[11px] text-primary hover:border-primary cursor-pointer"
+                        >
+                          Filter zurücksetzen
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (

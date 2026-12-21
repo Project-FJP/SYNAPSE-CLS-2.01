@@ -1,12 +1,33 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AppWindow,
+  Cpu,
+  Layers,
+  LayoutGrid,
+  LifeBuoy,
+  Moon,
+  Network,
+  PanelTop,
+  Play,
+  PlusSquare,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Search,
+  Settings,
+  Terminal,
+  Wand2,
+} from 'lucide-react';
 import { HOST_ADAPTERS } from './adapters/platformAdapter';
+import { CommandPalette, type CommandPaletteAction } from './components/CommandPalette';
 import { DesktopShell } from './components/DesktopShell';
 import { WindowFrame } from './components/WindowFrame';
 import { DashboardWindow } from './components/windows/DashboardWindow';
 import { DetachedSessionWindow } from './components/windows/DetachedSessionWindow';
 import { HelpDiagnosticsWindow } from './components/windows/HelpDiagnosticsWindow';
 import { LogTerminalWindow } from './components/windows/LogTerminalWindow';
-import { MainObservatoryWindow } from './components/windows/MainObservatoryWindow';
+import { MainObservatoryWindow, type ObservatorySubView } from './components/windows/MainObservatoryWindow';
 import { SessionsAgentsWindow } from './components/windows/SessionsAgentsWindow';
 import { SettingsWindow } from './components/windows/SettingsWindow';
 import { DEFAULT_OBSERVATORY_SETTINGS, validateObservatorySettings } from './core/settingsValidator';
@@ -38,6 +59,7 @@ import {
   type ViewportBounds,
 } from './core/windowManager';
 import {
+  classifyBackendError,
   getBackendJson,
   postBackendJson,
   probeBackendHealth,
@@ -66,6 +88,7 @@ import {
 const LS_WINDOWS_KEY = 'synapse_observatory_windows_v2';
 const LS_SETTINGS_KEY = 'synapse_observatory_settings_v2';
 const LS_ENGINE_STATE_KEY = 'synapse_observatory_engine_v2';
+const LS_LAYOUT_MODE_KEY = 'synapse_observatory_layout_mode_v1';
 
 function getViewportBounds(): ViewportBounds {
   if (typeof window === 'undefined') return { width: 1380, height: 780 };
@@ -171,6 +194,17 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; windowId?: string } | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [requestedSubView, setRequestedSubView] = useState<{ view: ObservatorySubView; nonce: number } | null>(null);
+  const [layoutMode, setLayoutMode] = useState<'focus' | 'desktop'>(() => {
+    try {
+      const saved = localStorage.getItem(LS_LAYOUT_MODE_KEY);
+      if (saved === 'desktop' || saved === 'focus') return saved;
+    } catch {
+      // ignore
+    }
+    return 'focus';
+  });
 
   const [backend, setBackend] = useState<BackendConnectionStatus>({
     mode: 'local',
@@ -465,11 +499,13 @@ export default function App() {
         };
       });
     } catch (err) {
+      const { errorKind, errorMessage } = classifyBackendError(err);
       setBackend({
         mode: 'error',
         apiBase: cleanBase,
         latencyMs: null,
-        errorMessage: err instanceof Error ? err.message : 'Verbindung fehlgeschlagen',
+        errorKind,
+        errorMessage,
       });
     }
   }, []);
@@ -531,7 +567,24 @@ export default function App() {
     showToast('Neues Hermes-Fenster geöffnet', 'success');
   }, [refreshOsData, showToast, state.agents, updateWindows, viewport]);
 
-  // Global Keyboard Shortcuts (conflict-free: Alt+N, Alt+1..6, F1, Escape)
+  const handleChangeLayoutMode = useCallback((nextMode: 'focus' | 'desktop') => {
+    setLayoutMode(nextMode);
+    try {
+      localStorage.setItem(LS_LAYOUT_MODE_KEY, nextMode);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const jumpToObservatorySubView = useCallback(
+    (view: ObservatorySubView) => {
+      updateWindows((prev) => openOrFocusWindow(prev, 'main', viewport));
+      setRequestedSubView({ view, nonce: Date.now() });
+    },
+    [updateWindows, viewport]
+  );
+
+  // Global Keyboard Shortcuts (conflict-free: Ctrl/Cmd+K, Alt+N, Alt+1..6, F1, Escape)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -539,6 +592,11 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
 
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+        return;
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         handleNewHermesWindow();
@@ -550,6 +608,10 @@ export default function App() {
         return;
       }
       if (e.key === 'Escape') {
+        if (commandPaletteOpen) {
+          setCommandPaletteOpen(false);
+          return;
+        }
         if (contextMenu) {
           setContextMenu(null);
           lastFocusBeforeContextRef.current?.focus();
@@ -569,7 +631,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [contextMenu, handleNewHermesWindow, showNotifications, updateWindows, viewport]);
+  }, [commandPaletteOpen, contextMenu, handleNewHermesWindow, showNotifications, updateWindows, viewport]);
 
   // Dismiss context menu on click
   useEffect(() => {
@@ -1116,277 +1178,543 @@ export default function App() {
   const safeWindows = Array.isArray(windows) ? windows : [];
   const activeProcessCount = safeProcesses.filter((p) => p.status === 'running').length;
   const openVisibleCount = safeWindows.filter((w) => w.isOpen && !w.isMinimized).length;
+  const effectiveFocusWindowId =
+    activeWindowId && safeWindows.some((w) => w.id === activeWindowId)
+      ? activeWindowId
+      : safeWindows[0]?.id ?? 'main';
+  const activeFocusWindow = safeWindows.find((w) => w.id === effectiveFocusWindowId) ?? safeWindows[0];
 
-  return (
-    <DesktopShell
-      windows={windows}
-      activeWindowId={activeWindowId}
-      adapterMode={settings.adapterMode}
-      osHealthStatus={osHealthStatus}
-      pythonConnected={backend.mode === 'connected'}
-      activeProcessCount={activeProcessCount}
-      notifications={notifications}
-      showNotifications={showNotifications}
-      onToggleNotifications={() => setShowNotifications((p) => !p)}
-      onClearNotifications={() => setNotifications([])}
-      onChangeAdapter={handleChangeAdapter}
-      onOpenWindow={(id) => updateWindows((prev) => openOrFocusWindow(prev, id, viewport))}
-      onTileWindows={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
-      onCascadeWindows={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
-      onNewHermesWindow={handleNewHermesWindow}
-      onDesktopContextMenu={(e) => {
-        if ((e.target as HTMLElement).closest('section[data-testid^="window-"]')) return;
-        e.preventDefault();
-        lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
-        setContextMenu({ x: e.clientX, y: e.clientY });
-      }}
-      toastMessage={toastMessage}
-      notificationButtonRef={notificationButtonRef}
-    >
-      {openVisibleCount === 0 && (
-        <div className="h-full flex items-center justify-center p-6">
-          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-6 max-w-md text-center flex flex-col gap-3">
-            <h2 className="text-[15px] font-semibold text-on-surface">Alle Fenster minimiert oder geschlossen</h2>
-            <p className="text-[12px] text-on-surface-variant">
-              Wähle unten in der Fensterleiste ein Fenster aus oder stelle die Standardansicht wieder her.
-            </p>
-            <button
-              type="button"
-              onClick={() => updateWindows(() => createDefaultWindows(viewport))}
-              className="px-4 py-2 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium cursor-pointer"
-            >
-              Standard-Fensterlayout wiederherstellen
-            </button>
-          </div>
-        </div>
+  const handleOpenDiagnosticsAndRun = () => {
+    updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport));
+    void handleRunDiagnostics();
+  };
+
+  const handleStartAndConnectApi = async (url?: string, token?: string) => {
+    const targetUrl = (url ?? settings.backendUrl).trim() || settings.backendUrl;
+    showToast('Starte lokalen Python API-Server...', 'info');
+    try {
+      await osClient.startProcess('synapse-api-server');
+      await refreshOsData();
+      await new Promise((r) => window.setTimeout(r, 900));
+      await syncFromBackend(targetUrl, token);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Python API-Server konnte nicht gestartet werden',
+        'error'
+      );
+    }
+  };
+
+  const renderWindowContent = (win: DesktopWindowState) => (
+    <>
+      {win.kind === 'main' && (
+        <MainObservatoryWindow
+          state={state}
+          backend={backend}
+          adapterMode={settings.adapterMode}
+          pruneRetentionThreshold={settings.pruneRetentionThreshold}
+          systemInfo={systemInfo}
+          onStartAndConnectApi={(url, token) => void handleStartAndConnectApi(url, token)}
+          onConnectBackend={(url, token) => void syncFromBackend(url.trim() || settings.backendUrl, token)}
+          onDisconnectBackend={() => {
+            setBackend((p) => ({ ...p, mode: 'local', latencyMs: null }));
+            showToast('Auf lokale Demo-Engine umgeschaltet', 'info');
+          }}
+          onToggleAchMode={handleToggleAchMode}
+          onRunSleepReplay={() => void handleRunSleepReplay()}
+          onExecutePruning={() => void handleExecutePruning()}
+          onRecallText={handleRecallText}
+          onReconsolidate={handleReconsolidate}
+          onToggleGuard={handleToggleGuard}
+          onCascadePurge={(tag) => void handleCascadePurge(tag)}
+          onEncodeFreeText={handleEncodeFreeText}
+          onQueryPolicy={handleQueryPolicy}
+          onOpenDesktopWindow={(id) => updateWindows((prev) => openOrFocusWindow(prev, id, viewport))}
+          onRunDiagnostics={handleOpenDiagnosticsAndRun}
+          requestedSubView={requestedSubView}
+          onNotify={(m) => showToast(m, 'info')}
+        />
       )}
 
-      <div className={isCompactViewport ? 'flex flex-col gap-4 pb-4' : 'relative w-full h-full'}>
-        {windows.map((win) => (
-          <WindowFrame
-            key={win.id}
-            win={win}
-            isActive={win.id === activeWindowId}
-            isCompactViewport={isCompactViewport}
-            popoutUrl={HOST_ADAPTERS[settings.adapterMode].buildPopoutUrl(win.id, win.sessionId)}
-            onFocus={(id) => updateWindows((prev) => focusWindow(prev, id))}
-            onClose={(id) => updateWindows((prev) => closeWindow(prev, id))}
-            onMinimize={(id) => updateWindows((prev) => toggleMinimizeWindow(prev, id))}
-            onToggleMaximize={(id) => updateWindows((prev) => toggleMaximizeWindow(prev, id))}
-            onMove={(id, x, y) => updateWindows((prev) => moveWindow(prev, id, x, y, viewport))}
-            onResize={(id, w, h) => updateWindows((prev) => resizeWindow(prev, id, w, h, viewport))}
-            onPopoutWindow={(w) => {
-              const res = openDetachedSessionWindow(
-                windows,
-                {
-                  sessionId: w.sessionId ?? w.id,
-                  title: `Ausgelöst · ${w.title}`,
-                  subtitle: `${HOST_ADAPTERS[settings.adapterMode].label} · Eigenes Fenster`,
-                },
-                viewport
-              );
-              updateWindows(() => res.windows);
-              showToast(`${w.title} in neues Fenster dupliziert`, 'info');
-            }}
-            onContextMenu={(e, w) => {
-              e.preventDefault();
-              e.stopPropagation();
-              lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
-              setContextMenu({ x: e.clientX, y: e.clientY, windowId: w.id });
-            }}
-          >
-            {win.kind === 'main' && (
-              <MainObservatoryWindow
-                state={state}
-                backend={backend}
-                adapterMode={settings.adapterMode}
-                pruneRetentionThreshold={settings.pruneRetentionThreshold}
-                systemInfo={systemInfo}
-                onStartAndConnectApi={async (url, token) => {
-                  const targetUrl = url.trim() || settings.backendUrl;
-                  showToast('Starte lokalen Python API-Server...', 'info');
-                  try {
-                    await osClient.startProcess('synapse-api-server');
-                    await refreshOsData();
-                    await new Promise((r) => window.setTimeout(r, 900));
-                    await syncFromBackend(targetUrl, token);
-                  } catch (err) {
-                    showToast(
-                      err instanceof Error ? err.message : 'Python API-Server konnte nicht gestartet werden',
-                      'error'
-                    );
-                  }
-                }}
-                onConnectBackend={(url, token) => void syncFromBackend(url.trim() || settings.backendUrl, token)}
-                onDisconnectBackend={() => {
-                  setBackend((p) => ({ ...p, mode: 'local', latencyMs: null }));
-                  showToast('Auf lokale Demo-Engine umgeschaltet', 'info');
-                }}
-                onToggleAchMode={handleToggleAchMode}
-                onRunSleepReplay={() => void handleRunSleepReplay()}
-                onExecutePruning={() => void handleExecutePruning()}
-                onRecallText={handleRecallText}
-                onReconsolidate={handleReconsolidate}
-                onToggleGuard={handleToggleGuard}
-                onCascadePurge={(tag) => void handleCascadePurge(tag)}
-                onEncodeFreeText={handleEncodeFreeText}
-                onQueryPolicy={handleQueryPolicy}
-                onNotify={(m) => showToast(m, 'info')}
-              />
-            )}
+      {win.kind === 'dashboard' && (
+        <DashboardWindow
+          state={state}
+          timeSeries={timeSeries}
+          autoRefreshEnabled={autoRefresh}
+          refreshIntervalMs={settings.refreshIntervalMs}
+          lastUpdatedIso={lastUpdatedIso}
+          onToggleAutoRefresh={() => setAutoRefresh((p) => !p)}
+          onManualRefresh={handleManualRefresh}
+          onExportMetrics={(fmt, rows) => void handleExportMetrics(fmt, rows)}
+        />
+      )}
 
-            {win.kind === 'dashboard' && (
-              <DashboardWindow
-                state={state}
-                timeSeries={timeSeries}
-                autoRefreshEnabled={autoRefresh}
-                refreshIntervalMs={settings.refreshIntervalMs}
-                lastUpdatedIso={lastUpdatedIso}
-                onToggleAutoRefresh={() => setAutoRefresh((p) => !p)}
-                onManualRefresh={handleManualRefresh}
-                onExportMetrics={(fmt, rows) => void handleExportMetrics(fmt, rows)}
-              />
-            )}
+      {win.kind === 'sessions' && (
+        <SessionsAgentsWindow
+          state={state}
+          processes={processes}
+          processBusyId={processBusyId}
+          processError={processError}
+          onStartProcess={(id) => void handleProcessAction(id, 'start')}
+          onStopProcess={(id) => void handleProcessAction(id, 'stop')}
+          onRestartProcess={(id) => void handleProcessAction(id, 'restart')}
+          onPingProcess={(id) => void handleProcessAction(id, 'ping')}
+          onRefreshProcesses={() => void refreshOsData()}
+          onUpdateAgentTrust={(id, t) => void handleUpdateAgentTrust(id, t)}
+          onToggleAgentQuarantine={(id) => void handleToggleAgentQuarantine(id)}
+          onAddClient={(n, m, t) => void handleAddClient(n, m, t)}
+          onDetachSession={handleDetachAgentSession}
+          onOpenDiagnostics={() => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport))}
+          onOpenSettings={() => updateWindows((prev) => openOrFocusWindow(prev, 'settings', viewport))}
+          onRunDiagnostics={handleOpenDiagnosticsAndRun}
+        />
+      )}
 
-            {win.kind === 'sessions' && (
-              <SessionsAgentsWindow
-                state={state}
-                processes={processes}
-                processBusyId={processBusyId}
-                processError={processError}
-                onStartProcess={(id) => void handleProcessAction(id, 'start')}
-                onStopProcess={(id) => void handleProcessAction(id, 'stop')}
-                onRestartProcess={(id) => void handleProcessAction(id, 'restart')}
-                onPingProcess={(id) => void handleProcessAction(id, 'ping')}
-                onRefreshProcesses={() => void refreshOsData()}
-                onUpdateAgentTrust={(id, t) => void handleUpdateAgentTrust(id, t)}
-                onToggleAgentQuarantine={(id) => void handleToggleAgentQuarantine(id)}
-                onAddClient={(n, m, t) => void handleAddClient(n, m, t)}
-                onDetachSession={handleDetachAgentSession}
-              />
-            )}
-
-            {win.kind === 'logs' && (
-              <LogTerminalWindow
-                logs={logs}
-                onRefreshLogs={() => void refreshOsData()}
-                onClearLogs={() =>
-                  void osClient.clearLogs().then((res) => {
-                    setLogs(Array.isArray(res?.logs) ? res.logs : []);
-                    showToast('Log-Puffer geleert', 'info');
-                  })
-                }
-                onExportLogs={(fmt) => void handleExportLogs(fmt)}
-                onRunTerminalCommand={async (cmd) => {
-                  const res = await osClient.runTerminalCommand(cmd);
-                  await refreshOsData();
-                  return res;
-                }}
-              />
-            )}
-
-            {win.kind === 'settings' && (
-              <SettingsWindow
-                settings={settings}
-                saving={savingSettings}
-                onSaveSettings={handleSaveSettings}
-                onReloadSettings={handleReloadSettings}
-              />
-            )}
-
-            {win.kind === 'diagnostics' && (
-              <HelpDiagnosticsWindow
-                systemInfo={systemInfo}
-                diagnostics={diagnostics}
-                runningDiagnostics={runningDiagnostics}
-                onRunDiagnostics={() => void handleRunDiagnostics()}
-                onRefreshSystemInfo={() =>
-                  void osClient.getSystemInfo().then((s) => {
-                    setSystemInfo(s);
-                    showToast('Systemdaten aktualisiert', 'info');
-                  })
-                }
-                onNotify={(m) => showToast(m, 'info')}
-              />
-            )}
-
-            {win.kind === 'detached_session' && (
-              <DetachedSessionWindow
-                sessionId={win.sessionId ?? win.id}
-                agent={state.agents.find((a) => a.id === win.sessionId)}
-                onEncodeEpisode={handleEncodeFreeText}
-                onToggleQuarantine={(id) => void handleToggleAgentQuarantine(id)}
-                onNotify={(m) => showToast(m, 'info')}
-              />
-            )}
-          </WindowFrame>
-        ))}
-      </div>
-
-      {/* Right-Click Context Menu */}
-      {contextMenu && (
-        <div
-          role="menu"
-          aria-label="Desktop-Kontextmenü"
-          style={{
-            left: Math.min(contextMenu.x, Math.max(16, viewport.width - 210)),
-            top: Math.min(contextMenu.y, Math.max(16, viewport.height - 180)),
+      {win.kind === 'logs' && (
+        <LogTerminalWindow
+          logs={logs}
+          onRefreshLogs={() => void refreshOsData()}
+          onClearLogs={() =>
+            void osClient.clearLogs().then((res) => {
+              setLogs(Array.isArray(res?.logs) ? res.logs : []);
+              showToast('Log-Puffer geleert', 'info');
+            })
+          }
+          onExportLogs={(fmt) => void handleExportLogs(fmt)}
+          onRunTerminalCommand={async (cmd) => {
+            const res = await osClient.runTerminalCommand(cmd);
+            await refreshOsData();
+            return res;
           }}
-          className="fixed z-50 w-52 rounded-[8px] bg-surface-container border border-outline shadow-[0_12px_32px_rgba(0,0,0,0.65)] p-1.5 flex flex-col gap-0.5 text-[12px]"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
-            className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+        />
+      )}
+
+      {win.kind === 'settings' && (
+        <SettingsWindow
+          settings={settings}
+          saving={savingSettings}
+          onSaveSettings={handleSaveSettings}
+          onReloadSettings={handleReloadSettings}
+        />
+      )}
+
+      {win.kind === 'diagnostics' && (
+        <HelpDiagnosticsWindow
+          systemInfo={systemInfo}
+          diagnostics={diagnostics}
+          runningDiagnostics={runningDiagnostics}
+          onRunDiagnostics={() => void handleRunDiagnostics()}
+          onRefreshSystemInfo={() =>
+            void osClient.getSystemInfo().then((s) => {
+              setSystemInfo(s);
+              showToast('Systemdaten aktualisiert', 'info');
+            })
+          }
+          onNotify={(m) => showToast(m, 'info')}
+        />
+      )}
+
+      {win.kind === 'detached_session' && (
+        <DetachedSessionWindow
+          sessionId={win.sessionId ?? win.id}
+          agent={state.agents.find((a) => a.id === win.sessionId)}
+          onEncodeEpisode={handleEncodeFreeText}
+          onToggleQuarantine={(id) => void handleToggleAgentQuarantine(id)}
+          onNotify={(m) => showToast(m, 'info')}
+        />
+      )}
+    </>
+  );
+
+  const commandPaletteActions: CommandPaletteAction[] = [
+    {
+      id: 'nav-main',
+      label: 'Hauptfenster (Observatory)',
+      description: 'Übersicht, Quickstart und kognitive Steuerung öffnen',
+      category: 'Navigation',
+      shortcut: 'Alt+1',
+      keywords: ['home', 'overview', 'synapse', 'haupt'],
+      icon: Cpu,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'main', viewport)),
+    },
+    {
+      id: 'nav-recall',
+      label: 'Recall & Audit ausführen',
+      description: 'Direkt zur Abrufprüfung und Re-Konsolidierung springen',
+      category: 'Navigation',
+      keywords: ['recall', 'suche', 'audit', 'abruf', 'ca3'],
+      icon: Search,
+      onSelect: () => jumpToObservatorySubView('retrieval'),
+    },
+    {
+      id: 'nav-simulator',
+      label: 'Trace-Simulator öffnen',
+      description: 'Neue Episode mit strukturierten Tripeln erfassen',
+      category: 'Navigation',
+      keywords: ['episode', 'remember', 'speichern', 'trace'],
+      icon: Activity,
+      onSelect: () => jumpToObservatorySubView('simulator'),
+    },
+    {
+      id: 'nav-dashboard',
+      label: 'Dashboard & Zeitreihen',
+      description: 'Metriken, Latenz-Verlauf, Filter und CSV/JSON-Export',
+      category: 'Navigation',
+      shortcut: 'Alt+2',
+      keywords: ['chart', 'metrik', 'export', 'kpi'],
+      icon: Activity,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'dashboard', viewport)),
+    },
+    {
+      id: 'nav-sessions',
+      label: 'Sitzungen & Agenten',
+      description: 'OS-Prozesse, Trust-Tiers und Quarantäne verwalten',
+      category: 'Navigation',
+      shortcut: 'Alt+3',
+      keywords: ['agent', 'prozess', 'worker', 'hermes', 'claude'],
+      icon: Network,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'sessions', viewport)),
+    },
+    {
+      id: 'nav-logs',
+      label: 'Log & Terminal',
+      description: 'Prozess-Logs einsehen und sichere Befehle ausführen',
+      category: 'Navigation',
+      shortcut: 'Alt+4',
+      keywords: ['console', 'fehler', 'terminal', 'logs'],
+      icon: Terminal,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'logs', viewport)),
+    },
+    {
+      id: 'nav-settings',
+      label: 'Einstellungen öffnen',
+      description: 'Backend-URL, Token (RAM), Schwellenwerte und Adapter',
+      category: 'Navigation',
+      shortcut: 'Alt+5',
+      keywords: ['token', 'config', 'url', 'auth', 'pruning'],
+      icon: Settings,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'settings', viewport)),
+    },
+    {
+      id: 'nav-diagnostics',
+      label: 'Hilfe, Diagnose & MCP-Setup',
+      description: 'Selbsttests, Dateisystem-Inspektor, Glossar und MCP-Konfiguration',
+      category: 'Navigation',
+      shortcut: 'F1',
+      keywords: ['hilfe', 'mcp', 'glossar', 'diagnose', 'claude'],
+      icon: LifeBuoy,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport)),
+    },
+    {
+      id: 'act-ach',
+      label: state.achEncodingMode ? 'ACh-Gate auf Abruf (0.24) umschalten' : 'ACh-Gate auf Aufnahme (0.88) umschalten',
+      description: 'Wechselt zwischen schnellem Encoding und stabilem Recall',
+      category: 'Aktionen',
+      keywords: ['ach', 'acetylcholin', 'gate', 'modus'],
+      icon: RefreshCw,
+      onSelect: handleToggleAchMode,
+    },
+    {
+      id: 'act-sleep',
+      label: 'Schlaf-Replay starten',
+      description: 'Konsolidiert episodische Spuren in den semantischen Graphen',
+      category: 'Aktionen',
+      keywords: ['sleep', 'replay', 'konsolidieren', 'qubo'],
+      icon: Moon,
+      onSelect: () => void handleRunSleepReplay(),
+    },
+    {
+      id: 'act-prune',
+      label: 'Sicher bereinigen (Safe Pruning)',
+      description: 'Entfernt schwache Spuren mit 4-%-Circuit-Breaker-Schutz',
+      category: 'Aktionen',
+      keywords: ['prune', 'bereinigen', 'circuit', 'cleanup'],
+      icon: Wand2,
+      onSelect: () => void handleExecutePruning(),
+    },
+    {
+      id: 'act-new-hermes',
+      label: 'Neues Sitzungsfenster öffnen',
+      description: 'Erstellt eine ausgelöste Hermes-Sitzung',
+      category: 'Aktionen',
+      shortcut: 'Alt+N',
+      keywords: ['hermes', 'neu', 'window', 'session'],
+      icon: PlusSquare,
+      onSelect: handleNewHermesWindow,
+    },
+    {
+      id: 'layout-focus',
+      label: 'Fokus-Modus (Tabs) aktivieren',
+      description: 'Übersichtliche Einzelansicht für Laptops und schmale Displays',
+      category: 'Layout',
+      keywords: ['focus', 'tabs', 'einfach', 'kompakt'],
+      icon: PanelTop,
+      onSelect: () => handleChangeLayoutMode('focus'),
+    },
+    {
+      id: 'layout-desktop',
+      label: 'Multi-Fenster-Desktop aktivieren',
+      description: 'Frei positionierbare und skalierbare Fenster für Power-User',
+      category: 'Layout',
+      keywords: ['desktop', 'multi', 'fenster', 'window'],
+      icon: AppWindow,
+      onSelect: () => handleChangeLayoutMode('desktop'),
+    },
+    {
+      id: 'layout-tile',
+      label: 'Alle Fenster kacheln',
+      description: 'Ordnet offene Fenster im Desktop-Modus nebeneinander an',
+      category: 'Layout',
+      keywords: ['tile', 'grid', 'anordnen'],
+      icon: LayoutGrid,
+      onSelect: () => {
+        handleChangeLayoutMode('desktop');
+        updateWindows((prev) => tileOpenWindows(prev, viewport));
+      },
+    },
+    {
+      id: 'layout-cascade',
+      label: 'Fenster kaskadieren',
+      description: 'Stapelt offene Fenster versetzt im Desktop-Modus',
+      category: 'Layout',
+      keywords: ['cascade', 'stapel'],
+      icon: Layers,
+      onSelect: () => {
+        handleChangeLayoutMode('desktop');
+        updateWindows((prev) => cascadeWindows(prev, viewport));
+      },
+    },
+    {
+      id: 'layout-reset',
+      label: 'Fensterlayout zurücksetzen',
+      description: 'Stellt die Standardanordnung aller Fenster wieder her',
+      category: 'Layout',
+      keywords: ['reset', 'default', 'standard'],
+      icon: RotateCcw,
+      onSelect: () => updateWindows(() => createDefaultWindows(viewport)),
+    },
+    {
+      id: 'ops-reconnect',
+      label: 'Backend neu verbinden / synchronisieren',
+      description: `Prüft ${settings.backendUrl} und lädt Live-Zustand`,
+      category: 'Backend & Diagnose',
+      keywords: ['sync', 'reconnect', 'verbinden', 'python', 'api'],
+      icon: RefreshCw,
+      onSelect: () => void syncFromBackend(settings.backendUrl),
+    },
+    {
+      id: 'ops-start-api',
+      label: 'API-Server starten & verbinden',
+      description: 'Startet den lokalen Python FastAPI-Server über die OS-Bridge',
+      category: 'Backend & Diagnose',
+      keywords: ['start', 'server', 'fastapi', 'python'],
+      icon: Rocket,
+      onSelect: () => void handleStartAndConnectApi(),
+    },
+    {
+      id: 'ops-selftest',
+      label: 'Diagnose-Selbsttest starten',
+      description: 'Prüft Rechte, Pfadschutz, Python und OS-Bridge',
+      category: 'Backend & Diagnose',
+      keywords: ['test', 'selftest', 'check', 'health'],
+      icon: Play,
+      onSelect: handleOpenDiagnosticsAndRun,
+    },
+  ];
+
+  return (
+    <>
+      <DesktopShell
+        windows={windows}
+        activeWindowId={layoutMode === 'focus' ? effectiveFocusWindowId : activeWindowId}
+        layoutMode={layoutMode}
+        adapterMode={settings.adapterMode}
+        osHealthStatus={osHealthStatus}
+        pythonConnected={backend.mode === 'connected'}
+        activeProcessCount={activeProcessCount}
+        notifications={notifications}
+        showNotifications={showNotifications}
+        onToggleNotifications={() => setShowNotifications((p) => !p)}
+        onClearNotifications={() => setNotifications([])}
+        onChangeAdapter={handleChangeAdapter}
+        onChangeLayoutMode={handleChangeLayoutMode}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenWindow={(id) => updateWindows((prev) => openOrFocusWindow(prev, id, viewport))}
+        onTileWindows={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
+        onCascadeWindows={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
+        onNewHermesWindow={handleNewHermesWindow}
+        onDesktopContextMenu={(e) => {
+          if ((e.target as HTMLElement).closest('section[data-testid^="window-"]')) return;
+          e.preventDefault();
+          lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
+          setContextMenu({ x: e.clientX, y: e.clientY });
+        }}
+        toastMessage={toastMessage}
+        notificationButtonRef={notificationButtonRef}
+      >
+        {layoutMode === 'focus' ? (
+          activeFocusWindow ? (
+            <section
+              aria-label={activeFocusWindow.title}
+              data-testid={`focus-view-${activeFocusWindow.id}`}
+              className="mx-auto max-w-[1440px] flex flex-col gap-3 pb-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="min-w-0">
+                  <h1 className="text-[15px] font-semibold text-on-surface truncate">
+                    {activeFocusWindow.title}
+                  </h1>
+                  {activeFocusWindow.subtitle && (
+                    <p className="text-[11px] text-on-surface-variant truncate">
+                      {activeFocusWindow.subtitle}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleChangeLayoutMode('desktop')}
+                  className="text-[11px] font-mono text-primary hover:underline cursor-pointer"
+                >
+                  In Multi-Fenster-Ansicht wechseln
+                </button>
+              </div>
+              <div className="flex flex-col gap-4">
+                {renderWindowContent(activeFocusWindow)}
+              </div>
+            </section>
+          ) : null
+        ) : (
+          <>
+            {openVisibleCount === 0 && (
+              <div className="h-full flex items-center justify-center p-6">
+                <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-6 max-w-md text-center flex flex-col gap-3">
+                  <h2 className="text-[15px] font-semibold text-on-surface">Alle Fenster minimiert oder geschlossen</h2>
+                  <p className="text-[12px] text-on-surface-variant">
+                    Wähle unten in der Fensterleiste ein Fenster aus oder stelle die Standardansicht wieder her.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => updateWindows(() => createDefaultWindows(viewport))}
+                    className="px-4 py-2 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium cursor-pointer"
+                  >
+                    Standard-Fensterlayout wiederherstellen
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={isCompactViewport ? 'flex flex-col gap-4 pb-4' : 'relative w-full h-full'}>
+              {windows.map((win) => (
+                <WindowFrame
+                  key={win.id}
+                  win={win}
+                  isActive={win.id === activeWindowId}
+                  isCompactViewport={isCompactViewport}
+                  popoutUrl={HOST_ADAPTERS[settings.adapterMode].buildPopoutUrl(win.id, win.sessionId)}
+                  onFocus={(id) => updateWindows((prev) => focusWindow(prev, id))}
+                  onClose={(id) => updateWindows((prev) => closeWindow(prev, id))}
+                  onMinimize={(id) => updateWindows((prev) => toggleMinimizeWindow(prev, id))}
+                  onToggleMaximize={(id) => updateWindows((prev) => toggleMaximizeWindow(prev, id))}
+                  onMove={(id, x, y) => updateWindows((prev) => moveWindow(prev, id, x, y, viewport))}
+                  onResize={(id, w, h) => updateWindows((prev) => resizeWindow(prev, id, w, h, viewport))}
+                  onPopoutWindow={(w) => {
+                    const res = openDetachedSessionWindow(
+                      windows,
+                      {
+                        sessionId: w.sessionId ?? w.id,
+                        title: `Ausgelöst · ${w.title}`,
+                        subtitle: `${HOST_ADAPTERS[settings.adapterMode].label} · Eigenes Fenster`,
+                      },
+                      viewport
+                    );
+                    updateWindows(() => res.windows);
+                    showToast(`${w.title} in neues Fenster dupliziert`, 'info');
+                  }}
+                  onContextMenu={(e, w) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
+                    setContextMenu({ x: e.clientX, y: e.clientY, windowId: w.id });
+                  }}
+                >
+                  {renderWindowContent(win)}
+                </WindowFrame>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* Right-Click Context Menu (Desktop Mode) */}
+        {layoutMode === 'desktop' && contextMenu && (
+          <div
+            role="menu"
+            aria-label="Desktop-Kontextmenü"
+            style={{
+              left: Math.min(contextMenu.x, Math.max(16, viewport.width - 210)),
+              top: Math.min(contextMenu.y, Math.max(16, viewport.height - 180)),
+            }}
+            className="fixed z-50 w-52 rounded-[8px] bg-surface-container border border-outline shadow-[0_12px_32px_rgba(0,0,0,0.65)] p-1.5 flex flex-col gap-0.5 text-[12px]"
           >
-            Alle Fenster kacheln
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
-            className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
-          >
-            Fenster kaskadieren
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={handleNewHermesWindow}
-            className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
-          >
-            Neues Hermes-Fenster
-          </button>
-          {contextMenu.windowId && (
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows((prev) => closeWindow(prev, contextMenu.windowId!))}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-quarantined-container text-quarantined cursor-pointer"
+              onClick={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
+              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
             >
-              Dieses Fenster schließen
+              Alle Fenster kacheln
             </button>
-          )}
-          <div className="my-1 border-t border-outline-variant" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport))}
-            className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
-          >
-            Hilfe &amp; Diagnose öffnen
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => updateWindows(() => createDefaultWindows(viewport))}
-            className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface-variant cursor-pointer"
-          >
-            Layout zurücksetzen
-          </button>
-        </div>
-      )}
-    </DesktopShell>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
+              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+            >
+              Fenster kaskadieren
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleNewHermesWindow}
+              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+            >
+              Neues Hermes-Fenster
+            </button>
+            {contextMenu.windowId && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => updateWindows((prev) => closeWindow(prev, contextMenu.windowId!))}
+                className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-quarantined-container text-quarantined cursor-pointer"
+              >
+                Dieses Fenster schließen
+              </button>
+            )}
+            <div className="my-1 border-t border-outline-variant" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport))}
+              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+            >
+              Hilfe &amp; Diagnose öffnen
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => updateWindows(() => createDefaultWindows(viewport))}
+              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface-variant cursor-pointer"
+            >
+              Layout zurücksetzen
+            </button>
+          </div>
+        )}
+      </DesktopShell>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        actions={commandPaletteActions}
+        onClose={() => setCommandPaletteOpen(false)}
+      />
+    </>
   );
 }

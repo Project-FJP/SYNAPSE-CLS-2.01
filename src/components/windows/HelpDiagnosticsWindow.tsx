@@ -246,9 +246,27 @@ export function HelpDiagnosticsWindow({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-5 bg-surface border border-outline-variant rounded-[6px] p-2 max-h-44 overflow-y-auto flex flex-col gap-1">
             {files.length === 0 ? (
-              <p className="text-[11px] text-on-surface-variant p-2">
-                Klicke auf „Datenordner“ oder „Workspace“, um Dateien anzuzeigen.
-              </p>
+              <div className="p-3 flex flex-col items-center gap-2 text-center">
+                <p className="text-[11px] text-on-surface-variant">
+                  Noch kein Ordner geladen. Wähle einen Bereich, um Dateien zu prüfen:
+                </p>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void loadFiles('data')}
+                    className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                  >
+                    Datenordner laden
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadFiles('workspace')}
+                    className="px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] hover:border-primary cursor-pointer"
+                  >
+                    Workspace laden
+                  </button>
+                </div>
+              </div>
             ) : (
               files.map((f) => (
                 <button
@@ -297,8 +315,9 @@ export function HelpDiagnosticsWindow({
       <section className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 text-[12px] flex flex-col gap-1.5">
         <h3 className="text-[12px] font-semibold text-on-surface">Tastaturkürzel &amp; Bedienung (konfliktfrei)</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-on-surface-variant">
+          <div>Strg / Cmd + K : Befehlspalette öffnen</div>
           <div>Alt + N : Neues Fenster / Sitzung lösen</div>
-          <div>Alt + 1 .. 6 : Fenster 1 bis 6 öffnen / fokussieren</div>
+          <div>Alt + 1 .. 6 : Bereiche 1 bis 6 öffnen / fokussieren</div>
           <div>← / → / Pos1 / Ende : Tabs per Tastatur wechseln</div>
           <div>F1 : Hilfe &amp; Diagnose · Esc : Dialog/Menü schließen</div>
         </div>

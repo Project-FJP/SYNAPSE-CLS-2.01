@@ -16,7 +16,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 // .../plugins/synapse-cls/skills/synapse-ops-and-vault/scripts -> repo root is 5 levels up
 const repoRoot = path.resolve(__dirname, '..', '..', '..', '..', '..');
-const synapsePkgRoot = path.join(repoRoot, 'synapse_cls');
 
 const PATH_ENV_KEYS = new Set([
   'SYNAPSE_DB_PATH',
@@ -24,6 +23,7 @@ const PATH_ENV_KEYS = new Set([
   'SYNAPSE_CONFIG_DIR',
   'SYNAPSE_BACKUP_DIR',
   'SYNAPSE_VAULT_DIR',
+  'SYNAPSE_REPO_ROOT',
 ]);
 
 function expandTilde(value) {
@@ -78,16 +78,21 @@ function loadUserEnv() {
     }
   }
 
-  if (fs.existsSync(synapsePkgRoot)) {
+  const effectiveRepoRoot = env.SYNAPSE_REPO_ROOT
+    ? path.resolve(expandTilde(env.SYNAPSE_REPO_ROOT))
+    : repoRoot;
+  const effectivePkgRoot = path.join(effectiveRepoRoot, 'synapse_cls');
+
+  if (fs.existsSync(effectivePkgRoot)) {
     env.PYTHONPATH = env.PYTHONPATH
-      ? `${synapsePkgRoot}${path.delimiter}${env.PYTHONPATH}`
-      : synapsePkgRoot;
+      ? `${effectivePkgRoot}${path.delimiter}${env.PYTHONPATH}`
+      : effectivePkgRoot;
   }
 
-  return env;
+  return { env, effectiveRepoRoot };
 }
 
-function getCandidatePythons(env) {
+function getCandidatePythons(env, effectiveRepoRoot) {
   const candidates = [];
   if (env.SYNAPSE_PYTHON_BIN && env.SYNAPSE_PYTHON_BIN.trim()) {
     candidates.push({ bin: expandTilde(env.SYNAPSE_PYTHON_BIN), prefixArgs: [] });
@@ -96,7 +101,7 @@ function getCandidatePythons(env) {
   const venvSub = isWin ? path.join('.venv', 'Scripts', 'python.exe') : path.join('.venv', 'bin', 'python');
   const xdgData = (env.XDG_DATA_HOME || '').trim() || path.join(os.homedir(), '.local', 'share');
 
-  candidates.push({ bin: path.join(repoRoot, venvSub), prefixArgs: [] });
+  candidates.push({ bin: path.join(effectiveRepoRoot, venvSub), prefixArgs: [] });
   candidates.push({ bin: path.join(xdgData, 'synapse-cls-app', venvSub), prefixArgs: [] });
 
   if (isWin) {
@@ -128,8 +133,8 @@ function probeCandidate(candidate, env) {
   return res.status === 0;
 }
 
-const env = loadUserEnv();
-const candidates = getCandidatePythons(env);
+const { env, effectiveRepoRoot } = loadUserEnv();
+const candidates = getCandidatePythons(env, effectiveRepoRoot);
 const chosen = candidates.find((c) => probeCandidate(c, env));
 
 if (!chosen) {
@@ -141,7 +146,7 @@ if (!chosen) {
 }
 
 const child = spawn(chosen.bin, [...chosen.prefixArgs, '-m', 'synapse_cls', '--mode', 'mcp', ...process.argv.slice(2)], {
-  cwd: fs.existsSync(repoRoot) ? repoRoot : process.cwd(),
+  cwd: fs.existsSync(effectiveRepoRoot) ? effectiveRepoRoot : process.cwd(),
   env,
   shell: false,
   stdio: 'inherit',

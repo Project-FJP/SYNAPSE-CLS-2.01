@@ -1,13 +1,16 @@
 import React from 'react';
 import {
   Activity,
+  AppWindow,
   Bell,
   Cpu,
-  LayoutGrid,
   Layers,
+  LayoutGrid,
   LifeBuoy,
   Network,
+  PanelTop,
   PlusSquare,
+  Search,
   Settings,
   Terminal,
 } from 'lucide-react';
@@ -22,6 +25,7 @@ import type {
 interface DesktopShellProps {
   windows: DesktopWindowState[];
   activeWindowId: string | null;
+  layoutMode: 'focus' | 'desktop';
   adapterMode: HostAdapterMode;
   osHealthStatus: 'ok' | 'degraded' | 'offline';
   pythonConnected: boolean;
@@ -31,6 +35,8 @@ interface DesktopShellProps {
   onToggleNotifications: () => void;
   onClearNotifications: () => void;
   onChangeAdapter: (mode: HostAdapterMode) => void;
+  onChangeLayoutMode: (mode: 'focus' | 'desktop') => void;
+  onOpenCommandPalette: () => void;
   onOpenWindow: (windowId: string) => void;
   onTileWindows: () => void;
   onCascadeWindows: () => void;
@@ -63,6 +69,7 @@ const SHORT_LABELS: Record<string, string> = {
 export function DesktopShell({
   windows,
   activeWindowId,
+  layoutMode,
   adapterMode,
   osHealthStatus,
   pythonConnected,
@@ -72,6 +79,8 @@ export function DesktopShell({
   onToggleNotifications,
   onClearNotifications,
   onChangeAdapter,
+  onChangeLayoutMode,
+  onOpenCommandPalette,
   onOpenWindow,
   onTileWindows,
   onCascadeWindows,
@@ -203,32 +212,86 @@ export function DesktopShell({
 
           <button
             type="button"
-            onClick={onTileWindows}
-            title="Alle offenen Fenster kacheln"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer"
+            onClick={onOpenCommandPalette}
+            aria-label="Befehlspalette öffnen (Strg oder Cmd + K)"
+            title="Befehlspalette öffnen (Strg/Cmd+K)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
-            <LayoutGrid className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-            <span>Kacheln</span>
+            <Search className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+            <span className="hidden sm:inline">Befehle</span>
+            <kbd className="hidden md:inline px-1 py-0.5 rounded-[3px] bg-surface-container border border-outline-variant font-mono text-[10px] text-on-surface-variant">
+              ⌘K
+            </kbd>
           </button>
 
-          <button
-            type="button"
-            onClick={onCascadeWindows}
-            title="Fenster kaskadieren"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer"
+          <div
+            role="group"
+            aria-label="Arbeitsbereich-Layout umschalten"
+            className="flex items-center gap-0.5 p-0.5 rounded-[6px] bg-surface border border-outline-variant"
           >
-            <Layers className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-            <span>Kaskade</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => onChangeLayoutMode('focus')}
+              aria-pressed={layoutMode === 'focus'}
+              title="Fokus-Modus: Einzelansicht mit klaren Tabs"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                layoutMode === 'focus'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+              }`}
+            >
+              <PanelTop className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Fokus</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeLayoutMode('desktop')}
+              aria-pressed={layoutMode === 'desktop'}
+              title="Multi-Fenster-Desktop-Modus: Frei bewegliche Fenster"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                layoutMode === 'desktop'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+              }`}
+            >
+              <AppWindow className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Fenster</span>
+            </button>
+          </div>
+
+          {layoutMode === 'desktop' && (
+            <>
+              <button
+                type="button"
+                onClick={onTileWindows}
+                title="Alle offenen Fenster kacheln"
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <span>Kacheln</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onCascadeWindows}
+                title="Fenster kaskadieren"
+                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <span>Kaskade</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
             onClick={onNewHermesWindow}
-            title={`Neues Fenster öffnen (${adapter.newWindowShortcut})`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container whitespace-nowrap cursor-pointer"
+            title={`Neues Sitzungsfenster öffnen (${adapter.newWindowShortcut})`}
+            aria-label="Neues Sitzungsfenster öffnen"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container whitespace-nowrap cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
             <PlusSquare className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Neues Fenster</span>
+            <span className="hidden sm:inline">Neu</span>
           </button>
 
           <div className="relative">
@@ -306,20 +369,28 @@ export function DesktopShell({
         </div>
       </header>
 
-      {/* Main Multi-Window Desktop Workspace Canvas */}
+      {/* Main Workspace Canvas (Focus Tabs or Multi-Window Desktop) */}
       <main
-        onContextMenu={onDesktopContextMenu}
-        className="relative flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-3 lg:p-0 bg-[radial-gradient(circle_at_top_left,rgba(6,182,212,0.06),transparent_42%)]"
+        onContextMenu={layoutMode === 'desktop' ? onDesktopContextMenu : undefined}
+        className={`relative flex-1 min-h-0 bg-[radial-gradient(circle_at_top_left,rgba(6,182,212,0.06),transparent_42%)] ${
+          layoutMode === 'focus' ? 'overflow-y-auto p-3 sm:p-4' : 'overflow-y-auto lg:overflow-hidden p-3 lg:p-0'
+        }`}
       >
         {children}
       </main>
 
-      {/* Bottom Desktop Taskbar / Window Switcher */}
+      {/* Bottom Desktop Taskbar / Focus Tab Switcher */}
       <footer className="px-3 py-1.5 bg-surface-container-low border-t border-outline-variant flex items-center gap-3 shrink-0 z-40">
-        <nav aria-label="Fensterleiste" className="flex items-center gap-1.5 flex-1 min-w-0 overflow-x-auto">
+        <nav
+          aria-label={layoutMode === 'focus' ? 'Bereichs-Navigation' : 'Fensterleiste'}
+          className="flex items-center gap-1.5 flex-1 min-w-0 overflow-x-auto"
+        >
           {windows.map((win) => {
             const Icon = WINDOW_ICON[win.kind];
-            const isCurrent = win.id === activeWindowId && win.isOpen && !win.isMinimized;
+            const isCurrent =
+              layoutMode === 'focus'
+                ? win.id === activeWindowId
+                : win.id === activeWindowId && win.isOpen && !win.isMinimized;
             const label = SHORT_LABELS[win.id] ?? win.title;
             return (
               <button
@@ -327,17 +398,17 @@ export function DesktopShell({
                 type="button"
                 onClick={() => onOpenWindow(win.id)}
                 aria-pressed={isCurrent}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] border text-[12px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] border text-[12px] whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                   isCurrent
                     ? 'bg-primary-container border-primary text-on-primary-container font-medium'
-                    : win.isOpen
+                    : layoutMode === 'desktop' && win.isOpen
                       ? 'bg-surface-container border-outline text-on-surface hover:border-primary'
                       : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{label}</span>
-                {win.isOpen && (
+                {layoutMode === 'desktop' && win.isOpen && (
                   <span
                     className={`font-mono text-[10px] ${
                       win.isMinimized ? 'text-probable' : 'text-verified'

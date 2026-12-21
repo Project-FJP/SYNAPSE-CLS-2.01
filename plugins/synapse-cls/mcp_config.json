@@ -1,8 +1,12 @@
 {
   "mcpServers": {
-    "synapse-cls": {
+    "synapse-cls-memory": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs"]
+      "args": ["${PLUGIN_ROOT}/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs"],
+      "env": {
+        "SYNAPSE_DB_PATH": "",
+        "SYNAPSE_PYTHON_BIN": ""
+      }
     }
   }
 }

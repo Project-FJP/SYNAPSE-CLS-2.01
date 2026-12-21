@@ -358,13 +358,14 @@ export function CognitiveObservatoryPanel({
     }
     setLoading(true);
     try {
-      const res = await postBackendJson<{ status?: string; vault_dir?: string; files_written?: number }>(
-        apiBase,
-        '/api/obsidian/sync',
-        {}
-      );
+      const res = await postBackendJson<{
+        memory_dir?: string;
+        notes_written?: number;
+        concepts_written?: number;
+        stale_concepts_removed?: number;
+      }>(apiBase, '/api/obsidian/sync', {});
       onNotify(
-        `Obsidian-Vault synchronisiert (${res.files_written ?? '?'} Dateien)`
+        `Obsidian-Vault synchronisiert (${res.notes_written ?? 0} Notizen, ${res.concepts_written ?? 0} Konzepte)`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Obsidian-Vault-Sync fehlgeschlagen');

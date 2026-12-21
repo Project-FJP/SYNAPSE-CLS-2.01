@@ -48,11 +48,27 @@ def test_mcp_tools_end_to_end(tmp_path: Path) -> None:
 
 def test_optional_mcp_server_registration(tmp_path: Path) -> None:
     pytest.importorskip("mcp")
+    import asyncio
+
     engine = SynapseEngine(tmp_path / "synapse.db")
     engine.initialize(hydrate=True)
     try:
-        server = create_mcp_server(engine)
+        server = create_mcp_server(engine, vault_dir=tmp_path / "vault")
         assert server is not None
+
+        if hasattr(server, "list_tools"):
+            tools = asyncio.run(server.list_tools())
+            assert len(tools) >= 14
+            for t in tools:
+                assert getattr(t, "description", "").strip(), f"Missing docstring on tool {t.name}"
+                assert getattr(t, "inputSchema", None) is not None
+
+        if hasattr(server, "list_resources"):
+            resources = asyncio.run(server.list_resources())
+            uris = {str(r.uri): getattr(r, "mimeType", None) for r in resources}
+            assert "synapse://context/briefing" in uris
+            assert "synapse://context/health" in uris
+            assert uris.get("ui://synapse-cls/inspector.html") == "text/html;profile=mcp-app"
     finally:
         engine.close()
 
@@ -327,3 +343,110 @@ def test_fastapi_paket_b_agents_conflicts_and_health_auth(
         engine.close()
 
 
+def test_mcp_structured_errors_and_text_guard() -> None:
+    from synapse_cls.core.engine import EpisodeNotFoundError, GovernanceDeniedError, RateLimitExceededError
+    from synapse_cls.mcp.server import _safe_mcp_call, _safe_mcp_text
+    from synapse_cls.models import SemanticTriple
+
+    def _raise_gov() -> dict[str, str]:
+        raise GovernanceDeniedError("forbidden op")
+
+    gov = _safe_mcp_call(_raise_gov)
+    assert isinstance(gov, dict)
+    assert gov["code"] == "GOVERNANCE_DENIED"
+    assert "forbidden op" in gov["error"]
+    assert gov["hint"]
+
+    def _raise_nf() -> dict[str, str]:
+        raise EpisodeNotFoundError("ep_missing")
+
+    nf = _safe_mcp_call(_raise_nf)
+    assert isinstance(nf, dict) and nf["code"] == "NOT_FOUND"
+
+    def _raise_rl() -> dict[str, str]:
+        raise RateLimitExceededError("too fast")
+
+    rl = _safe_mcp_call(_raise_rl)
+    assert isinstance(rl, dict) and rl["code"] == "RATE_LIMITED"
+
+    def _raise_val() -> SemanticTriple:
+        return SemanticTriple.model_validate({"subject": "", "predicate": "", "object": ""})
+
+    val = _safe_mcp_call(_raise_val)
+    assert isinstance(val, dict) and val["code"] in {"VALIDATION_ERROR", "INVALID_ARGUMENT"}
+
+    text_err = _safe_mcp_text(lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert text_err.startswith("ERROR [INTERNAL_ERROR]:")
+    assert "Hint:" in text_err
+
+
+def test_mcp_inspector_html_escapes_untrusted_content(tmp_path: Path) -> None:
+    from synapse_cls.mcp.server import render_inspector_html
+
+    engine = SynapseEngine(tmp_path / "synapse.db")
+    engine.initialize(hydrate=True)
+    try:
+        tools = SynapseMCPTools(engine)
+        tools.remember(
+            agent_id="hermes",
+            episode_id="ep_xss",
+            text="Check <script>alert(1)</script>",
+            symbols=["service:inspector"],
+            triples=[
+                {
+                    "subject": "<img src=x onerror=alert(1)>",
+                    "predicate": "uses_port",
+                    "object": "8443",
+                }
+            ],
+            tags=["inspector_test"],
+        )
+        html_doc = render_inspector_html(tools)
+        assert "<!doctype html>" in html_doc.lower()
+        assert "READ-ONLY" in html_doc
+        assert "<script>alert(1)</script>" not in html_doc
+        assert "<img src=x onerror=alert(1)>" not in html_doc
+    finally:
+        engine.close()
+
+
+def test_plugin_bundle_manifests_are_valid() -> None:
+    import json
+
+    repo_root = Path(__file__).resolve().parents[2]
+    plugin_dir = repo_root / "plugins" / "synapse-cls"
+    plugin_json = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    allowed_fields = {
+        "name",
+        "displayName",
+        "version",
+        "description",
+        "author",
+        "homepage",
+        "repository",
+        "logo",
+        "suggestedPrompts",
+        "disabled",
+    }
+    assert set(plugin_json.keys()).issubset(allowed_fields)
+    assert plugin_json["name"] == "synapse-cls"
+    assert isinstance(plugin_json.get("suggestedPrompts"), list)
+    assert 1 <= len(plugin_json["suggestedPrompts"]) <= 3
+    assert (plugin_dir / plugin_json["logo"]).is_file()
+
+    mcp_cfg = json.loads((plugin_dir / "mcp_config.json").read_text(encoding="utf-8"))
+    assert "synapse-cls-memory" in mcp_cfg["mcpServers"]
+    assert "SYNAPSE_DB_PATH" in mcp_cfg["mcpServers"]["synapse-cls-memory"]["env"]
+
+    mcp_tpl = json.loads((plugin_dir / "mcp_config.template.json").read_text(encoding="utf-8"))
+    assert mcp_tpl["mcpServers"]["synapse-cls-memory"]["args"] == ["-m", "synapse_cls", "--mode", "mcp"]
+
+    agents_md = (plugin_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    assert not agents_md.lstrip().startswith("---")
+    assert "synapse-cls-memory" in agents_md
+
+    skill_md = (plugin_dir / "skills" / "synapse-memory" / "SKILL.md").read_text(encoding="utf-8")
+    assert skill_md.startswith("---")
+    assert "get_agent_briefing" in skill_md
+    assert "unlearn_tag" in skill_md
+    assert (plugin_dir / "scripts" / "install_plugin.mjs").is_file()

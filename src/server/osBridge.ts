@@ -285,6 +285,28 @@ export function resolvePythonRuntime(workspaceDir?: string): PythonRuntimeInfo {
   };
 }
 
+export function getProcessPreflightError(profileId: string, py: PythonRuntimeInfo): string | null {
+  if (profileId !== 'synapse-api-server' && profileId !== 'python-core-selftest') {
+    return null;
+  }
+  if (!py.available) {
+    return (
+      'Kein Python-Interpreter gefunden (.venv, SYNAPSE_PYTHON_BIN oder PATH). ' +
+      'Einrichten mit: python3 -m venv .venv && pip install -e "./synapse_cls[api,mcp]"'
+    );
+  }
+  const missing: string[] = [];
+  if (!py.modules.synapse_cls) missing.push('synapse_cls');
+  if (profileId === 'synapse-api-server' && !py.modules.fastapi) missing.push('fastapi');
+  if (missing.length > 0) {
+    return (
+      `Fehlende Python-Pakete für ${profileId} (${py.bin ?? py.command}): ${missing.join(', ')}. ` +
+      'Installieren mit: pip install -e "./synapse_cls[api,mcp]"'
+    );
+  }
+  return null;
+}
+
 function isLoopbackUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -504,6 +526,27 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     const st = runtimeMap.get(profileId)!;
     if (st.child && st.status === 'running') {
       return toProcessInfo(def);
+    }
+
+    if (!options.profiles && (profileId === 'synapse-api-server' || profileId === 'python-core-selftest')) {
+      const py = resolvePythonRuntime(workspaceDir);
+      const preflightError = getProcessPreflightError(profileId, py);
+      if (preflightError) {
+        st.status = 'error';
+        st.lastError = preflightError;
+        pushProcessOutput(st, `[preflight] ${preflightError}`);
+        await appendLog('ERROR', def.id, preflightError);
+        throw new Error(preflightError);
+      }
+      // Refresh resolved Python binary dynamically in case .venv was created after server start
+      def.command = py.command;
+      const tailArgs =
+        profileId === 'synapse-api-server'
+          ? def.args.slice(def.args.indexOf('-m'))
+          : ['-m', 'synapse_cls', '--mode', 'selftest'];
+      if (tailArgs.length > 0 && tailArgs[0] === '-m') {
+        def.args = [...py.baseArgs, ...tailArgs];
+      }
     }
 
     st.lastError = null;

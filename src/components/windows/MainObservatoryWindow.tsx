@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Brain,
   CheckCircle2,
   GitBranch,
@@ -20,7 +21,9 @@ import { ConsolidationPruning } from '../ConsolidationPruning';
 import { TraceSimulator } from '../TraceSimulator';
 import { TermHint } from '../TermHint';
 
-type ObservatorySubView = 'overview' | 'retrieval' | 'consolidation' | 'simulator' | 'cognitive';
+export type ObservatorySubView = 'overview' | 'retrieval' | 'consolidation' | 'simulator' | 'cognitive';
+
+const LS_QUICKSTART_HIDDEN_KEY = 'synapse_quickstart_hidden_v1';
 
 interface MainObservatoryWindowProps {
   state: SynapseObservatoryState;
@@ -62,6 +65,8 @@ interface MainObservatoryWindowProps {
   }) => Promise<{ traceId: string | null; tripleCount: number; dropped?: boolean; error?: string }>;
   onQueryPolicy?: (tokens: string[]) => Promise<ProceduralPolicy | null>;
   onOpenDesktopWindow?: (windowId: string) => void;
+  onRunDiagnostics?: () => void;
+  requestedSubView?: { view: ObservatorySubView; nonce: number } | null;
   onNotify: (msg: string) => void;
 }
 
@@ -91,17 +96,53 @@ export function MainObservatoryWindow({
   onCascadePurge,
   onEncodeFreeText,
   onQueryPolicy,
+  onOpenDesktopWindow,
+  onRunDiagnostics,
+  requestedSubView,
   onNotify,
 }: MainObservatoryWindowProps) {
   const [subView, setSubView] = useState<ObservatorySubView>('overview');
   const [urlInput, setUrlInput] = useState(backend.apiBase);
   const [tokenInput, setTokenInput] = useState(() => getBackendApiToken());
-  const [showOnboarding, setShowOnboarding] = useState(true);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LS_QUICKSTART_HIDDEN_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useEffect(() => {
+    setUrlInput(backend.apiBase);
+  }, [backend.apiBase]);
+
+  useEffect(() => {
+    if (requestedSubView) {
+      setSubView(requestedSubView.view);
+    }
+  }, [requestedSubView]);
+
+  const toggleOnboarding = () => {
+    setShowOnboarding((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.removeItem(LS_QUICKSTART_HIDDEN_KEY);
+        else localStorage.setItem(LS_QUICKSTART_HIDDEN_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const isLive = backend.mode === 'connected';
   const pyAvailable = Boolean(systemInfo?.python?.available);
   const pyFastApiReady = Boolean(systemInfo?.python?.modules?.fastapi);
+  const step1Done = pyAvailable && pyFastApiReady;
+  const step2Done = isLive;
+  const step3Done = state.episodes.length > 0;
+  const completedSteps = [step1Done, step2Done, step3Done, false].filter(Boolean).length;
 
   function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
     let nextIdx = -1;
@@ -118,10 +159,91 @@ export function MainObservatoryWindow({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Unambiguous Demo vs. Live Mode Banner + Optional First-Run Checklist */}
+      {/* Structured Error Guidance Banner with 1-Click Remediation */}
+      {backend.mode === 'error' && (
+        <section
+          role="alert"
+          aria-label="Verbindungsfehler und Lösungsvorschläge"
+          className="bg-quarantined-container/35 border border-quarantined rounded-[8px] p-3 flex flex-col gap-2"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-quarantined shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex flex-col gap-0.5 text-[12px]">
+                <span className="font-semibold text-on-quarantined-container">
+                  {backend.errorKind === 'auth'
+                    ? 'Authentifizierung fehlgeschlagen (HTTP 401/403)'
+                    : backend.errorKind === 'unreachable'
+                      ? 'Python-Backend derzeit nicht erreichbar'
+                      : 'Fehler bei der Backend-Kommunikation'}
+                </span>
+                <span className="text-[11px] text-on-surface-variant">
+                  {backend.errorKind === 'auth'
+                    ? 'Der hinterlegte Bearer-Token (SYNAPSE_API_TOKEN) fehlt oder ist ungültig. Prüfe ihn in den Einstellungen.'
+                    : backend.errorKind === 'unreachable'
+                      ? 'Stelle sicher, dass der API-Server läuft, kein anderer Dienst den Port belegt und die URL korrekt ist.'
+                      : 'Die Python-API hat einen unerwarteten HTTP-Status zurückgegeben. Prüfe URL, Version und Server-Logs.'}
+                </span>
+                {backend.errorMessage && (
+                  <span className="font-mono text-[10px] text-quarantined truncate" title={backend.errorMessage}>
+                    Detail: {backend.errorMessage}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {backend.errorKind === 'auth' && onOpenDesktopWindow && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDesktopWindow('settings')}
+                  className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                >
+                  Einstellungen öffnen
+                </button>
+              )}
+              {backend.errorKind === 'unreachable' && onStartAndConnectApi && (
+                <button
+                  type="button"
+                  onClick={() => onStartAndConnectApi(urlInput, tokenInput)}
+                  className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                >
+                  API-Server starten
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onConnectBackend(urlInput, tokenInput)}
+                className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
+              >
+                Neu versuchen
+              </button>
+              {onRunDiagnostics && (
+                <button
+                  type="button"
+                  onClick={onRunDiagnostics}
+                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  Selftest starten
+                </button>
+              )}
+              {onOpenDesktopWindow && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDesktopWindow(backend.errorKind === 'http' ? 'logs' : 'diagnostics')}
+                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  {backend.errorKind === 'http' ? 'Logs öffnen' : 'Diagnose öffnen'}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Unambiguous Demo vs. Live Mode Banner + Optional 4-Step Quickstart-Stepper */}
       {!isLive ? (
         <section
-          aria-label="Modus-Hinweis und Ersteinrichtung"
+          aria-label="Modus-Hinweis und Quickstart-Assistent"
           className="bg-probable-container/25 border border-probable rounded-[8px] p-3 flex flex-col gap-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -130,45 +252,64 @@ export function MainObservatoryWindow({
                 <span className="font-mono text-[11px] font-semibold text-probable">
                   DEMO-SANDBOX · Beispieldaten im Browser
                 </span>
-                <span className="text-[11px] text-on-surface-variant">
-                  Adapter: {adapterMode.toUpperCase()}
-                  {backend.mode === 'error' ? ` · Fehler: ${backend.errorMessage ?? 'Nicht erreichbar'}` : ''}
+                <span className="font-mono text-[11px] text-on-surface-variant">
+                  Adapter: {adapterMode.toUpperCase()} · Quickstart: {completedSteps}/4
                 </span>
               </div>
               <p className="text-[12px] text-on-surface">
-                Änderungen betreffen aktuell nur die lokale Browser-Demo. Verbinde den lokalen Python-Server für echte persistente Daten (SQLite-WAL).
+                Änderungen werden im Demo-Modus nicht dauerhaft in SQLite gespeichert. Verbinde die lokale Python-API für den Live-Betrieb.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setShowOnboarding((prev) => !prev)}
+              onClick={toggleOnboarding}
+              aria-expanded={showOnboarding}
               className="text-[11px] font-mono text-on-surface-variant hover:text-on-surface cursor-pointer underline"
             >
-              {showOnboarding ? 'Checkliste ausblenden' : 'Ersteinrichtung anzeigen'}
+              {showOnboarding ? 'Quickstart ausblenden' : 'Quickstart anzeigen'}
             </button>
           </div>
 
           {showOnboarding && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1 border-t border-probable/40">
-              <div className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex items-start gap-2">
-                <CheckCircle2
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${pyAvailable ? 'text-verified' : 'text-probable'}`}
-                  aria-hidden="true"
-                />
-                <div className="flex flex-col gap-0.5 text-[11px]">
-                  <span className="font-semibold text-on-surface">1. Python / .venv-Status</span>
-                  <span className="text-on-surface-variant">
-                    {pyAvailable
-                      ? `${systemInfo?.python?.version ?? 'Python'} erkannt · FastAPI: ${pyFastApiReady ? 'bereit' : 'fehlt'}`
-                      : 'Python noch nicht erkannt (OS-Bridge / .venv prüfen).'}
-                  </span>
+            <ol className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 pt-2 border-t border-probable/40">
+              {/* Step 1 */}
+              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${step1Done ? 'text-verified' : 'text-probable'}`}
+                    aria-hidden="true"
+                  />
+                  <div className="flex flex-col gap-0.5 text-[11px]">
+                    <span className="font-semibold text-on-surface">1. Backend / OS-Bridge prüfen</span>
+                    <span className="text-on-surface-variant">
+                      {pyAvailable
+                        ? `${systemInfo?.python?.version ?? 'Python'} · FastAPI: ${pyFastApiReady ? 'bereit' : 'fehlt'}`
+                        : 'Python / .venv noch nicht erkannt.'}
+                    </span>
+                  </div>
                 </div>
-              </div>
+                {onOpenDesktopWindow && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDesktopWindow('diagnostics')}
+                    className="inline-flex items-center justify-center px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                  >
+                    Diagnose prüfen
+                  </button>
+                )}
+              </li>
 
-              <div className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
-                <div className="text-[11px]">
-                  <span className="font-semibold text-on-surface block">2. API-Server starten &amp; verbinden</span>
-                  <span className="text-on-surface-variant">Startet das Backend lokal und wechselt in den Live-Modus.</span>
+              {/* Step 2 */}
+              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${step2Done ? 'text-verified' : 'text-on-surface-variant'}`}
+                    aria-hidden="true"
+                  />
+                  <div className="text-[11px]">
+                    <span className="font-semibold text-on-surface block">2. Verbindung herstellen</span>
+                    <span className="text-on-surface-variant">Startet das Backend lokal und synchronisiert Live-Daten.</span>
+                  </div>
                 </div>
                 {onStartAndConnectApi && (
                   <button
@@ -177,25 +318,65 @@ export function MainObservatoryWindow({
                     className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium hover:bg-on-primary-container cursor-pointer"
                   >
                     <Rocket className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>API-Server starten &amp; verbinden</span>
+                    <span>Starten &amp; verbinden</span>
                   </button>
                 )}
-              </div>
+              </li>
 
-              <div className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
-                <div className="text-[11px]">
-                  <span className="font-semibold text-on-surface block">3. Erste Episode speichern</span>
-                  <span className="text-on-surface-variant">Lege eine Test-Erinnerung mit strukturierten Tripeln an.</span>
+              {/* Step 3 */}
+              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${step3Done ? 'text-verified' : 'text-on-surface-variant'}`}
+                    aria-hidden="true"
+                  />
+                  <div className="text-[11px]">
+                    <span className="font-semibold text-on-surface block">3. Erste Episode speichern</span>
+                    <span className="text-on-surface-variant">
+                      {step3Done
+                        ? `${state.episodes.length} Episoden geladen. Teste neue Tripel.`
+                        : 'Lege eine erste Erinnerung mit Tripeln an.'}
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSubView('simulator')}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                  className="inline-flex items-center justify-center px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
                 >
-                  <span>Zum Trace-Simulator</span>
+                  Trace-Simulator
                 </button>
-              </div>
-            </div>
+              </li>
+
+              {/* Step 4 */}
+              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <Search className="w-4 h-4 shrink-0 mt-0.5 text-primary" aria-hidden="true" />
+                  <div className="text-[11px]">
+                    <span className="font-semibold text-on-surface block">4. Recall &amp; MCP testen</span>
+                    <span className="text-on-surface-variant">Prüfe Abrufqualität oder richte MCP für Agenten ein.</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSubView('retrieval')}
+                    className="flex-1 inline-flex items-center justify-center px-2 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                  >
+                    Recall testen
+                  </button>
+                  {onOpenDesktopWindow && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDesktopWindow('diagnostics')}
+                      className="inline-flex items-center justify-center px-2 py-1 rounded-[5px] bg-surface border border-outline-variant text-on-surface-variant text-[11px] hover:border-primary hover:text-on-surface cursor-pointer"
+                    >
+                      MCP
+                    </button>
+                  )}
+                </div>
+              </li>
+            </ol>
           )}
         </section>
       ) : (
@@ -274,14 +455,17 @@ export function MainObservatoryWindow({
               <span>Schlaf-Replay</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onExecutePruning}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container whitespace-nowrap cursor-pointer"
-            >
-              <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Sicher bereinigen</span>
-            </button>
+            <span className="inline-flex items-center">
+              <button
+                type="button"
+                onClick={onExecutePruning}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container whitespace-nowrap cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sicher bereinigen</span>
+              </button>
+              <TermHint term="4-%-Circuit-Breaker" />
+            </span>
           </div>
         </div>
 
@@ -327,7 +511,13 @@ export function MainObservatoryWindow({
         aria-labelledby={`obs-tab-${subView}`}
         className="flex flex-col flex-1"
       >
-        {subView === 'overview' && <CognitiveOverview state={state} isLive={isLive} />}
+        {subView === 'overview' && (
+          <CognitiveOverview
+            state={state}
+            isLive={isLive}
+            onOpenSimulator={() => setSubView('simulator')}
+          />
+        )}
         {subView === 'retrieval' && (
           <RetrievalAudit
             state={state}

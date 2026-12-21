@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ExternalLink, Play, Plus, RotateCw, Square, Terminal } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Play, Plus, RotateCw, Square, Terminal } from 'lucide-react';
 import type { ManagedProcessInfo } from '../../core/types';
 import type { ConnectedAgent, SynapseObservatoryState } from '../../engine/synapseEngine';
 
@@ -17,6 +17,9 @@ interface SessionsAgentsWindowProps {
   onToggleAgentQuarantine: (agentId: string) => void;
   onAddClient: (name: string, modelLabel: string, trust: number) => void;
   onDetachSession: (agent: ConnectedAgent) => void;
+  onOpenDiagnostics?: () => void;
+  onOpenSettings?: () => void;
+  onRunDiagnostics?: () => void;
 }
 
 export function SessionsAgentsWindow({
@@ -33,6 +36,9 @@ export function SessionsAgentsWindow({
   onToggleAgentQuarantine,
   onAddClient,
   onDetachSession,
+  onOpenDiagnostics,
+  onOpenSettings,
+  onRunDiagnostics,
 }: SessionsAgentsWindowProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
@@ -80,14 +86,62 @@ export function SessionsAgentsWindow({
         {processError && (
           <div
             role="alert"
-            className="p-2.5 rounded-[6px] bg-quarantined-container border border-quarantined text-on-quarantined-container text-[12px]"
+            className="p-3 rounded-[6px] bg-quarantined-container border border-quarantined text-on-quarantined-container flex flex-col gap-2"
           >
-            {processError}
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-quarantined shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="flex flex-col gap-0.5 text-[12px]">
+                <span className="font-semibold">Prozess konnte nicht gestartet oder gesteuert werden</span>
+                <span className="text-[11px] font-mono text-quarantined break-words">{processError}</span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              {onRunDiagnostics && (
+                <button
+                  type="button"
+                  onClick={onRunDiagnostics}
+                  className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                >
+                  Selftest starten
+                </button>
+              )}
+              {onOpenDiagnostics && (
+                <button
+                  type="button"
+                  onClick={onOpenDiagnostics}
+                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
+                >
+                  Diagnose öffnen
+                </button>
+              )}
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  Einstellungen öffnen
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-2">
-          {processes.map((proc) => {
+          {processes.length === 0 ? (
+            <div className="p-5 rounded-[6px] bg-surface border border-outline-variant text-center flex flex-col items-center gap-2">
+              <p className="text-[12px] text-on-surface-variant">
+                Keine OS-Prozesse geladen. Prüfe die Verbindung zur OS-Bridge.
+              </p>
+              <button
+                type="button"
+                onClick={onRefreshProcesses}
+                className="px-3 py-1 rounded-[5px] bg-surface-container border border-outline text-[11px] text-primary hover:border-primary cursor-pointer"
+              >
+                Status neu laden
+              </button>
+            </div>
+          ) : processes.map((proc) => {
             const isBusy = processBusyId === proc.id;
             const isRunning = proc.status === 'running';
             return (
@@ -285,7 +339,20 @@ export function SessionsAgentsWindow({
         )}
 
         <div className="grid grid-cols-1 gap-2">
-          {state.agents.map((agent) => (
+          {state.agents.length === 0 ? (
+            <div className="p-5 rounded-[6px] bg-surface border border-outline-variant text-center flex flex-col items-center gap-2">
+              <p className="text-[12px] text-on-surface-variant">
+                Noch keine Agenten-Sitzungen registriert.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(true)}
+                className="px-3 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+              >
+                Erste Sitzung anlegen
+              </button>
+            </div>
+          ) : state.agents.map((agent) => (
             <div
               key={agent.id}
               className="p-3 rounded-[6px] bg-surface border border-outline-variant flex flex-wrap items-center justify-between gap-3"
