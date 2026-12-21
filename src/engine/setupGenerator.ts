@@ -268,8 +268,8 @@ export function buildGitHubReleaseNotes(version: string = RELEASE_VERSION): stri
     '',
     '### Highlights',
     '- **SYNAPSE-CLS v5.0 Package (`synapse_cls/`):** Modular Python 3.12+ engine with SQLite-WAL, cross-process `PRAGMA data_version` RAM sync, 8,192-bit SDR FlyHash/Low-Rank semantic encoding, Unitary Phasor binding, Online MarginGuard, QUBO replay, and Quantum Walk multi-hop reasoning.',
-    '- **Unified CLI, FastAPI & FastMCP (`python -m synapse_cls` / `synapse-cls-mcp`):** Supports `--mode api`, `--mode mcp`, and `--mode selftest` with background idle-sleep consolidation, 19 documented MCP tools, 2 resources, and structured error payloads.',
-    '- **Antigravity Plugin (`plugins/synapse-cls/`):** Ready-to-use `plugin.json`, portable `launch_mcp.mjs`, governance `rules/AGENTS.md`, and 3 workflow skills.',
+    '- **Unified CLI, FastAPI & FastMCP (`python -m synapse_cls` / `synapse-cls-mcp`):** Supports `--mode api`, `--mode mcp`, and `--mode selftest` with background idle-sleep consolidation, 19 documented MCP tools, 3 resources (incl. `ui://synapse-cls/inspector.html`), and structured error payloads.',
+    '- **Antigravity Plugin (`plugins/synapse-cls/`):** Ready-to-use `plugin.json`, portable `launch_mcp.mjs`, `install_plugin.mjs`, governance `rules/AGENTS.md`, and 4 workflow skills.',
     '- **Observatory UI (`src/`):** 6-window desktop & Hermes/Claude shell synchronized directly against `synapse_cls/api/app.py` with v5.0 quantum telemetry and interactive Claude/Antigravity setup generator.',
   ].join('\n');
 }

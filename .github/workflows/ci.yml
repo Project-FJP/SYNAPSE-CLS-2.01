@@ -76,7 +76,9 @@ jobs:
         run: |
           node --check electron/main.cjs
           node --check plugins/synapse-cls/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs
+          node --check plugins/synapse-cls/scripts/install_plugin.mjs
           bash -n installers/unix/start.sh
+          bash -n installers/unix/install.sh
           node -e "for (const p of ['plugins/synapse-cls/plugin.json', 'plugins/synapse-cls/mcp_config.json']) { JSON.parse(require('fs').readFileSync(p, 'utf8')); }"
 
       - name: Build production bundle

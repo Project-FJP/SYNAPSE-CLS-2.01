@@ -263,7 +263,8 @@ When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `
 * Temporal & Reasoning: `query_timeline`, `reason_multi_hop`
 * Conflict & Governance Triage: `list_open_conflicts`, `resolve_memory_conflict`, `list_hypotheses`, `review_hypothesis`, `get_audit_log`
 * Briefing, Presets, Ops & Telemetry: `get_agent_briefing`, `export_knowledge_markdown`, `set_memory_preset`, `trigger_sleep_consolidation`, `sync_obsidian_vault`, `get_quantum_status`, `set_quantum_config`
-* Resources: `synapse://context/briefing` (`text/markdown`), `synapse://context/health` (`application/json`)
+* Resources: `synapse://context/briefing` (`text/markdown`), `synapse://context/health` (`application/json`), `ui://synapse-cls/inspector.html` (`text/html;profile=mcp-app`)
+* Antigravity Installer: `node plugins/synapse-cls/scripts/install_plugin.mjs` (see `plugins/synapse-cls/README.md`)
 
 ---
 

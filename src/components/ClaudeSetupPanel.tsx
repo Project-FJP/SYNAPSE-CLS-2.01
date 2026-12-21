@@ -413,12 +413,13 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
             <ul className="space-y-2 text-[12px] text-on-surface-variant">
               <li><code className="font-mono text-verified">plugin.json</code> — Manifest mit 3 Suggested Prompts &amp; SVG-Logo</li>
               <li><code className="font-mono text-verified">rules/AGENTS.md</code> — Verbindliche Recall-first- &amp; Governance-Regeln</li>
+              <li><code className="font-mono text-verified">skills/synapse-memory</code> — Kompletter Praxis-Leitfaden &amp; Governance</li>
               <li><code className="font-mono text-verified">skills/synapse-memory-workflow</code> — Briefing, Recall &amp; Remember</li>
               <li><code className="font-mono text-verified">skills/synapse-conflict-and-hypothesis-review</code> — Triage-Workflows</li>
               <li><code className="font-mono text-verified">skills/synapse-ops-and-vault</code> — Sleep, Audit, Vault &amp; <code className="font-mono text-on-surface">launch_mcp.mjs</code></li>
             </ul>
             <p className="text-[11px] text-on-surface-variant pt-2 border-t border-outline-variant">
-              19 MCP-Tools &amp; 2 Resources (<code className="font-mono text-on-surface">briefing</code>, <code className="font-mono text-on-surface">health</code>) bereit.
+              19 MCP-Tools &amp; 3 Resources (<code className="font-mono text-on-surface">briefing</code>, <code className="font-mono text-on-surface">health</code>, <code className="font-mono text-on-surface">inspector.html</code>) bereit.
             </p>
           </div>
         </div>

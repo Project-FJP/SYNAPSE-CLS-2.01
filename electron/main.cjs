@@ -101,7 +101,7 @@ app.whenReady().then(async () => {
   await waitForServer(`http://127.0.0.1:${PORT}/api/os/health`);
   createDesktopWindow();
 
-  globalShortcut.register('CommandOrControl+Shift+N', () => {
+  globalShortcut.register('Alt+N', () => {
     createDesktopWindow('adapter=hermes&window=sessions&detached=1');
   });
 });

@@ -557,7 +557,7 @@ export default function App() {
         {
           sessionId: targetId,
           title: `Hermes Fenster · ${firstAgent?.name ?? 'Neue Sitzung'}`,
-          subtitle: 'Ausgelöste Mehrfenster-Sitzung (Cmd/Ctrl+Shift+N)',
+          subtitle: 'Ausgelöste Mehrfenster-Sitzung (Alt+N)',
         },
         viewport
       );
