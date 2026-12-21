@@ -24,7 +24,7 @@ class QuantumMathConfig(BaseModel):
     semantic_local_files_only: bool = True
     use_low_rank_projection: bool = False
     low_rank_bond_dim: int = Field(default=24, ge=4, le=128)
-    margin_guard_threshold: float = -0.75
+    margin_guard_threshold: float = Field(default=-0.75, ge=-10.0, le=10.0)
     hash_algorithm: Literal["sha256", "sha3_256", "blake2b"] = "sha256"
 
 

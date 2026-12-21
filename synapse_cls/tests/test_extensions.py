@@ -377,7 +377,7 @@ def test_briefing_markdown_export_fastapi_and_mcp_extensions(tmp_path: Path) -> 
         assert "paths" in r_hop
         r_fmt = tools.recall_formatted(query_text="Vault-Service", output_format="yaml")
         assert r_fmt["formatted_output"]["format"] == "yaml"
-        preset_res = tools.set_memory_preset("graphiti_bitemporal")
+        preset_res = tools.set_memory_preset("graphiti_bitemporal", agent_id="system_admin")
         assert preset_res["name"] == "graphiti_bitemporal"
         assert "[[Vault-Service]]" in tools.export_knowledge_markdown()
         assert len(tools.get_agent_briefing(max_chars=300)) <= 300

@@ -270,6 +270,14 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     )
     memory_dir = paths.vault_dir / OBSIDIAN_MEMORY_DIRNAME
 
+    mcp_agent_id_pinned = bool(os.environ.get("SYNAPSE_MCP_AGENT_ID", "").strip())
+    warnings: list[str] = []
+    if not mcp_agent_id_pinned:
+        warnings.append(
+            "SYNAPSE_MCP_AGENT_ID is not set; MCP mutating tools fall back to caller-supplied agent_id. "
+            "Configure SYNAPSE_MCP_AGENT_ID in the MCP host for pinned identity enforcement."
+        )
+
     healthy = (not db_exists) or (integrity.lower() == "ok")
     report: dict[str, Any] = {
         "status": "ok" if healthy else "error",
@@ -285,7 +293,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "env_file_exists": env_file.is_file(),
             "env_file_mode": env_mode,
             "api_token_configured": bool(os.environ.get("SYNAPSE_API_TOKEN", "").strip()),
+            "mcp_agent_id_pinned": mcp_agent_id_pinned,
         },
+        "warnings": warnings,
         "database": {
             "exists": db_exists,
             "integrity_check": integrity,

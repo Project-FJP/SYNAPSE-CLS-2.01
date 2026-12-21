@@ -391,6 +391,18 @@ class SynapseEngine:
             return True
         return False
 
+    @property
+    def is_initialized(self) -> bool:
+        """Return whether the SQLite storage engine has been initialized."""
+        return self._initialized
+
+    def ensure_ready(self) -> None:
+        """Ensure storage is initialized/hydrated and synchronized with external WAL writes."""
+        if not self._initialized:
+            self.initialize(hydrate=True)
+        else:
+            self.sync_if_stale()
+
     def start_sleep_scheduler(self, poll_interval_seconds: float = 1.0) -> BackgroundSleepScheduler:
         if self._sleep_scheduler is None:
             self._sleep_scheduler = BackgroundSleepScheduler(
@@ -626,6 +638,12 @@ class SynapseEngine:
                 details={"action": action, "reason": reason},
                 timestamp=now_int,
             )
+
+    def log_governance_denial(
+        self, agent_id: str, action: str, reason: str, target_id: str | None = None
+    ) -> None:
+        """Record a governance denial event in the persistent audit log."""
+        self._log_governance_denial(agent_id, action, reason, target_id=target_id)
 
     def _enforce_write_policy(self, agent_id: str) -> AgentPolicy:
         policy = self.get_agent_policy(agent_id)

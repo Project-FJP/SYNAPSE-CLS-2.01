@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -63,10 +64,17 @@ def test_optional_mcp_server_registration(tmp_path: Path) -> None:
             for t in tools:
                 assert getattr(t, "description", "").strip(), f"Missing docstring on tool {t.name}"
                 assert getattr(t, "inputSchema", None) is not None
+            def _get_anno(anno: Any, camel: str, snake: str) -> Any:
+                if hasattr(anno, "model_dump"):
+                    dumped = anno.model_dump(by_alias=True)
+                    if camel in dumped:
+                        return dumped[camel]
+                return getattr(anno, camel, getattr(anno, snake, None))
+
             if "recall" in by_name and getattr(by_name["recall"], "annotations", None) is not None:
-                assert by_name["recall"].annotations.readOnlyHint is True
+                assert _get_anno(by_name["recall"].annotations, "readOnlyHint", "read_only_hint") is True
             if "unlearn_tag" in by_name and getattr(by_name["unlearn_tag"], "annotations", None) is not None:
-                assert by_name["unlearn_tag"].annotations.destructiveHint is True
+                assert _get_anno(by_name["unlearn_tag"].annotations, "destructiveHint", "destructive_hint") is True
 
         if hasattr(server, "list_resources"):
             resources = asyncio.run(server.list_resources())
@@ -178,7 +186,7 @@ def test_mcp_extended_tools_and_obsidian_sync(tmp_path: Path) -> None:
         )
         assert rem["accepted"] is True
 
-        sleep_res = tools.trigger_sleep_consolidation(batch_size=8, cycles=1)
+        sleep_res = tools.trigger_sleep_consolidation(agent_id="system_admin", batch_size=8, cycles=1)
         assert isinstance(sleep_res, dict)
 
         conflicts = tools.list_open_conflicts(limit=10)
@@ -191,7 +199,7 @@ def test_mcp_extended_tools_and_obsidian_sync(tmp_path: Path) -> None:
         assert isinstance(audit, list)
         assert len(audit) >= 1
 
-        vault_res = tools.sync_obsidian_vault()
+        vault_res = tools.sync_obsidian_vault(agent_id="system_admin")
         assert isinstance(vault_res, dict)
         assert (tmp_path / "vault" / "00_Synapse_Memory").is_dir()
     finally:
