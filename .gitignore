@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pkl
+synapse_state.pkl*
+
+# Frontend / Node
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+
+# Packaging & Tests
+*.spec
+.pytest_cache/
+
+# Secrets & Local Runtime Data
+.env*
+!.env.example
+.synapse-data/
+

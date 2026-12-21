@@ -1,0 +1,817 @@
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any, Literal, TypeVar
+
+from pydantic import Field, ValidationError
+
+from synapse_cls.config import SynapseConfig
+from synapse_cls.core.engine import (
+    EpisodeNotFoundError,
+    GovernanceDeniedError,
+    RateLimitExceededError,
+    SynapseEngine,
+)
+from synapse_cls.core.extensions import (
+    build_agent_briefing,
+    export_knowledge_markdown,
+    list_open_conflicts_detailed,
+    multi_hop_reason,
+    recall_temporal_window,
+    resolve_conflict,
+)
+from synapse_cls.models import AuditOperation, ContextMetadata, SemanticTriple, TrustBucket
+from synapse_cls.ops import (
+    ensure_runtime_directories,
+    load_user_env,
+    resolve_runtime_paths,
+    run_schema_migrations,
+    sync_obsidian_vault as _ops_sync_obsidian_vault,
+)
+
+OutputFormat = Literal["auto", "markdown", "yaml", "json", "toon"]
+ConflictDecision = Literal[
+    "keep_existing_quarantine_new",
+    "accept_new_reconsolidate",
+    "keep_both_separate",
+]
+MemoryPresetName = Literal[
+    "synapse_cls",
+    "mem0_add_update",
+    "graphiti_bitemporal",
+    "letta_sleep",
+]
+RolePresetName = Literal["untrusted_reader", "worker", "supervisor"]
+SemanticBackendName = Literal["auto", "ngram", "onnx"]
+HashAlgorithmName = Literal["sha256", "sha3_256", "blake2b"]
+AuditOperationName = Literal[
+    "REMEMBER",
+    "RECALL",
+    "SLEEP",
+    "RECONSOLIDATE",
+    "PRUNE",
+    "PRUNE_ROLLBACK",
+    "UNLEARN",
+    "CORRUPTION_DETECTED",
+    "GOVERNANCE_DENIED",
+    "POLICY_UPDATED",
+]
+HypothesisStatus = Literal["hypothesis", "active", "rejected", "superseded", "quarantined"]
+
+_T = TypeVar("_T")
+
+
+def _coerce_triples(
+    raw_triples: list[SemanticTriple] | list[dict[str, Any]] | None,
+) -> list[SemanticTriple] | None:
+    if raw_triples is None:
+        return None
+    out: list[SemanticTriple] = []
+    for item in raw_triples:
+        if isinstance(item, SemanticTriple):
+            out.append(item)
+        else:
+            out.append(SemanticTriple.model_validate(item))
+    return out
+
+
+def _structured_error(exc: Exception) -> dict[str, str]:
+    if isinstance(exc, RateLimitExceededError):
+        return {
+            "error": str(exc),
+            "code": "RATE_LIMITED",
+            "hint": "Wait briefly before retrying or ask an admin to raise rate_limit_per_min for this agent_id.",
+        }
+    if isinstance(exc, GovernanceDeniedError):
+        return {
+            "error": str(exc),
+            "code": "GOVERNANCE_DENIED",
+            "hint": (
+                "Check the agent_id permissions and quarantine status. "
+                "Privileged ops (unlearn, reconsolidate, quantum config) require an authorized agent_id "
+                "or SYNAPSE_MCP_AGENT_ID configured by the host."
+            ),
+        }
+    if isinstance(exc, EpisodeNotFoundError):
+        return {
+            "error": str(exc),
+            "code": "NOT_FOUND",
+            "hint": "Verify the ID using recall, list_open_conflicts, list_hypotheses, or query_timeline first.",
+        }
+    if isinstance(exc, ValidationError):
+        return {
+            "error": str(exc),
+            "code": "VALIDATION_ERROR",
+            "hint": "Ensure all triples include non-empty subject, predicate, and object strings and numeric fields are in range.",
+        }
+    if isinstance(exc, ValueError):
+        return {
+            "error": str(exc),
+            "code": "INVALID_ARGUMENT",
+            "hint": "Check allowed enum values and path/numeric constraints in the tool schema.",
+        }
+    return {
+        "error": f"{type(exc).__name__}: {exc}",
+        "code": "INTERNAL_ERROR",
+        "hint": "Inspect server stderr logs or run `synapse-ctl doctor` to verify database health.",
+    }
+
+
+def _safe_mcp_call(fn: Callable[[], _T]) -> _T | dict[str, str]:
+    try:
+        return fn()
+    except (
+        RateLimitExceededError,
+        GovernanceDeniedError,
+        EpisodeNotFoundError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        return _structured_error(exc)
+    except Exception as exc:
+        return _structured_error(exc)
+
+
+def _resolve_admin_agent_id(explicit_agent_id: str | None) -> str:
+    candidate = (explicit_agent_id or "").strip()
+    if candidate:
+        return candidate
+    env_agent = os.environ.get("SYNAPSE_MCP_AGENT_ID", "").strip()
+    if env_agent:
+        return env_agent
+    raise GovernanceDeniedError(
+        "No agent_id provided and SYNAPSE_MCP_AGENT_ID is not set. "
+        "Pass an authorized agent_id explicitly or configure SYNAPSE_MCP_AGENT_ID in the MCP host."
+    )
+
+
+class SynapseMCPTools:
+    """Transport-independent MCP tool implementation for SYNAPSE-CLS v5.0."""
+
+    def __init__(self, engine: SynapseEngine, vault_dir: Path | str | None = None) -> None:
+        self.engine = engine
+        self.vault_dir = Path(vault_dir).expanduser().resolve() if vault_dir is not None else None
+
+    def remember(
+        self,
+        agent_id: str,
+        text: str | None = None,
+        symbols: list[str] | None = None,
+        triples: list[SemanticTriple] | list[dict[str, Any]] | None = None,
+        tags: list[str] | None = None,
+        location: str | None = None,
+        session_id: str | None = None,
+        timestamp: int | None = None,
+        episode_id: str | None = None,
+        prev_episode_id: str | None = None,
+        auto_extract: bool = True,
+        ttl_seconds: float | None = None,
+        role_preset: str | None = None,
+    ) -> dict[str, Any]:
+        parsed_triples = _coerce_triples(triples)
+        ctx = (
+            ContextMetadata(
+                timestamp=timestamp,
+                location=location,
+                session_id=session_id,
+                agent_id=agent_id,
+            )
+            if (location is not None or session_id is not None or timestamp is not None)
+            else None
+        )
+        res = self.engine.encode_episode(
+            agent_id=agent_id,
+            text=text,
+            symbols=symbols,
+            triples=parsed_triples,
+            context=ctx,
+            tags=tags,
+            episode_id=episode_id,
+            prev_episode_id=prev_episode_id,
+            auto_extract=auto_extract,
+            ttl_seconds=ttl_seconds,
+            role_preset=role_preset,
+        )
+        return res.model_dump(mode="json")
+
+    def recall(
+        self,
+        query_text: str | None = None,
+        symbols: list[str] | None = None,
+        location: str | None = None,
+        session_id: str | None = None,
+        timestamp: int | None = None,
+        top_k: int = 5,
+        include_history: bool = False,
+        output_format: OutputFormat | None = None,
+        format_purpose: str = "rules_or_briefing",
+    ) -> dict[str, Any]:
+        ctx = (
+            ContextMetadata(timestamp=timestamp, location=location, session_id=session_id)
+            if (location is not None or session_id is not None or timestamp is not None)
+            else None
+        )
+        res = self.engine.retrieve_and_reconstruct(
+            query_text=query_text,
+            symbols=symbols,
+            context=ctx,
+            top_k=top_k,
+            include_history=include_history,
+            output_format=output_format,
+            format_purpose=format_purpose,
+        )
+        return res.model_dump(mode="json")
+
+    def recall_formatted(
+        self,
+        query_text: str | None = None,
+        symbols: list[str] | None = None,
+        output_format: OutputFormat = "auto",
+        format_purpose: str = "rules_or_briefing",
+        include_history: bool = False,
+        top_k: int = 5,
+    ) -> dict[str, Any]:
+        return self.recall(
+            query_text=query_text,
+            symbols=symbols,
+            top_k=top_k,
+            include_history=include_history,
+            output_format=output_format,
+            format_purpose=format_purpose,
+        )
+
+    def reconsolidate(
+        self,
+        agent_id: str,
+        target_episode_id: str,
+        new_triples: list[SemanticTriple] | list[dict[str, Any]],
+        new_text: str | None = None,
+        new_symbols: list[str] | None = None,
+        conflict_id: str | None = None,
+    ) -> dict[str, Any]:
+        parsed_triples = _coerce_triples(new_triples) or []
+        res = self.engine.reconsolidate(
+            agent_id=agent_id,
+            target_episode_id=target_episode_id,
+            new_triples=parsed_triples,
+            new_text=new_text,
+            new_symbols=new_symbols,
+            conflict_id=conflict_id,
+        )
+        return res.model_dump(mode="json")
+
+    def unlearn_tag(self, agent_id: str, tag: str) -> dict[str, Any]:
+        res = self.engine.unlearn_tag(agent_id=agent_id, tag=tag)
+        return res.model_dump(mode="json")
+
+    def query_timeline(
+        self,
+        start_ts: int,
+        end_ts: int,
+        location: str | None = None,
+        include_quarantined: bool = False,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        events = recall_temporal_window(
+            self.engine,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            location=location,
+            include_quarantined=include_quarantined,
+            limit=limit,
+        )
+        return [ev.model_dump(mode="json") for ev in events]
+
+    def reason_multi_hop(
+        self,
+        query_text: str | None = None,
+        symbols: list[str] | None = None,
+        max_hops: int = 3,
+        min_edge_weight: float = 0.25,
+        max_paths: int = 10,
+        use_quantum_walk: bool | None = None,
+        evolution_time: float = 1.5,
+    ) -> dict[str, Any]:
+        res = multi_hop_reason(
+            self.engine,
+            query_text=query_text,
+            symbols=symbols,
+            max_hops=max_hops,
+            min_edge_weight=min_edge_weight,
+            max_paths=max_paths,
+            use_quantum_walk=use_quantum_walk,
+            evolution_time=evolution_time,
+        )
+        return res.model_dump(mode="json")
+
+    def list_open_conflicts(self, limit: int = 25) -> list[dict[str, Any]]:
+        conflicts = list_open_conflicts_detailed(self.engine, limit=max(1, min(200, int(limit))))
+        return [c.model_dump(mode="json") for c in conflicts]
+
+    def resolve_memory_conflict(
+        self,
+        agent_id: str,
+        conflict_id: str,
+        decision: ConflictDecision,
+        confirmed_triples: list[SemanticTriple] | list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        parsed = _coerce_triples(confirmed_triples)
+        res = resolve_conflict(
+            self.engine,
+            agent_id=agent_id,
+            conflict_id=conflict_id,
+            decision=decision,
+            confirmed_triples=parsed,
+        )
+        return res.model_dump(mode="json")
+
+    def list_hypotheses(
+        self,
+        status: HypothesisStatus | None = "hypothesis",
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        items = self.engine.list_hypotheses(status=status, limit=max(1, min(200, int(limit))))
+        return [h.model_dump(mode="json") for h in items]
+
+    def review_hypothesis(
+        self,
+        agent_id: str,
+        triple_id: str,
+        approve: bool = True,
+    ) -> dict[str, Any]:
+        res = self.engine.approve_hypothesis(
+            agent_id=agent_id,
+            triple_id=triple_id,
+            approve=approve,
+        )
+        return res.model_dump(mode="json")
+
+    def get_audit_log(
+        self,
+        limit: int = 50,
+        operation: AuditOperationName | None = None,
+    ) -> list[dict[str, Any]]:
+        if not self.engine._initialized:
+            self.engine.initialize(hydrate=True)
+        else:
+            self.engine.sync_if_stale()
+        op_enum = AuditOperation(operation) if operation is not None else None
+        return self.engine.list_audit_log(limit=max(1, min(500, int(limit))), operation=op_enum)
+
+    def trigger_sleep_consolidation(self, batch_size: int = 16, cycles: int = 1) -> dict[str, Any]:
+        res = self.engine.consolidate_and_replay(
+            batch_size=max(1, min(200, int(batch_size))),
+            cycles=max(1, min(10, int(cycles))),
+        )
+        return res.model_dump(mode="json")
+
+    def sync_obsidian_vault(self, vault_dir: str | None = None) -> dict[str, Any]:
+        if vault_dir and vault_dir.strip():
+            target = Path(vault_dir).expanduser().resolve()
+        elif self.vault_dir is not None:
+            target = self.vault_dir
+        else:
+            env_vault = os.environ.get("SYNAPSE_VAULT_DIR", "").strip()
+            target = Path(env_vault).expanduser().resolve() if env_vault else resolve_runtime_paths().vault_dir
+        return _ops_sync_obsidian_vault(self.engine, target)
+
+    def get_agent_briefing(self, max_chars: int = 2400) -> str:
+        return build_agent_briefing(self.engine, max_chars=max_chars)
+
+    def export_knowledge_markdown(self) -> str:
+        return export_knowledge_markdown(self.engine)
+
+    def set_memory_preset(
+        self,
+        preset_name: MemoryPresetName,
+        keep_invalidated_history: bool | None = None,
+        recency_half_life_hours: float | None = None,
+    ) -> dict[str, Any]:
+        preset = self.engine.set_memory_preset(
+            preset_name,
+            keep_invalidated_history=keep_invalidated_history,
+            recency_half_life_hours=recency_half_life_hours,
+        )
+        return preset.model_dump(mode="json")
+
+    def get_health_snapshot(self) -> dict[str, Any]:
+        if not self.engine._initialized:
+            self.engine.initialize(hydrate=True)
+        else:
+            self.engine.sync_if_stale()
+        open_conflicts = self.engine.list_conflicts(limit=500)
+        pending_conflicts = sum(1 for c in open_conflicts if c.resolution_state.value == "OPEN")
+        return {
+            "status": "ok",
+            "version": "5.0.0",
+            "db_path": str(self.engine.storage.db_path),
+            "preset": self.engine.config.preset.name,
+            "semantic_backend": self.engine.encoder.semantic_encoder.backend_name,
+            "episodes_active": self.engine.hippocampus.active_episode_count(),
+            "semantic_nodes": len(self.engine.semantic_memory.list_nodes()),
+            "semantic_edges": len(self.engine.semantic_memory.list_edges()),
+            "procedural_policies": len(self.engine.procedural_memory),
+            "open_conflicts": pending_conflicts,
+            "indexed_entries": len(self.engine.index),
+        }
+
+    def get_quantum_status(self) -> dict[str, Any]:
+        sem_enc = self.engine.encoder.semantic_encoder
+        return {
+            "semantic_backend": sem_enc.backend_name,
+            "low_rank_enabled": sem_enc.low_rank_enabled,
+            "low_rank_compression_ratio": round(sem_enc.compression_ratio, 4),
+            "embedding_cache_size": sem_enc.cache_size,
+            "phasor_active": self.engine.phasor_space is not None,
+            "phasor_dim": (
+                self.engine.phasor_space.dim
+                if self.engine.phasor_space is not None
+                else self.engine.config.quantum.phasor_dim
+            ),
+            "margin_guard": {
+                "enabled": self.engine.margin_guard is not None,
+                "ready": self.engine.margin_guard.is_ready if self.engine.margin_guard is not None else False,
+                "pos_updates": self.engine.margin_guard.pos_updates if self.engine.margin_guard is not None else 0,
+                "neg_updates": self.engine.margin_guard.neg_updates if self.engine.margin_guard is not None else 0,
+            },
+            "config": self.engine.config.quantum.model_dump(mode="json"),
+        }
+
+    def set_quantum_config(
+        self,
+        agent_id: str | None = None,
+        semantic_backend: SemanticBackendName | None = None,
+        use_low_rank_projection: bool | None = None,
+        low_rank_bond_dim: int | None = None,
+        use_phasor_binding: bool | None = None,
+        use_qubo_replay: bool | None = None,
+        qubo_redundancy_weight: float | None = None,
+        use_quantum_walk_reasoning: bool | None = None,
+        quantum_walk_max_subgraph: int | None = None,
+        use_sdr_margin_guard: bool | None = None,
+        margin_guard_threshold: float | None = None,
+        hash_algorithm: HashAlgorithmName | None = None,
+    ) -> dict[str, Any]:
+        eff_agent_id = _resolve_admin_agent_id(agent_id)
+        policy = self.engine.get_agent_policy(eff_agent_id)
+        if (
+            policy is None
+            or policy.is_quarantined
+            or policy.max_trust_bucket.rank < TrustBucket.SYSTEM_UI.rank
+        ):
+            self.engine._log_governance_denial(
+                eff_agent_id, "QUANTUM_CONFIG_UPDATE", "INSUFFICIENT_PRIVILEGES"
+            )
+            raise GovernanceDeniedError(
+                f"{eff_agent_id!r} besitzt keine Berechtigung zur Änderung der Quantum-Konfiguration."
+            )
+        self.engine.set_quantum_config(
+            {
+                "semantic_backend": semantic_backend,
+                "use_low_rank_projection": use_low_rank_projection,
+                "low_rank_bond_dim": low_rank_bond_dim,
+                "use_phasor_binding": use_phasor_binding,
+                "use_qubo_replay": use_qubo_replay,
+                "qubo_redundancy_weight": qubo_redundancy_weight,
+                "use_quantum_walk_reasoning": use_quantum_walk_reasoning,
+                "quantum_walk_max_subgraph": quantum_walk_max_subgraph,
+                "use_sdr_margin_guard": use_sdr_margin_guard,
+                "margin_guard_threshold": margin_guard_threshold,
+                "hash_algorithm": hash_algorithm,
+            }
+        )
+        return self.get_quantum_status()
+
+
+def create_mcp_server(
+    engine: SynapseEngine,
+    name: str = "SYNAPSE-CLS",
+    vault_dir: Path | str | None = None,
+) -> Any:
+    try:
+        from mcp.server import MCPServer as _ServerCls  # type: ignore[attr-defined]
+    except ImportError:
+        from mcp.server.fastmcp import FastMCP as _ServerCls  # type: ignore[no-redef]
+
+    tools = SynapseMCPTools(engine, vault_dir=vault_dir)
+    mcp = _ServerCls(name)
+
+    @mcp.tool()
+    def remember(
+        agent_id: Annotated[str, Field(description="Calling agent identifier subject to trust governance (e.g. 'hermes', 'claude').")],
+        text: Annotated[str | None, Field(description="Free-text fact or event summary to encode into 8,192-bit SDR memory.")] = None,
+        symbols: Annotated[list[str] | None, Field(description="Exact symbolic tokens such as 'service:gateway' or 'port:8443'.")] = None,
+        triples: Annotated[list[SemanticTriple] | None, Field(description="Structured (subject, predicate, object, confidence) triples.")] = None,
+        tags: Annotated[list[str] | None, Field(description="Classification tags (used for deterministic GDPR unlearning via unlearn_tag).")] = None,
+        location: Annotated[str | None, Field(description="Optional hierarchical location context such as 'eu/fra' or 'repo/api'.")] = None,
+        session_id: Annotated[str | None, Field(description="Optional session identifier for temporal sequence chaining.")] = None,
+        timestamp: Annotated[int | None, Field(description="Optional Unix epoch timestamp in seconds for the event.")] = None,
+        episode_id: Annotated[str | None, Field(description="Optional deterministic episode ID; generated if omitted.")] = None,
+        prev_episode_id: Annotated[str | None, Field(description="Optional preceding episode ID to link an ordered event chain.")] = None,
+        auto_extract: Annotated[bool, Field(description="Automatically extract triples/aliases from text when True.")] = True,
+        ttl_seconds: Annotated[float | None, Field(description="Optional TTL in seconds after which the episode expires automatically.")] = None,
+        role_preset: Annotated[RolePresetName | None, Field(description="Optional role governance preset ('untrusted_reader', 'worker', 'supervisor').")] = None,
+    ) -> dict[str, Any]:
+        """Store a new episodic memory trace and structured triples in SYNAPSE-CLS with predictive-coding gating, conflict detection, and SQLite-WAL persistence."""
+        return _safe_mcp_call(
+            lambda: tools.remember(
+                agent_id=agent_id,
+                text=text,
+                symbols=symbols,
+                triples=triples,
+                tags=tags,
+                location=location,
+                session_id=session_id,
+                timestamp=timestamp,
+                episode_id=episode_id,
+                prev_episode_id=prev_episode_id,
+                auto_extract=auto_extract,
+                ttl_seconds=ttl_seconds,
+                role_preset=role_preset,
+            )
+        )
+
+    @mcp.tool()
+    def recall(
+        query_text: Annotated[str | None, Field(description="Natural-language query for semantic and CA3 pattern-completion recall.")] = None,
+        symbols: Annotated[list[str] | None, Field(description="Optional exact symbolic tokens to boost recall precision.")] = None,
+        location: Annotated[str | None, Field(description="Optional location filter.")] = None,
+        session_id: Annotated[str | None, Field(description="Optional session identifier filter.")] = None,
+        timestamp: Annotated[int | None, Field(description="Optional reference Unix timestamp in seconds.")] = None,
+        top_k: Annotated[int, Field(ge=1, le=50, description="Maximum number of candidate memory traces to reconstruct.")] = 5,
+        include_history: Annotated[bool, Field(description="Include superseded historical facts when True.")] = False,
+        output_format: Annotated[OutputFormat | None, Field(description="Optional token-efficient serializer ('auto', 'markdown', 'yaml', 'json', 'toon').")] = None,
+        format_purpose: Annotated[str, Field(description="Formatting purpose hint (e.g. 'rules_or_briefing', 'table_or_list').")] = "rules_or_briefing",
+    ) -> dict[str, Any]:
+        """Retrieve relevant facts from SYNAPSE-CLS via hybrid SDR + CA3 completion. Returns semantic_triples, confidence verdict ('gesichert' | 'wahrscheinlich' | 'rekonstruiert/unsicher'), provenance, and optional formatted_output."""
+        return _safe_mcp_call(
+            lambda: tools.recall(
+                query_text=query_text,
+                symbols=symbols,
+                location=location,
+                session_id=session_id,
+                timestamp=timestamp,
+                top_k=top_k,
+                include_history=include_history,
+                output_format=output_format,
+                format_purpose=format_purpose,
+            )
+        )
+
+    @mcp.tool()
+    def recall_formatted(
+        query_text: Annotated[str | None, Field(description="Natural-language query to recall and format.")] = None,
+        symbols: Annotated[list[str] | None, Field(description="Optional exact symbolic tokens.")] = None,
+        output_format: Annotated[OutputFormat, Field(description="Target output format ('auto', 'markdown', 'yaml', 'json', 'toon').")] = "auto",
+        format_purpose: Annotated[str, Field(description="Formatting purpose hint.")] = "rules_or_briefing",
+        include_history: Annotated[bool, Field(description="Include superseded historical facts.")] = False,
+        top_k: Annotated[int, Field(ge=1, le=50, description="Maximum number of memory traces.")] = 5,
+    ) -> dict[str, Any]:
+        """Alias for recall() with output_format defaulting to 'auto'. Prefer recall() for new callers."""
+        return _safe_mcp_call(
+            lambda: tools.recall_formatted(
+                query_text=query_text,
+                symbols=symbols,
+                output_format=output_format,
+                format_purpose=format_purpose,
+                include_history=include_history,
+                top_k=top_k,
+            )
+        )
+
+    @mcp.tool()
+    def reconsolidate(
+        agent_id: Annotated[str, Field(description="Authorized agent identifier with can_reconsolidate privilege.")],
+        target_episode_id: Annotated[str, Field(description="Existing episode_id to update in-place after labilization.")],
+        new_triples: Annotated[list[SemanticTriple], Field(description="Replacement canonical triples for the target episode.")],
+        new_text: Annotated[str | None, Field(description="Updated summary text for the episode.")] = None,
+        new_symbols: Annotated[list[str] | None, Field(description="Updated symbolic tokens.")] = None,
+        conflict_id: Annotated[str | None, Field(description="Optional open conflict_id resolved by this update.")] = None,
+    ) -> dict[str, Any]:
+        """Directly overwrite and re-hash an existing episode (requires reconsolidate privilege). For triaging flagged contradictions between two records, prefer list_open_conflicts + resolve_memory_conflict."""
+        return _safe_mcp_call(
+            lambda: tools.reconsolidate(
+                agent_id=agent_id,
+                target_episode_id=target_episode_id,
+                new_triples=new_triples,
+                new_text=new_text,
+                new_symbols=new_symbols,
+                conflict_id=conflict_id,
+            )
+        )
+
+    @mcp.tool()
+    def unlearn_tag(
+        agent_id: Annotated[str, Field(description="Authorized admin agent_id with can_unlearn permission.")],
+        tag: Annotated[str, Field(description="Exact tag to cascade-delete across episodes, semantic nodes, edges, policies, and WAL.")],
+    ) -> dict[str, Any]:
+        """DESTRUCTIVE: Deterministically purge all episodes and derived memory artifacts matching `tag` with a SQLite WAL TRUNCATE checkpoint. Always confirm with the user before calling."""
+        return _safe_mcp_call(lambda: tools.unlearn_tag(agent_id=agent_id, tag=tag))
+
+    @mcp.tool()
+    def query_timeline(
+        start_ts: Annotated[int, Field(description="Inclusive window start timestamp (Unix epoch seconds).")],
+        end_ts: Annotated[int, Field(description="Inclusive window end timestamp (Unix epoch seconds).")],
+        location: Annotated[str | None, Field(description="Optional case-insensitive location filter.")] = None,
+        include_quarantined: Annotated[bool, Field(description="Include quarantined traces when True.")] = False,
+        limit: Annotated[int, Field(ge=1, le=200, description="Maximum number of timeline events.")] = 25,
+    ) -> list[dict[str, Any]] | dict[str, str]:
+        """Query episodes within a Unix timestamp window along with linked sequence chains and temporal triples."""
+        return _safe_mcp_call(
+            lambda: tools.query_timeline(
+                start_ts=start_ts,
+                end_ts=end_ts,
+                location=location,
+                include_quarantined=include_quarantined,
+                limit=limit,
+            )
+        )
+
+    @mcp.tool()
+    def reason_multi_hop(
+        query_text: Annotated[str | None, Field(description="Starting concept or natural-language query for graph traversal.")] = None,
+        symbols: Annotated[list[str] | None, Field(description="Optional seed symbols for graph node selection.")] = None,
+        max_hops: Annotated[int, Field(ge=1, le=5, description="Maximum traversal depth in hops.")] = 3,
+        min_edge_weight: Annotated[float, Field(ge=0.0, le=1.0, description="Minimum semantic edge weight to follow.")] = 0.25,
+        max_paths: Annotated[int, Field(ge=1, le=50, description="Maximum number of ranked paths to return.")] = 10,
+        use_quantum_walk: Annotated[bool | None, Field(description="Override Continuous-Time Quantum Walk hub discovery.")] = None,
+        evolution_time: Annotated[float, Field(gt=0.0, le=50.0, description="Quantum walk evolution time parameter t.")] = 1.5,
+    ) -> dict[str, Any]:
+        """Perform cycle-free multi-hop reasoning over the consolidated semantic knowledge graph with optional Continuous-Time Quantum Walk hub discovery."""
+        return _safe_mcp_call(
+            lambda: tools.reason_multi_hop(
+                query_text=query_text,
+                symbols=symbols,
+                max_hops=max_hops,
+                min_edge_weight=min_edge_weight,
+                max_paths=max_paths,
+                use_quantum_walk=use_quantum_walk,
+                evolution_time=evolution_time,
+            )
+        )
+
+    @mcp.tool()
+    def list_open_conflicts(
+        limit: Annotated[int, Field(ge=1, le=200, description="Maximum number of open conflicts to inspect.")] = 25,
+    ) -> list[dict[str, Any]] | dict[str, str]:
+        """List open memory contradictions with full details for both the new episode and the existing target. Call this before resolve_memory_conflict to inspect conflict_ids and triples."""
+        return _safe_mcp_call(lambda: tools.list_open_conflicts(limit=limit))
+
+    @mcp.tool()
+    def resolve_memory_conflict(
+        agent_id: Annotated[str, Field(description="Authorized agent_id with conflict resolution permission.")],
+        conflict_id: Annotated[str, Field(description="Open conflict_id obtained from list_open_conflicts.")],
+        decision: Annotated[ConflictDecision, Field(description="Resolution strategy: quarantine new, accept & reconsolidate, or keep both separate.")],
+        confirmed_triples: Annotated[list[SemanticTriple] | None, Field(description="Optional user-confirmed triples when decision='accept_new_reconsolidate'.")] = None,
+    ) -> dict[str, Any]:
+        """Resolve an open memory conflict under human-in-the-loop governance and record an audit trail entry. Confirm destructive or overwrite decisions with the user first."""
+        return _safe_mcp_call(
+            lambda: tools.resolve_memory_conflict(
+                agent_id=agent_id,
+                conflict_id=conflict_id,
+                decision=decision,
+                confirmed_triples=confirmed_triples,
+            )
+        )
+
+    @mcp.tool()
+    def list_hypotheses(
+        status: Annotated[HypothesisStatus | None, Field(description="Filter by triple status (default 'hypothesis'). Pass None to list all REM-derived triples.")] = "hypothesis",
+        limit: Annotated[int, Field(ge=1, le=200, description="Maximum number of hypotheses to return.")] = 25,
+    ) -> list[dict[str, Any]] | dict[str, str]:
+        """List consolidated REM/sleep-generated hypotheses awaiting human review, including triple_ids required by review_hypothesis."""
+        return _safe_mcp_call(lambda: tools.list_hypotheses(status=status, limit=limit))
+
+    @mcp.tool()
+    def review_hypothesis(
+        agent_id: Annotated[str, Field(description="Authorized agent_id reviewing the hypothesis.")],
+        triple_id: Annotated[str, Field(description="Target hypothesis triple_id obtained from list_hypotheses.")],
+        approve: Annotated[bool, Field(description="True to promote the hypothesis to active fact; False to reject it.")] = True,
+    ) -> dict[str, Any]:
+        """Approve or reject a sleep-consolidated hypothesis triple under governance audit."""
+        return _safe_mcp_call(
+            lambda: tools.review_hypothesis(agent_id=agent_id, triple_id=triple_id, approve=approve)
+        )
+
+    @mcp.tool()
+    def get_audit_log(
+        limit: Annotated[int, Field(ge=1, le=500, description="Maximum number of recent audit entries.")] = 50,
+        operation: Annotated[AuditOperationName | None, Field(description="Optional filter by audit operation type.")] = None,
+    ) -> list[dict[str, Any]] | dict[str, str]:
+        """Read the immutable SYNAPSE-CLS governance and memory audit log (most recent entries first)."""
+        return _safe_mcp_call(lambda: tools.get_audit_log(limit=limit, operation=operation))
+
+    @mcp.tool()
+    def trigger_sleep_consolidation(
+        batch_size: Annotated[int, Field(ge=1, le=200, description="Replay batch size per cycle.")] = 16,
+        cycles: Annotated[int, Field(ge=1, le=10, description="Number of interleaved sleep replay cycles to execute.")] = 1,
+    ) -> dict[str, Any]:
+        """Run offline interleaved sleep consolidation to promote recent episodic traces into semantic graph nodes, edges, and procedural policies."""
+        return _safe_mcp_call(lambda: tools.trigger_sleep_consolidation(batch_size=batch_size, cycles=cycles))
+
+    @mcp.tool()
+    def sync_obsidian_vault(
+        vault_dir: Annotated[str | None, Field(description="Optional target Obsidian vault root; defaults to SYNAPSE_VAULT_DIR.")] = None,
+    ) -> dict[str, Any]:
+        """Atomically export live briefing, knowledge overview, and concept notes into <vault_dir>/00_Synapse_Memory/."""
+        return _safe_mcp_call(lambda: tools.sync_obsidian_vault(vault_dir=vault_dir))
+
+    @mcp.tool()
+    def get_agent_briefing(
+        max_chars: Annotated[int, Field(ge=64, le=32000, description="Hard character budget for the returned Markdown briefing.")] = 2400,
+    ) -> str:
+        """Generate a compact Markdown system briefing containing memory counts, top trusted facts, active routines, and up to 3 open conflicts."""
+        return tools.get_agent_briefing(max_chars=max_chars)
+
+    @mcp.tool()
+    def export_knowledge_markdown() -> str:
+        """Export all consolidated semantic concepts, [[Wikilink]] edges, bi-temporal triples, and procedural routines as Markdown."""
+        return tools.export_knowledge_markdown()
+
+    @mcp.tool()
+    def set_memory_preset(
+        preset_name: Annotated[MemoryPresetName, Field(description="Behavioral preset controlling superseding, history retention, and sleep defaults.")],
+        keep_invalidated_history: Annotated[bool | None, Field(description="Optional override for retaining superseded fact history.")] = None,
+        recency_half_life_hours: Annotated[float | None, Field(gt=0.0, description="Optional override for recency decay half-life in hours.")] = None,
+    ) -> dict[str, Any]:
+        """Switch the active memory consolidation preset at runtime."""
+        return _safe_mcp_call(
+            lambda: tools.set_memory_preset(
+                preset_name=preset_name,
+                keep_invalidated_history=keep_invalidated_history,
+                recency_half_life_hours=recency_half_life_hours,
+            )
+        )
+
+    @mcp.tool()
+    def get_quantum_status() -> dict[str, Any]:
+        """Inspect active v5.0 semantic encoder backend, Low-Rank compression ratio, Unitary Phasor state, MarginGuard stats, and quantum configuration."""
+        return _safe_mcp_call(tools.get_quantum_status)
+
+    @mcp.tool()
+    def set_quantum_config(
+        agent_id: Annotated[str | None, Field(description="Privileged agent_id (SYSTEM_UI or TRUSTED_INTERNAL). Falls back to SYNAPSE_MCP_AGENT_ID env var if omitted.")] = None,
+        semantic_backend: Annotated[SemanticBackendName | None, Field(description="Semantic encoder backend ('auto', 'ngram', 'onnx').")] = None,
+        use_low_rank_projection: Annotated[bool | None, Field(description="Enable factorized Low-Rank Tensor projection for semantic SDRs.")] = None,
+        low_rank_bond_dim: Annotated[int | None, Field(ge=4, le=128, description="Bond rank for Low-Rank Tensor projection.")] = None,
+        use_phasor_binding: Annotated[bool | None, Field(description="Enable Unitary Phasor role-preserving triple binding.")] = None,
+        use_qubo_replay: Annotated[bool | None, Field(description="Enable QUBO diversity-maximizing sleep replay batch selection.")] = None,
+        qubo_redundancy_weight: Annotated[float | None, Field(ge=0.0, le=2.0, description="Diversity penalty weight for QUBO replay.")] = None,
+        use_quantum_walk_reasoning: Annotated[bool | None, Field(description="Enable Continuous-Time Quantum Walk hub discovery by default.")] = None,
+        quantum_walk_max_subgraph: Annotated[int | None, Field(ge=8, le=128, description="Maximum subgraph size for Quantum Walk diagonalization.")] = None,
+        use_sdr_margin_guard: Annotated[bool | None, Field(description="Enable online passive-aggressive SDR MarginGuard filtering.")] = None,
+        margin_guard_threshold: Annotated[float | None, Field(description="Decision threshold below which repeated poison patterns are quarantined.")] = None,
+        hash_algorithm: Annotated[HashAlgorithmName | None, Field(description="Content hash algorithm ('sha256', 'sha3_256', 'blake2b').")] = None,
+    ) -> dict[str, Any]:
+        """Update v5.0 quantum-inspired and semantic-encoder runtime flags (requires privileged agent_id or SYNAPSE_MCP_AGENT_ID)."""
+        return _safe_mcp_call(
+            lambda: tools.set_quantum_config(
+                agent_id=agent_id,
+                semantic_backend=semantic_backend,
+                use_low_rank_projection=use_low_rank_projection,
+                low_rank_bond_dim=low_rank_bond_dim,
+                use_phasor_binding=use_phasor_binding,
+                use_qubo_replay=use_qubo_replay,
+                qubo_redundancy_weight=qubo_redundancy_weight,
+                use_quantum_walk_reasoning=use_quantum_walk_reasoning,
+                quantum_walk_max_subgraph=quantum_walk_max_subgraph,
+                use_sdr_margin_guard=use_sdr_margin_guard,
+                margin_guard_threshold=margin_guard_threshold,
+                hash_algorithm=hash_algorithm,
+            )
+        )
+
+    @mcp.resource("synapse://context/briefing", mime_type="text/markdown")
+    def briefing_resource() -> str:
+        """Compact Markdown memory briefing with counts, trusted facts, top routines, and open conflicts."""
+        return tools.get_agent_briefing(max_chars=2400)
+
+    @mcp.resource("synapse://context/health", mime_type="application/json")
+    def health_resource() -> str:
+        """JSON runtime health snapshot including DB path, active preset, backend, and conflict count."""
+        return json.dumps(tools.get_health_snapshot(), ensure_ascii=False, indent=2)
+
+    return mcp
+
+
+def main() -> int:
+    load_user_env()
+    paths = resolve_runtime_paths()
+    ensure_runtime_directories(paths)
+    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
+    engine.initialize(hydrate=True)
+    vault_target = paths.vault_dir if os.environ.get("SYNAPSE_VAULT_DIR", "").strip() else None
+    try:
+        mcp_server = create_mcp_server(engine, vault_dir=vault_target)
+        mcp_server.run()
+    finally:
+        engine.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

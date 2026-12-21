@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "synapse-cls": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs"]
+    }
+  }
+}
