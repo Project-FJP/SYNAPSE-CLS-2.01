@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
     from synapse_cls.core.storage import SQLiteWALManager
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 OBSIDIAN_MEMORY_DIRNAME = "00_Synapse_Memory"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -358,17 +359,87 @@ def _render_concept_note(engine: SynapseEngine, node: Any) -> str:
     return "\n".join(lines)
 
 
-def sync_obsidian_vault(engine: SynapseEngine, vault_root: Path | str) -> dict[str, Any]:
+def resolve_allowed_vault_dirs(
+    configured_vault: Path | str | None = None,
+) -> tuple[Path, ...]:
+    """Löst erlaubte Basisverzeichnisse für Obsidian-Vault-Exporte auf."""
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(raw: Path | str | None) -> None:
+        if raw is None:
+            return
+        text = str(raw).strip()
+        if not text:
+            return
+        resolved = Path(text).expanduser().resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    _add(configured_vault)
+    _add(os.environ.get("SYNAPSE_VAULT_DIR"))
+    extra_allow = os.environ.get("SYNAPSE_ALLOWED_VAULT_DIRS", "").strip()
+    if extra_allow:
+        for part in extra_allow.split(os.pathsep):
+            _add(part)
+
+    if not candidates:
+        _add(resolve_runtime_paths().vault_dir)
+
+    return tuple(candidates)
+
+
+def validate_vault_path(
+    target: Path | str,
+    allowed_roots: Sequence[Path | str],
+) -> Path:
+    """Prüft strikt, dass `target` (inkl. Symlink-Auflösung) innerhalb einer Allowlist liegt."""
+    raw = str(target)
+    if not raw or not raw.strip() or "\x00" in raw:
+        raise ValueError("VAULT_PATH_DENIED: Ungültiger oder leerer Vault-Pfad.")
+
+    roots = [Path(r).expanduser().resolve() for r in allowed_roots]
+    if not roots:
+        raise ValueError("VAULT_PATH_DENIED: Keine erlaubten Vault-Verzeichnisse konfiguriert.")
+
+    resolved_target = Path(raw).expanduser().resolve(strict=False)
+    for root in roots:
+        if resolved_target == root or resolved_target.is_relative_to(root):
+            return resolved_target
+
+    allowed_str = ", ".join(str(r) for r in roots)
+    raise ValueError(
+        f"VAULT_PATH_DENIED: Pfad {resolved_target} liegt außerhalb der erlaubten "
+        f"Vault-Verzeichnisse ({allowed_str})."
+    )
+
+
+def sync_obsidian_vault(
+    engine: SynapseEngine,
+    vault_root: Path | str,
+    *,
+    allowed_roots: Sequence[Path | str] | None = None,
+) -> dict[str, Any]:
     """Synchronisiert Live-Briefing, Übersicht und Konzept-Notizen atomar in 00_Synapse_Memory/."""
     if not engine._initialized:
         engine.initialize(hydrate=True)
 
-    resolved_root = Path(vault_root).expanduser().resolve()
+    if allowed_roots is not None:
+        resolved_root = validate_vault_path(vault_root, allowed_roots)
+    else:
+        raw_root = str(vault_root)
+        if not raw_root or not raw_root.strip() or "\x00" in raw_root:
+            raise ValueError("VAULT_PATH_DENIED: Ungültiger oder leerer Vault-Pfad.")
+        resolved_root = Path(raw_root).expanduser().resolve(strict=False)
+
     memory_dir = (resolved_root / OBSIDIAN_MEMORY_DIRNAME).resolve()
     if not memory_dir.is_relative_to(resolved_root):
-        raise ValueError("Ungültiges Vault-Zielverzeichnis.")
+        raise ValueError("VAULT_PATH_DENIED: Ungültiges Vault-Zielverzeichnis.")
 
     concepts_dir = (memory_dir / "concepts").resolve()
+    if not concepts_dir.is_relative_to(memory_dir):
+        raise ValueError("VAULT_PATH_DENIED: Ungültiges Konzept-Zielverzeichnis.")
     concepts_dir.mkdir(parents=True, exist_ok=True)
 
     briefing_md = build_agent_briefing(engine, max_chars=4000)

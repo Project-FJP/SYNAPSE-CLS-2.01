@@ -62,7 +62,7 @@ DDL_STATEMENTS: tuple[str, ...] = (
         provenance           TEXT NOT NULL DEFAULT 'system1:deterministic',
         source_episode_id    TEXT NOT NULL,
         superseded_by_id     TEXT,
-        status               TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','hypothesis','quarantined')),
+        status               TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','hypothesis','quarantined','rejected')),
         FOREIGN KEY (source_episode_id) REFERENCES episodic_traces(episode_id) ON DELETE CASCADE
     );
     """,
@@ -308,6 +308,73 @@ class SQLiteWALManager:
         )
 
     @staticmethod
+    def _rebuild_temporal_triples_for_rejected_status(conn: sqlite3.Connection) -> bool:
+        """Rebuilds legacy temporal_triples table whose CHECK constraint lacks 'rejected'."""
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'temporal_triples'"
+        ).fetchone()
+        if row is None or row[0] is None:
+            return False
+        table_sql = str(row[0]).lower()
+        if "'rejected'" in table_sql:
+            return False
+
+        conn.execute("DROP TABLE IF EXISTS temporal_triples_new")
+        conn.execute(
+            """
+            CREATE TABLE temporal_triples_new (
+                triple_id            TEXT PRIMARY KEY,
+                subject              TEXT NOT NULL,
+                predicate            TEXT NOT NULL,
+                object               TEXT NOT NULL,
+                tags_json            TEXT NOT NULL DEFAULT '[]',
+                functional           INTEGER NOT NULL DEFAULT 0 CHECK(functional IN (0, 1)),
+                negated              INTEGER NOT NULL DEFAULT 0 CHECK(negated IN (0, 1)),
+                created_at_iso       TEXT NOT NULL,
+                last_verified_iso    TEXT NOT NULL,
+                valid_from_iso       TEXT NOT NULL,
+                valid_to_iso         TEXT,
+                expires_at_iso       TEXT,
+                soft_deleted_at_iso  TEXT,
+                trust_tier           REAL NOT NULL DEFAULT 0.75 CHECK(trust_tier >= 0.0 AND trust_tier <= 1.0),
+                provenance           TEXT NOT NULL DEFAULT 'system1:deterministic',
+                source_episode_id    TEXT NOT NULL,
+                superseded_by_id     TEXT,
+                status               TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','hypothesis','quarantined','rejected')),
+                FOREIGN KEY (source_episode_id) REFERENCES episodic_traces(episode_id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO temporal_triples_new (
+                triple_id, subject, predicate, object, tags_json, functional, negated,
+                created_at_iso, last_verified_iso, valid_from_iso, valid_to_iso,
+                expires_at_iso, soft_deleted_at_iso, trust_tier, provenance,
+                source_episode_id, superseded_by_id, status
+            )
+            SELECT
+                triple_id, subject, predicate, object, tags_json, functional, negated,
+                created_at_iso, last_verified_iso, valid_from_iso, valid_to_iso,
+                expires_at_iso, soft_deleted_at_iso, trust_tier, provenance,
+                source_episode_id, superseded_by_id, status
+            FROM temporal_triples
+            """
+        )
+        conn.execute("DROP TABLE temporal_triples")
+        conn.execute("ALTER TABLE temporal_triples_new RENAME TO temporal_triples")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tt_subject_pred_status ON temporal_triples(subject, predicate, status);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tt_valid_window ON temporal_triples(valid_from_iso, valid_to_iso);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tt_source_ep ON temporal_triples(source_episode_id);"
+        )
+        return True
+
+    @staticmethod
     def _migrate_schema(conn: sqlite3.Connection) -> None:
         existing_cols = {
             str(row["name"])
@@ -316,6 +383,7 @@ class SQLiteWALManager:
         for col_name, col_def in _EPISODIC_MIGRATION_COLUMNS:
             if col_name not in existing_cols:
                 conn.execute(f"ALTER TABLE episodic_traces ADD COLUMN {col_name} {col_def}")
+        SQLiteWALManager._rebuild_temporal_triples_for_rejected_status(conn)
 
     def initialize(self) -> None:
         with self._write_lock:
@@ -346,6 +414,12 @@ class SQLiteWALManager:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
+
+            fk_violations = conn.execute("PRAGMA foreign_key_check(temporal_triples)").fetchall()
+            if fk_violations:
+                raise RuntimeError(
+                    f"Foreign-Key-Prüfung nach Migration fehlgeschlagen: {len(fk_violations)} Verletzungen"
+                )
 
             self._warm_reader_pool()
 

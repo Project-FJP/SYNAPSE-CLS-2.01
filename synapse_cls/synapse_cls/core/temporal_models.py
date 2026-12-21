@@ -227,7 +227,7 @@ class TemporalSemanticTriple(BaseModel):
     provenance: str = "system1:deterministic"
     source_trace_id: str = ""
     superseded_by_id: str | None = None
-    status: Literal["active", "superseded", "hypothesis", "quarantined"] = "active"
+    status: Literal["active", "superseded", "hypothesis", "quarantined", "rejected"] = "active"
 
     @field_validator("tags", mode="before")
     @classmethod
@@ -261,7 +261,7 @@ class TemporalSemanticTriple(BaseModel):
         provenance: str = "explicit",
         tags: tuple[str, ...] = (),
         expires_at_iso: str | None = None,
-        status: Literal["active", "superseded", "hypothesis", "quarantined"] = "active",
+        status: Literal["active", "superseded", "hypothesis", "quarantined", "rejected"] = "active",
         valid_from_iso: str | None = None,
     ) -> TemporalSemanticTriple:
         now_iso = utc_now_iso()

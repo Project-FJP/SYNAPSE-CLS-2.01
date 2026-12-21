@@ -59,9 +59,14 @@ def test_optional_mcp_server_registration(tmp_path: Path) -> None:
         if hasattr(server, "list_tools"):
             tools = asyncio.run(server.list_tools())
             assert len(tools) >= 14
+            by_name = {t.name: t for t in tools}
             for t in tools:
                 assert getattr(t, "description", "").strip(), f"Missing docstring on tool {t.name}"
                 assert getattr(t, "inputSchema", None) is not None
+            if "recall" in by_name and getattr(by_name["recall"], "annotations", None) is not None:
+                assert by_name["recall"].annotations.readOnlyHint is True
+            if "unlearn_tag" in by_name and getattr(by_name["unlearn_tag"], "annotations", None) is not None:
+                assert by_name["unlearn_tag"].annotations.destructiveHint is True
 
         if hasattr(server, "list_resources"):
             resources = asyncio.run(server.list_resources())

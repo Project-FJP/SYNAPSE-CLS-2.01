@@ -87,12 +87,20 @@ class GovernanceDeniedError(PermissionError):
     """Ausgelöst bei fehlenden Aktionsrechten, Trust-Verstoß oder aktiver Quarantäne."""
 
 
+class AgentIdentityMismatchError(GovernanceDeniedError):
+    """Ausgelöst, wenn ein explizit übergebener agent_id von SYNAPSE_MCP_AGENT_ID abweicht."""
+
+
 class RateLimitExceededError(GovernanceDeniedError):
     """Ausgelöst bei Überschreitung von `agent_policies.rate_limit_per_min`."""
 
 
 class EpisodeNotFoundError(LookupError):
     """Ausgelöst, wenn eine Ziel-Episode nicht existiert."""
+
+
+class DuplicateEpisodeError(ValueError):
+    """Ausgelöst, wenn eine explizite episode_id bereits mit abweichendem Inhalt existiert."""
 
 
 class _PruningCircuitBreakerTripped(Exception):
@@ -1213,132 +1221,166 @@ class SynapseEngine:
         )
         phasor_angles_blob = self._compute_phasor_blob(derived_triples)
 
-        with self.storage.write_transaction() as tx:
-            tx.conn.execute(
-                """
-                INSERT INTO episodic_traces (
-                    episode_id, agent_id, sdr_blob, active_bits_json, context_meta_json,
-                    canonical_triples, raw_summary_ref, trust_bucket, consolidation_stage,
-                    is_labilized, status, tags_json, content_hash, created_at, updated_at,
-                    version, expires_at_iso, soft_deleted_at_iso, role_preset, phasor_angles_blob
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)
-                """,
-                (
-                    ep_id,
-                    agent_id,
-                    sdr.sdr_blob,
-                    json.dumps(list(sdr.active_bits)),
-                    canonical_json(ctx_json_dict),
-                    canonical_json(triples_json_list),
-                    raw_summary_ref if raw_summary_ref is not None else text,
-                    eff_trust.value,
-                    ep_status.value,
-                    canonical_json(list(clean_tags)),
-                    content_hash,
-                    now_int,
-                    now_int,
-                    expires_at_iso,
-                    role_name,
-                    phasor_angles_blob,
-                ),
-            )
-            tx.conn.execute(
-                """
-                INSERT INTO hippocampal_indices (
-                    episode_id, dg_separated_bits, ca3_attractor_seed,
-                    prev_episode_id, replay_priority, retention_score, is_protected
-                ) VALUES (?, ?, ?, ?, ?, 1.0, ?)
-                """,
-                (
-                    ep_id,
-                    json.dumps(list(dg_bits)),
-                    json.dumps(list(dg_bits)),
-                    prev_episode_id,
-                    0.0 if force_quarantine else float(max(replay_priority, salience)),
-                    1 if is_protected else 0,
-                ),
-            )
-            if prev_episode_id is not None:
-                tx.conn.execute(
-                    "UPDATE hippocampal_indices SET next_episode_id = ? WHERE episode_id = ?",
-                    (ep_id, prev_episode_id),
-                )
+        with self.storage._write_lock:
+            self.sync_if_stale()
+            with self.storage.write_transaction() as tx:
+                if episode_id is not None:
+                    existing_ep = tx.conn.execute(
+                        """
+                        SELECT agent_id, raw_summary_ref, canonical_triples,
+                               trust_bucket, content_hash, status
+                        FROM episodic_traces
+                        WHERE episode_id = ?
+                        """,
+                        (ep_id,),
+                    ).fetchone()
+                    if existing_ep is not None:
+                        eff_summary = raw_summary_ref if raw_summary_ref is not None else text
+                        if (
+                            str(existing_ep["status"]) == EpisodeStatus.ACTIVE.value
+                            and str(existing_ep["agent_id"]) == agent_id
+                            and existing_ep["raw_summary_ref"] == eff_summary
+                            and str(existing_ep["canonical_triples"]) == canonical_json(triples_json_list)
+                        ):
+                            return RememberResult(
+                                accepted=True,
+                                episode_id=ep_id,
+                                dropped_by_predictive_coding=False,
+                                salience=salience,
+                                trust_bucket=TrustBucket(str(existing_ep["trust_bucket"])),
+                                content_hash=str(existing_ep["content_hash"]),
+                                dg_separated=False,
+                                conflict_ids=(),
+                            )
+                        raise DuplicateEpisodeError(
+                            f"Episode ID {ep_id!r} existiert bereits mit abweichendem Inhalt oder Status."
+                        )
 
-            if not force_quarantine:
-                self.hippocampus.record_episode_weights(
-                    tx=tx, episode_id=ep_id, ca3_bits=dg_bits, trust_weight=eff_trust.default_ca3_weight
-                )
-
-            self._persist_temporal_triples(
-                tx=tx,
-                episode_id=ep_id,
-                triples=temporal_triples,
-                now_iso=now_iso,
-                now_int=now_int,
-                allow_supersede=not force_quarantine,
-                superseded_hints=superseded_hints,
-            )
-
-            for cfl in conflicts:
                 tx.conn.execute(
                     """
-                    INSERT INTO conflict_links (
-                        conflict_id, new_episode_id, existing_target_id,
-                        conflict_reason, resolution_state, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO episodic_traces (
+                        episode_id, agent_id, sdr_blob, active_bits_json, context_meta_json,
+                        canonical_triples, raw_summary_ref, trust_bucket, consolidation_stage,
+                        is_labilized, status, tags_json, content_hash, created_at, updated_at,
+                        version, expires_at_iso, soft_deleted_at_iso, role_preset, phasor_angles_blob
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)
                     """,
                     (
-                        cfl.conflict_id,
-                        cfl.new_episode_id,
-                        cfl.existing_target_id,
-                        cfl.conflict_reason,
-                        cfl.resolution_state.value,
-                        cfl.created_at,
+                        ep_id,
+                        agent_id,
+                        sdr.sdr_blob,
+                        json.dumps(list(sdr.active_bits)),
+                        canonical_json(ctx_json_dict),
+                        canonical_json(triples_json_list),
+                        raw_summary_ref if raw_summary_ref is not None else text,
+                        eff_trust.value,
+                        ep_status.value,
+                        canonical_json(list(clean_tags)),
+                        content_hash,
+                        now_int,
+                        now_int,
+                        expires_at_iso,
+                        role_name,
+                        phasor_angles_blob,
                     ),
                 )
-
-            audit_details: dict[str, Any] = {
-                "salience": round(salience, 4),
-                "dg_separated": dg_separated,
-                "trust_bucket": eff_trust.value,
-                "status": ep_status.value,
-                "role_preset": role_name,
-                "conflicts": [c.conflict_id for c in conflicts],
-            }
-            if guard_quarantined:
-                audit_details["margin_guard_quarantined"] = True
-                audit_details["margin_score"] = round(float(margin_score or 0.0), 4)
-
-            self.storage.append_audit_log(
-                tx.conn,
-                agent_id=agent_id,
-                operation=AuditOperation.REMEMBER,
-                target_id=ep_id,
-                details=audit_details,
-                timestamp=now_int,
-            )
-
-            if not force_quarantine:
-                tx.after_commit(lambda: self.index.add(RecordType.EPISODIC, ep_id, sdr.active_bits))
-                tx.after_commit(
-                    lambda: self.working_memory.put(
-                        episode_id=ep_id,
-                        active_bits=sdr.active_bits,
-                        triples=tuple(derived_triples),
-                        trust_bucket=eff_trust,
-                        agent_id=agent_id,
-                        session_id=eff_context.session_id,
-                        base_activation=max(0.5, salience),
-                    )
+                tx.conn.execute(
+                    """
+                    INSERT INTO hippocampal_indices (
+                        episode_id, dg_separated_bits, ca3_attractor_seed,
+                        prev_episode_id, replay_priority, retention_score, is_protected
+                    ) VALUES (?, ?, ?, ?, ?, 1.0, ?)
+                    """,
+                    (
+                        ep_id,
+                        json.dumps(list(dg_bits)),
+                        json.dumps(list(dg_bits)),
+                        prev_episode_id,
+                        0.0 if force_quarantine else float(max(replay_priority, salience)),
+                        1 if is_protected else 0,
+                    ),
                 )
-                if (
-                    self.config.quantum.use_sdr_margin_guard
-                    and self.margin_guard is not None
-                    and eff_trust is TrustBucket.TRUSTED_INTERNAL
-                ):
-                    guard_ref = self.margin_guard
-                    bits_ref = sdr.active_bits
-                    tx.after_commit(lambda g=guard_ref, b=bits_ref: g.update(b, 1))
+                if prev_episode_id is not None:
+                    tx.conn.execute(
+                        "UPDATE hippocampal_indices SET next_episode_id = ? WHERE episode_id = ?",
+                        (ep_id, prev_episode_id),
+                    )
+
+                if not force_quarantine:
+                    self.hippocampus.record_episode_weights(
+                        tx=tx, episode_id=ep_id, ca3_bits=dg_bits, trust_weight=eff_trust.default_ca3_weight
+                    )
+
+                self._persist_temporal_triples(
+                    tx=tx,
+                    episode_id=ep_id,
+                    triples=temporal_triples,
+                    now_iso=now_iso,
+                    now_int=now_int,
+                    allow_supersede=not force_quarantine,
+                    superseded_hints=superseded_hints,
+                )
+
+                for cfl in conflicts:
+                    tx.conn.execute(
+                        """
+                        INSERT INTO conflict_links (
+                            conflict_id, new_episode_id, existing_target_id,
+                            conflict_reason, resolution_state, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            cfl.conflict_id,
+                            cfl.new_episode_id,
+                            cfl.existing_target_id,
+                            cfl.conflict_reason,
+                            cfl.resolution_state.value,
+                            cfl.created_at,
+                        ),
+                    )
+
+                audit_details: dict[str, Any] = {
+                    "salience": round(salience, 4),
+                    "dg_separated": dg_separated,
+                    "trust_bucket": eff_trust.value,
+                    "status": ep_status.value,
+                    "role_preset": role_name,
+                    "conflicts": [c.conflict_id for c in conflicts],
+                }
+                if guard_quarantined:
+                    audit_details["margin_guard_quarantined"] = True
+                    audit_details["margin_score"] = round(float(margin_score or 0.0), 4)
+
+                self.storage.append_audit_log(
+                    tx.conn,
+                    agent_id=agent_id,
+                    operation=AuditOperation.REMEMBER,
+                    target_id=ep_id,
+                    details=audit_details,
+                    timestamp=now_int,
+                )
+
+                if not force_quarantine:
+                    tx.after_commit(lambda: self.index.add(RecordType.EPISODIC, ep_id, sdr.active_bits))
+                    tx.after_commit(
+                        lambda: self.working_memory.put(
+                            episode_id=ep_id,
+                            active_bits=sdr.active_bits,
+                            triples=tuple(derived_triples),
+                            trust_bucket=eff_trust,
+                            agent_id=agent_id,
+                            session_id=eff_context.session_id,
+                            base_activation=max(0.5, salience),
+                        )
+                    )
+                    if (
+                        self.config.quantum.use_sdr_margin_guard
+                        and self.margin_guard is not None
+                        and eff_trust is TrustBucket.TRUSTED_INTERNAL
+                    ):
+                        guard_ref = self.margin_guard
+                        bits_ref = sdr.active_bits
+                        tx.after_commit(lambda g=guard_ref, b=bits_ref: g.update(b, 1))
 
         self.last_activity_ts = now_float
         return RememberResult(
@@ -1430,6 +1472,7 @@ class SynapseEngine:
         include_history: bool = False,
         output_format: Literal["auto", "markdown", "yaml", "json", "toon"] | None = None,
         format_purpose: str = "rules_or_briefing",
+        include_debug_bits: bool = True,
     ) -> RecallResult:
         if not self._initialized:
             self.initialize(hydrate=True)
@@ -1800,7 +1843,7 @@ class SynapseEngine:
             reconstructed_gap_ratio=round(gap_ratio, 6),
             verdict=verdict,
             provenance=tuple(provenance_list),
-            completed_bits=completed_bits,
+            completed_bits=completed_bits if include_debug_bits else (),
             corrupted_ids_detected=tuple(item[0] for item in corrupted_to_lock),
             latency_ms=(time.perf_counter() - t0) * 1000.0,
             formatted_output=formatted_out,
@@ -1816,6 +1859,7 @@ class SynapseEngine:
         include_history: bool = False,
         output_format: Literal["auto", "markdown", "yaml", "json", "toon"] | None = None,
         format_purpose: str = "rules_or_briefing",
+        include_debug_bits: bool = True,
     ) -> RecallResult:
         return self.retrieve_and_reconstruct(
             query_text=query_text,
@@ -1826,6 +1870,7 @@ class SynapseEngine:
             include_history=include_history,
             output_format=output_format,
             format_purpose=format_purpose,
+            include_debug_bits=include_debug_bits,
         )
 
     # ------------------------------------------------------------------
@@ -2458,16 +2503,52 @@ class SynapseEngine:
         new_symbols: Sequence[str] | Mapping[str, Any] | None = None,
         new_context: ContextMetadata | None = None,
         conflict_id: str | None = None,
+        tx: WriteTransactionContext | None = None,
     ) -> ReconsolidateResult:
         if not self._initialized:
             self.initialize(hydrate=True)
 
+        if tx is None:
+            with self.storage._write_lock:
+                self.sync_if_stale()
+                return self._reconsolidate_impl(
+                    agent_id=agent_id,
+                    target_episode_id=target_episode_id,
+                    new_triples=new_triples,
+                    new_text=new_text,
+                    new_symbols=new_symbols,
+                    new_context=new_context,
+                    conflict_id=conflict_id,
+                    outer_tx=None,
+                )
+        return self._reconsolidate_impl(
+            agent_id=agent_id,
+            target_episode_id=target_episode_id,
+            new_triples=new_triples,
+            new_text=new_text,
+            new_symbols=new_symbols,
+            new_context=new_context,
+            conflict_id=conflict_id,
+            outer_tx=tx,
+        )
+
+    def _reconsolidate_impl(
+        self,
+        agent_id: str,
+        target_episode_id: str,
+        new_triples: Sequence[SemanticTriple],
+        new_text: str | None = None,
+        new_symbols: Sequence[str] | Mapping[str, Any] | None = None,
+        new_context: ContextMetadata | None = None,
+        conflict_id: str | None = None,
+        outer_tx: WriteTransactionContext | None = None,
+    ) -> ReconsolidateResult:
         policy = self.get_agent_policy(agent_id)
         now_float = self._time_fn()
         now_int = int(now_float)
 
-        with self.storage.read_connection() as rconn:
-            row = rconn.execute(
+        if outer_tx is not None:
+            row = outer_tx.conn.execute(
                 """
                 SELECT e.episode_id, e.agent_id, e.sdr_blob, e.context_meta_json,
                        e.canonical_triples, e.raw_summary_ref, e.trust_bucket,
@@ -2480,15 +2561,40 @@ class SynapseEngine:
                 """,
                 (target_episode_id,),
             ).fetchone()
+        else:
+            with self.storage.read_connection() as rconn:
+                row = rconn.execute(
+                    """
+                    SELECT e.episode_id, e.agent_id, e.sdr_blob, e.context_meta_json,
+                           e.canonical_triples, e.raw_summary_ref, e.trust_bucket,
+                           e.status, e.created_at,
+                           COALESCE(h.ca3_attractor_seed, '[]') AS ca3_seed,
+                           COALESCE(h.is_protected, 0) AS is_protected
+                    FROM episodic_traces e
+                    LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
+                    WHERE e.episode_id = ?
+                    """,
+                    (target_episode_id,),
+                ).fetchone()
 
         if row is None:
             raise EpisodeNotFoundError(f"Episode {target_episode_id!r} nicht gefunden.")
 
         status = EpisodeStatus(row["status"])
         if status in (EpisodeStatus.QUARANTINED, EpisodeStatus.CORRUPTED):
-            self._log_governance_denial(
-                agent_id, "RECONSOLIDATE", f"TARGET_STATUS_{status.value}", target_id=target_episode_id
-            )
+            if outer_tx is not None:
+                self.storage.append_audit_log(
+                    outer_tx.conn,
+                    agent_id=agent_id,
+                    operation=AuditOperation.GOVERNANCE_DENIED,
+                    target_id=target_episode_id,
+                    details={"action": "RECONSOLIDATE", "reason": f"TARGET_STATUS_{status.value}"},
+                    timestamp=now_int,
+                )
+            else:
+                self._log_governance_denial(
+                    agent_id, "RECONSOLIDATE", f"TARGET_STATUS_{status.value}", target_id=target_episode_id
+                )
             raise GovernanceDeniedError(
                 f"Episode {target_episode_id!r} hat Status {status.value} und darf nicht rekonsolidiert werden."
             )
@@ -2496,12 +2602,13 @@ class SynapseEngine:
         existing_trust = TrustBucket(row["trust_bucket"])
         is_protected = bool(row["is_protected"])
 
-        with self.storage.write_transaction() as tx:
-            tx.conn.execute(
-                "UPDATE episodic_traces SET is_labilized = 1, updated_at = ? WHERE episode_id = ?",
-                (now_int, target_episode_id),
-            )
-            tx.after_commit(lambda: self.working_memory.set_labilized(target_episode_id, True))
+        if outer_tx is None:
+            with self.storage.write_transaction() as ltx:
+                ltx.conn.execute(
+                    "UPDATE episodic_traces SET is_labilized = 1, updated_at = ? WHERE episode_id = ?",
+                    (now_int, target_episode_id),
+                )
+                ltx.after_commit(lambda: self.working_memory.set_labilized(target_episode_id, True))
 
         gate_failure: str | None = None
         if policy is None:
@@ -2518,25 +2625,26 @@ class SynapseEngine:
             gate_failure = "TRUSTED_INTERNAL_REQUIRED"
 
         if gate_failure is not None:
-            with self.storage.write_transaction() as tx:
-                tx.conn.execute(
-                    "UPDATE episodic_traces SET is_labilized = 0, updated_at = ? WHERE episode_id = ?",
-                    (now_int, target_episode_id),
-                )
-                if conflict_id is not None:
-                    tx.conn.execute(
-                        "UPDATE conflict_links SET resolution_state = 'REJECTED' WHERE conflict_id = ?",
-                        (conflict_id,),
+            if outer_tx is None:
+                with self.storage.write_transaction() as gtx:
+                    gtx.conn.execute(
+                        "UPDATE episodic_traces SET is_labilized = 0, updated_at = ? WHERE episode_id = ?",
+                        (now_int, target_episode_id),
                     )
-                self.storage.append_audit_log(
-                    tx.conn,
-                    agent_id=agent_id,
-                    operation=AuditOperation.GOVERNANCE_DENIED,
-                    target_id=target_episode_id,
-                    details={"action": "RECONSOLIDATE", "reason": gate_failure},
-                    timestamp=now_int,
-                )
-                tx.after_commit(lambda: self.working_memory.set_labilized(target_episode_id, False))
+                    if conflict_id is not None:
+                        gtx.conn.execute(
+                            "UPDATE conflict_links SET resolution_state = 'REJECTED' WHERE conflict_id = ?",
+                            (conflict_id,),
+                        )
+                    self.storage.append_audit_log(
+                        gtx.conn,
+                        agent_id=agent_id,
+                        operation=AuditOperation.GOVERNANCE_DENIED,
+                        target_id=target_episode_id,
+                        details={"action": "RECONSOLIDATE", "reason": gate_failure},
+                        timestamp=now_int,
+                    )
+                    gtx.after_commit(lambda: self.working_memory.set_labilized(target_episode_id, False))
             raise GovernanceDeniedError(
                 f"Rekonsolidierung für {target_episode_id!r} durch {agent_id!r} blockiert: {gate_failure}"
             )
@@ -2605,7 +2713,8 @@ class SynapseEngine:
         updated_node_ids: list[str] = []
         resolved_conflicts: list[str] = []
 
-        with self.storage.write_transaction() as tx:
+        def _apply_reconsolidate(tx: WriteTransactionContext) -> None:
+            nonlocal resolved_conflicts
             if old_ca3_bits:
                 self.hippocampus.remove_episode_weights(
                     tx=tx,
@@ -2867,6 +2976,13 @@ class SynapseEngine:
                 )
             )
 
+        if outer_tx is not None:
+            with outer_tx.savepoint("reconsolidate_op"):
+                _apply_reconsolidate(outer_tx)
+        else:
+            with self.storage.write_transaction() as tx:
+                _apply_reconsolidate(tx)
+
         self.last_activity_ts = now_float
         return ReconsolidateResult(
             episode_id=target_episode_id,
@@ -3002,21 +3118,39 @@ class SynapseEngine:
         if not self._initialized:
             self.initialize(hydrate=True)
 
-        policy = self.get_agent_policy(agent_id)
-        if (
-            policy is None
-            or policy.is_quarantined
-            or policy.max_trust_bucket.rank < TrustBucket.SYSTEM_UI.rank
-        ):
-            self._log_governance_denial(agent_id, "PRUNE", "INSUFFICIENT_TRUST")
-            raise GovernanceDeniedError(f"{agent_id!r} darf keinen Pruning-Zyklus ausführen.")
+        with self.storage._write_lock:
+            self.sync_if_stale()
+            policy = self.get_agent_policy(agent_id)
+            if (
+                policy is None
+                or policy.is_quarantined
+                or policy.max_trust_bucket.rank < TrustBucket.SYSTEM_UI.rank
+            ):
+                self._log_governance_denial(agent_id, "PRUNE", "INSUFFICIENT_TRUST")
+                raise GovernanceDeniedError(f"{agent_id!r} darf keinen Pruning-Zyklus ausführen.")
 
-        thresh = (
-            self.config.retention_prune_threshold
-            if retention_threshold is None
-            else float(retention_threshold)
-        )
-        now_int = int(self._time_fn())
+            thresh = (
+                self.config.retention_prune_threshold
+                if retention_threshold is None
+                else float(retention_threshold)
+            )
+            now_int = int(self._time_fn())
+
+            return self._execute_pruning_cycle_locked(
+                agent_id=agent_id,
+                thresh=thresh,
+                compress_only=compress_only,
+                now_int=now_int,
+            )
+
+    def _execute_pruning_cycle_locked(
+        self,
+        *,
+        agent_id: str,
+        thresh: float,
+        compress_only: bool,
+        now_int: int,
+    ) -> PruningResult:
 
         with self.storage.write_transaction() as tx:
             comp_cur = tx.conn.execute(
@@ -3155,11 +3289,24 @@ class SynapseEngine:
         if not self._initialized:
             self.initialize(hydrate=True)
 
-        policy = self.get_agent_policy(agent_id)
-        if policy is None or policy.is_quarantined or not policy.can_unlearn:
-            self._log_governance_denial(agent_id, "UNLEARN", f"UNLEARN_DENIED:{tag}")
-            raise GovernanceDeniedError(f"Agent {agent_id!r} besitzt keine Unlearning-Berechtigung.")
+        with self.storage._write_lock:
+            self.sync_if_stale()
+            policy = self.get_agent_policy(agent_id)
+            if policy is None or policy.is_quarantined or not policy.can_unlearn:
+                self._log_governance_denial(agent_id, "UNLEARN", f"UNLEARN_DENIED:{tag}")
+                raise GovernanceDeniedError(f"Agent {agent_id!r} besitzt keine Unlearning-Berechtigung.")
 
+            return self._unlearn_tag_locked(
+                agent_id=agent_id, tag=tag, checkpoint_wal=checkpoint_wal
+            )
+
+    def _unlearn_tag_locked(
+        self,
+        *,
+        agent_id: str,
+        tag: str,
+        checkpoint_wal: bool = True,
+    ) -> UnlearnResult:
         now_int = int(self._time_fn())
         deleted_nodes_count = 0
         cleaned_mixed_nodes_count = 0
@@ -3519,188 +3666,228 @@ class SynapseEngine:
         if not self._initialized:
             self.initialize(hydrate=True)
 
-        policy = self.get_agent_policy(agent_id)
-        if (
-            policy is None
-            or policy.is_quarantined
-            or (
-                not policy.can_reconsolidate
-                and policy.max_trust_bucket.rank < TrustBucket.TRUSTED_INTERNAL.rank
-            )
-        ):
-            self._log_governance_denial(
-                agent_id, "APPROVE_HYPOTHESIS", f"INSUFFICIENT_PRIVILEGES:{triple_id}", target_id=triple_id
-            )
-            raise GovernanceDeniedError(
-                f"Agent {agent_id!r} besitzt keine Supervisor-Berechtigung zur Hypothesen-Freigabe."
-            )
-
-        now_float = self._time_fn()
-        now_int = int(now_float)
-        now_iso = self._now_iso(now_float)
-
-        with self.storage.write_transaction() as tx:
-            row = tx.conn.execute(
-                """
-                SELECT triple_id, subject, predicate, object, tags_json, functional, negated,
-                       created_at_iso, last_verified_iso, valid_from_iso, valid_to_iso,
-                       expires_at_iso, soft_deleted_at_iso, trust_tier, provenance,
-                       source_episode_id, superseded_by_id, status
-                FROM temporal_triples
-                WHERE triple_id = ?
-                """,
-                (triple_id,),
-            ).fetchone()
-            if row is None:
-                raise EpisodeNotFoundError(f"Hypothese {triple_id!r} nicht gefunden.")
-
-            new_status = "active" if approve else "superseded"
-            new_valid_to = None if approve else now_iso
-            new_soft_del = None if approve else now_iso
-            tx.conn.execute(
-                """
-                UPDATE temporal_triples
-                SET status = ?,
-                    last_verified_iso = ?,
-                    valid_to_iso = ?,
-                    soft_deleted_at_iso = ?
-                WHERE triple_id = ?
-                """,
-                (new_status, now_iso, new_valid_to, new_soft_del, triple_id),
-            )
-
-            sup_tags = tuple(str(x) for x in json.loads(row["tags_json"]))
-            src_ep = str(row["source_episode_id"])
-            res_triple = TemporalSemanticTriple(
-                triple_id=str(row["triple_id"]),
-                subject=str(row["subject"]),
-                predicate=str(row["predicate"]),
-                obj=str(row["object"]),
-                tags=sup_tags,
-                functional=bool(row["functional"]),
-                negated=bool(row["negated"]),
-                created_at_iso=str(row["created_at_iso"]),
-                last_verified_iso=now_iso,
-                valid_from_iso=str(row["valid_from_iso"]),
-                valid_to_iso=new_valid_to,
-                expires_at_iso=row["expires_at_iso"],
-                soft_deleted_at_iso=new_soft_del,
-                trust_tier=float(row["trust_tier"]),
-                provenance=str(row["provenance"]),
-                source_trace_id=src_ep,
-                superseded_by_id=row["superseded_by_id"],
-                status=new_status,  # type: ignore[arg-type]
-            )
-
-            if approve:
-                sem_triple = res_triple.to_semantic_triple()
-                sem_sdr = self.encoder.encode(
-                    text=f"{sem_triple.subject} {sem_triple.predicate} {sem_triple.object}",
-                    triples=[sem_triple],
+        with self.storage._write_lock:
+            self.sync_if_stale()
+            policy = self.get_agent_policy(agent_id)
+            if (
+                policy is None
+                or policy.is_quarantined
+                or (
+                    not policy.can_reconsolidate
+                    and policy.max_trust_bucket.rank < TrustBucket.TRUSTED_INTERNAL.rank
                 )
-                staged_nodes = {n.node_id: n for n in self.semantic_memory.list_nodes()}
-                subj_node, _, _ = self._upsert_semantic_node_from_episode(
-                    tx=tx,
-                    node_label=sem_triple.subject,
-                    ep_id=src_ep,
-                    ep_trust=policy.max_trust_bucket,
-                    ep_bits=sem_sdr.active_bits,
-                    triple_to_attach=sem_triple,
-                    staged_nodes=staged_nodes,
-                    now_int=now_int,
+            ):
+                self._log_governance_denial(
+                    agent_id, "APPROVE_HYPOTHESIS", f"INSUFFICIENT_PRIVILEGES:{triple_id}", target_id=triple_id
                 )
-                obj_node, _, _ = self._upsert_semantic_node_from_episode(
-                    tx=tx,
-                    node_label=sem_triple.object,
-                    ep_id=src_ep,
-                    ep_trust=policy.max_trust_bucket,
-                    ep_bits=sem_sdr.active_bits,
-                    triple_to_attach=None,
-                    staged_nodes=staged_nodes,
-                    now_int=now_int,
+                raise GovernanceDeniedError(
+                    f"Agent {agent_id!r} besitzt keine Supervisor-Berechtigung zur Hypothesen-Freigabe."
                 )
-                if subj_node is not None and obj_node is not None:
-                    eid = self._semantic_edge_id(subj_node.node_id, sem_triple.predicate, obj_node.node_id)
-                    edge = SemanticEdgeRecord(
-                        edge_id=eid,
-                        source_node_id=subj_node.node_id,
-                        target_node_id=obj_node.node_id,
-                        relation_type=sem_triple.predicate,
-                        weight=0.75,
-                        trust_bucket=policy.max_trust_bucket,
-                        support_episode_ids=tuple(sorted(set([src_ep, *sup_tags]))),
-                        retention_score=1.0,
-                        is_protected=False,
+
+            now_float = self._time_fn()
+            now_int = int(now_float)
+            now_iso = self._now_iso(now_float)
+
+            with self.storage.write_transaction() as tx:
+                row = tx.conn.execute(
+                    """
+                    SELECT triple_id, subject, predicate, object, tags_json, functional, negated,
+                           created_at_iso, last_verified_iso, valid_from_iso, valid_to_iso,
+                           expires_at_iso, soft_deleted_at_iso, trust_tier, provenance,
+                           source_episode_id, superseded_by_id, status
+                    FROM temporal_triples
+                    WHERE triple_id = ?
+                    """,
+                    (triple_id,),
+                ).fetchone()
+                if row is None:
+                    raise EpisodeNotFoundError(f"Hypothese {triple_id!r} nicht gefunden.")
+
+                new_status = "active" if approve else "rejected"
+                new_valid_to = None if approve else now_iso
+                new_soft_del = None if approve else now_iso
+                tx.conn.execute(
+                    """
+                    UPDATE temporal_triples
+                    SET status = ?,
+                        last_verified_iso = ?,
+                        valid_to_iso = ?,
+                        soft_deleted_at_iso = ?
+                    WHERE triple_id = ?
+                    """,
+                    (new_status, now_iso, new_valid_to, new_soft_del, triple_id),
+                )
+
+                raw_tags_or_sup = tuple(str(x) for x in json.loads(row["tags_json"]))
+                src_ep = str(row["source_episode_id"])
+                prov_str = str(row["provenance"])
+                # REM-Hypothesen aus sleep_pipeline speichern Beleg-Episoden-IDs historisch in tags_json;
+                # niemals beliebige Tags ungeprüft in support_episode_ids übernehmen.
+                real_support_eps: set[str] = {src_ep} if src_ep else set()
+                if prov_str.startswith("sleep-rem:") and raw_tags_or_sup:
+                    ph = ",".join("?" for _ in raw_tags_or_sup)
+                    verified_rows = tx.conn.execute(
+                        f"SELECT episode_id FROM episodic_traces WHERE episode_id IN ({ph})",
+                        raw_tags_or_sup,
+                    ).fetchall()
+                    for vrow in verified_rows:
+                        real_support_eps.add(str(vrow["episode_id"]))
+                support_ep_tuple = tuple(sorted(real_support_eps))
+
+                res_triple = TemporalSemanticTriple(
+                    triple_id=str(row["triple_id"]),
+                    subject=str(row["subject"]),
+                    predicate=str(row["predicate"]),
+                    obj=str(row["object"]),
+                    tags=raw_tags_or_sup,
+                    functional=bool(row["functional"]),
+                    negated=bool(row["negated"]),
+                    created_at_iso=str(row["created_at_iso"]),
+                    last_verified_iso=now_iso,
+                    valid_from_iso=str(row["valid_from_iso"]),
+                    valid_to_iso=new_valid_to,
+                    expires_at_iso=row["expires_at_iso"],
+                    soft_deleted_at_iso=new_soft_del,
+                    trust_tier=float(row["trust_tier"]),
+                    provenance=prov_str,
+                    source_trace_id=src_ep,
+                    superseded_by_id=row["superseded_by_id"],
+                    status=new_status,  # type: ignore[arg-type]
+                )
+
+                if approve:
+                    sem_triple = res_triple.to_semantic_triple()
+                    sem_sdr = self.encoder.encode(
+                        text=f"{sem_triple.subject} {sem_triple.predicate} {sem_triple.object}",
+                        triples=[sem_triple],
                     )
-                    self._persist_semantic_edge(tx, edge, add_provenance_ep_ids=(src_ep,))
+                    staged_nodes = {n.node_id: n for n in self.semantic_memory.list_nodes()}
+                    subj_node, _, _ = self._upsert_semantic_node_from_episode(
+                        tx=tx,
+                        node_label=sem_triple.subject,
+                        ep_id=src_ep,
+                        ep_trust=policy.max_trust_bucket,
+                        ep_bits=sem_sdr.active_bits,
+                        triple_to_attach=sem_triple,
+                        staged_nodes=staged_nodes,
+                        now_int=now_int,
+                    )
+                    obj_node, _, _ = self._upsert_semantic_node_from_episode(
+                        tx=tx,
+                        node_label=sem_triple.object,
+                        ep_id=src_ep,
+                        ep_trust=policy.max_trust_bucket,
+                        ep_bits=sem_sdr.active_bits,
+                        triple_to_attach=None,
+                        staged_nodes=staged_nodes,
+                        now_int=now_int,
+                    )
+                    if subj_node is not None and obj_node is not None:
+                        eid = self._semantic_edge_id(subj_node.node_id, sem_triple.predicate, obj_node.node_id)
+                        edge = SemanticEdgeRecord(
+                            edge_id=eid,
+                            source_node_id=subj_node.node_id,
+                            target_node_id=obj_node.node_id,
+                            relation_type=sem_triple.predicate,
+                            weight=0.75,
+                            trust_bucket=policy.max_trust_bucket,
+                            support_episode_ids=support_ep_tuple,
+                            retention_score=1.0,
+                            is_protected=False,
+                        )
+                        self._persist_semantic_edge(tx, edge, add_provenance_ep_ids=support_ep_tuple)
 
-            self.storage.append_audit_log(
-                tx.conn,
-                agent_id=agent_id,
-                operation=AuditOperation.RECONSOLIDATE,
-                target_id=triple_id,
-                details={"hypothesis_approved": approve, "status": new_status},
-                timestamp=now_int,
-            )
+                self.storage.append_audit_log(
+                    tx.conn,
+                    agent_id=agent_id,
+                    operation=AuditOperation.RECONSOLIDATE,
+                    target_id=triple_id,
+                    details={
+                        "hypothesis_approved": approve,
+                        "status": new_status,
+                        "support_episode_ids": list(support_ep_tuple),
+                    },
+                    timestamp=now_int,
+                )
 
-        return res_triple
+            return res_triple
 
     def purge_expired_soft_deletes(self, now_iso: str | None = None) -> dict[str, int]:
         if not self._initialized:
             self.initialize(hydrate=True)
 
-        eff_now_iso = now_iso or self._now_iso()
-        now_ms = parse_iso_ms(eff_now_iso) or self._now_ms()
-        grace_ms = int(float(self.config.soft_delete_grace_hours) * 3_600_000)
-        cutoff_iso = (
-            dt.datetime.fromtimestamp((now_ms - grace_ms) / 1000.0, tz=dt.timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
+        with self.storage._write_lock:
+            self.sync_if_stale()
+            now_int = int(self._time_fn())
+            eff_now_iso = now_iso or self._now_iso()
+            now_ms = parse_iso_ms(eff_now_iso) or self._now_ms()
+            grace_ms = int(float(self.config.soft_delete_grace_hours) * 3_600_000)
+            cutoff_iso = (
+                dt.datetime.fromtimestamp((now_ms - grace_ms) / 1000.0, tz=dt.timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
 
-        with self.storage.write_transaction() as tx:
-            tt_ttl = tx.conn.execute(
-                "DELETE FROM temporal_triples WHERE expires_at_iso IS NOT NULL AND expires_at_iso <= ?",
-                (eff_now_iso,),
-            ).rowcount
-            tt_soft = tx.conn.execute(
-                "DELETE FROM temporal_triples WHERE soft_deleted_at_iso IS NOT NULL AND soft_deleted_at_iso <= ?",
-                (cutoff_iso,),
-            ).rowcount
-
-            dead_ep_rows = tx.conn.execute(
-                """
-                SELECT e.episode_id, e.trust_bucket, COALESCE(h.ca3_attractor_seed, '[]') AS ca3_seed
-                FROM episodic_traces e
-                LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
-                WHERE (e.expires_at_iso IS NOT NULL AND e.expires_at_iso <= ?)
-                   OR (e.soft_deleted_at_iso IS NOT NULL AND e.soft_deleted_at_iso <= ?)
-                """,
-                (eff_now_iso, cutoff_iso),
-            ).fetchall()
-
-            for r in dead_ep_rows:
-                ep_id = str(r["episode_id"])
-                ca3_bits = [int(b) for b in json.loads(r["ca3_seed"])]
-                tb = TrustBucket(r["trust_bucket"])
-                if ca3_bits:
-                    self.hippocampus.remove_episode_weights(
-                        tx=tx, episode_id=ep_id, ca3_bits=ca3_bits, trust_weight=tb.default_ca3_weight
-                    )
-                tx.after_commit(lambda eid=ep_id: self.working_memory.evict(eid))
-                tx.after_commit(lambda eid=ep_id: self.index.remove(RecordType.EPISODIC, eid))
-
-            ep_deleted = 0
-            if dead_ep_rows:
-                ep_ids = [str(r["episode_id"]) for r in dead_ep_rows]
-                ph = ",".join("?" for _ in ep_ids)
-                ep_deleted = tx.conn.execute(
-                    f"DELETE FROM episodic_traces WHERE episode_id IN ({ph})", ep_ids
+            with self.storage.write_transaction() as tx:
+                tt_ttl = tx.conn.execute(
+                    "DELETE FROM temporal_triples WHERE expires_at_iso IS NOT NULL AND expires_at_iso <= ?",
+                    (eff_now_iso,),
+                ).rowcount
+                tt_soft = tx.conn.execute(
+                    "DELETE FROM temporal_triples WHERE soft_deleted_at_iso IS NOT NULL AND soft_deleted_at_iso <= ?",
+                    (cutoff_iso,),
                 ).rowcount
 
-        return {
-            "purged_ttl_triples": max(0, int(tt_ttl)),
-            "purged_soft_deleted_triples": max(0, int(tt_soft)),
-            "purged_episodes": max(0, int(ep_deleted)),
-        }
+                dead_ep_rows = tx.conn.execute(
+                    """
+                    SELECT e.episode_id, e.trust_bucket, COALESCE(h.ca3_attractor_seed, '[]') AS ca3_seed
+                    FROM episodic_traces e
+                    LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
+                    WHERE (e.expires_at_iso IS NOT NULL AND e.expires_at_iso <= ?)
+                       OR (e.soft_deleted_at_iso IS NOT NULL AND e.soft_deleted_at_iso <= ?)
+                    """,
+                    (eff_now_iso, cutoff_iso),
+                ).fetchall()
+
+                purged_ep_ids: list[str] = []
+                for r in dead_ep_rows:
+                    ep_id = str(r["episode_id"])
+                    purged_ep_ids.append(ep_id)
+                    ca3_bits = [int(b) for b in json.loads(r["ca3_seed"])]
+                    tb = TrustBucket(r["trust_bucket"])
+                    if ca3_bits:
+                        self.hippocampus.remove_episode_weights(
+                            tx=tx, episode_id=ep_id, ca3_bits=ca3_bits, trust_weight=tb.default_ca3_weight
+                        )
+                    tx.after_commit(lambda eid=ep_id: self.working_memory.evict(eid))
+                    tx.after_commit(lambda eid=ep_id: self.index.remove(RecordType.EPISODIC, eid))
+
+                ep_deleted = 0
+                if purged_ep_ids:
+                    ph = ",".join("?" for _ in purged_ep_ids)
+                    ep_deleted = tx.conn.execute(
+                        f"DELETE FROM episodic_traces WHERE episode_id IN ({ph})", purged_ep_ids
+                    ).rowcount
+
+                result = {
+                    "purged_ttl_triples": max(0, int(tt_ttl)),
+                    "purged_soft_deleted_triples": max(0, int(tt_soft)),
+                    "purged_episodes": max(0, int(ep_deleted)),
+                }
+                if any(result.values()):
+                    self.storage.append_audit_log(
+                        tx.conn,
+                        agent_id="system_retention",
+                        operation=AuditOperation.PRUNE,
+                        target_id=None,
+                        details={
+                            "action": "purge_expired_soft_deletes",
+                            "cutoff_iso": cutoff_iso,
+                            "purged_episode_ids": purged_ep_ids,
+                            **result,
+                        },
+                        timestamp=now_int,
+                    )
+
+            return result
 

@@ -4,7 +4,7 @@
   "version": "5.0.0",
   "description": "Continual hybrid memory for AI agents with 8,192-bit SDR recall, bi-temporal knowledge graphs, conflict governance, and deterministic unlearning.",
   "author": "Project-FJP",
-  "repository": "https://github.com/Project-FJP/SYNAPSE-CLS-0.01",
+  "repository": "https://github.com/Project-FJP/SYNAPSE-CLS-2.01",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Load the SYNAPSE memory briefing and recall current architecture facts for this project",
