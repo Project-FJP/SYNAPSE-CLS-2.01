@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 import sqlite3
@@ -17,8 +18,14 @@ if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
     from synapse_cls.core.storage import SQLiteWALManager
 
+logger = logging.getLogger(__name__)
+
 CURRENT_SCHEMA_VERSION = 6
 OBSIDIAN_MEMORY_DIRNAME = "00_Synapse_Memory"
+MAX_BACKUP_COLLISION_ATTEMPTS = 1_000  # BOUND: prevents unbounded filename probing under same-second collisions
+BACKUP_SQLITE_TIMEOUT_SECONDS = 30.0
+SCHEMA_VERSION_TIMEOUT_SECONDS = 15.0
+MAX_SAFE_FILENAME_LENGTH = 64
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -160,8 +167,9 @@ def ensure_runtime_directories(paths: RuntimePaths) -> None:
     paths.config_dir.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(paths.config_dir, 0o700)
-    except OSError:
-        pass
+    except OSError as exc:
+        # ASSUMPTION: Non-POSIX filesystems (e.g. Windows) may reject POSIX chmod mode bits.
+        logger.debug("Could not apply chmod 0o700 to %s: %s", paths.config_dir, exc)
     paths.data_dir.mkdir(parents=True, exist_ok=True)
     paths.db_path.parent.mkdir(parents=True, exist_ok=True)
     paths.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -198,10 +206,16 @@ def create_online_backup(
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     final_path = (target_dir / f"synapse-{timestamp}.db").resolve()
-    suffix_idx = 1
-    while final_path.exists():
-        final_path = (target_dir / f"synapse-{timestamp}-{suffix_idx}.db").resolve()
-        suffix_idx += 1
+    if final_path.exists():
+        for suffix_idx in range(1, MAX_BACKUP_COLLISION_ATTEMPTS + 1):
+            candidate = (target_dir / f"synapse-{timestamp}-{suffix_idx}.db").resolve()
+            if not candidate.exists():
+                final_path = candidate
+                break
+        else:
+            raise RuntimeError(
+                f"Backup-Dateiname konnte nach {MAX_BACKUP_COLLISION_ATTEMPTS} Kollisionen nicht erzeugt werden."
+            )
 
     fd, tmp_name = tempfile.mkstemp(prefix=".synapse_backup_", suffix=".db", dir=str(target_dir))
     os.close(fd)
@@ -211,8 +225,8 @@ def create_online_backup(
     dst_conn: sqlite3.Connection | None = None
     try:
         ro_uri = f"{source.as_uri()}?mode=ro"
-        src_conn = sqlite3.connect(ro_uri, uri=True, timeout=30.0)
-        dst_conn = sqlite3.connect(str(tmp_path), timeout=30.0)
+        src_conn = sqlite3.connect(ro_uri, uri=True, timeout=BACKUP_SQLITE_TIMEOUT_SECONDS)
+        dst_conn = sqlite3.connect(str(tmp_path), timeout=BACKUP_SQLITE_TIMEOUT_SECONDS)
         src_conn.backup(dst_conn)
         dst_conn.commit()
         check_row = dst_conn.execute("PRAGMA integrity_check").fetchone()
@@ -229,8 +243,8 @@ def create_online_backup(
 
     try:
         os.chmod(tmp_path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Could not apply chmod 0o600 to %s: %s", tmp_path, exc)
     os.replace(tmp_path, final_path)
 
     existing_backups = sorted(
@@ -247,7 +261,9 @@ def create_online_backup(
 def _read_schema_version(db_path: Path) -> int:
     if not db_path.is_file() or db_path.stat().st_size == 0:
         return 0
-    conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=15.0)
+    conn = sqlite3.connect(
+        f"{db_path.as_uri()}?mode=ro", uri=True, timeout=SCHEMA_VERSION_TIMEOUT_SECONDS
+    )
     try:
         row = conn.execute("PRAGMA user_version").fetchone()
         return int(row[0]) if row else 0
@@ -256,7 +272,7 @@ def _read_schema_version(db_path: Path) -> int:
 
 
 def _write_schema_version(db_path: Path, version: int) -> None:
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    conn = sqlite3.connect(str(db_path), timeout=SCHEMA_VERSION_TIMEOUT_SECONDS)
     try:
         conn.execute(f"PRAGMA user_version = {int(version)}")
         conn.commit()
@@ -283,8 +299,9 @@ def run_schema_migrations(
         )
         try:
             storage.wal_checkpoint("TRUNCATE")
-        except Exception:
-            pass
+        except (sqlite3.Error, RuntimeError) as exc:
+            # RATIONALE: Uninitialized/busy WAL checkpoint should not block taking a consistent SQLite online backup.
+            logger.warning("Pre-migration WAL checkpoint skipped: %s", exc)
         create_online_backup(db_path, effective_backup_dir)
 
     storage.initialize()
@@ -297,7 +314,7 @@ def _safe_filename(label: str, fallback: str = "concept") -> str:
     cleaned = _SAFE_NAME_RE.sub("_", label.strip()).strip("._-")
     if not cleaned or cleaned in {".", ".."}:
         cleaned = fallback
-    return cleaned[:64]
+    return cleaned[:MAX_SAFE_FILENAME_LENGTH]
 
 
 def _atomic_write_text(target: Path, content: str) -> None:

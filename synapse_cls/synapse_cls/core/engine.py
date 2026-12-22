@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -79,6 +80,8 @@ from synapse_cls.models import (
     compute_episode_content_hash,
 )
 
+logger = logging.getLogger(__name__)
+MIN_IDLE_PURGE_INTERVAL_SECONDS = 60.0  # BOUND: avoids excessive soft-delete sweeps during short idle polls
 _KV_PAIR_RE = re.compile(r"\b([a-zA-Z0-9_\-]{1,32}):([a-zA-Z0-9_\-\./@]{1,64})\b")
 _SUBJECT_HINT_RE = re.compile(r"\b([A-Z][a-zA-Z0-9_\-]{2,})\b")
 
@@ -154,17 +157,19 @@ class BackgroundSleepScheduler:
             try:
                 self._engine.purge_expired_soft_deletes()
                 self._last_purge_ts = now
-            except Exception:
-                pass
+            except Exception as exc:
+                # RATIONALE: Soft-delete purge failure must not abort reporting the completed sleep cycle.
+                logger.warning("Background soft-delete purge after sleep cycle failed: %s", exc)
         elif (
             idle_elapsed >= float(self._engine.config.idle_sleep_seconds)
-            and (now - self._last_purge_ts) >= max(60.0, float(self._engine.config.idle_sleep_seconds))
+            and (now - self._last_purge_ts)
+            >= max(MIN_IDLE_PURGE_INTERVAL_SECONDS, float(self._engine.config.idle_sleep_seconds))
         ):
             self._last_purge_ts = now
             try:
                 self._engine.purge_expired_soft_deletes()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Periodic background soft-delete purge failed: %s", exc)
         return result
 
     def _run_loop(self) -> None:
@@ -172,6 +177,8 @@ class BackgroundSleepScheduler:
             try:
                 self.check_once()
             except Exception:
+                # RATIONALE: Keep daemon scheduler alive across transient DB contention while surfacing full tracebacks.
+                logger.exception("Background sleep scheduler iteration failed")
                 continue
 
 
@@ -188,6 +195,7 @@ class SynapseEngine:
         self.config = config or SynapseConfig()
         self._time_fn = time_fn or time.time
         self.storage = SQLiteWALManager(db_path, config=self.config)
+        self.storage.set_before_write_hook(self._sync_if_stale_in_tx)
         self.encoder = SDREncoder(config=self.config, vectorizer=vectorizer)
         self.extractor = DeterministicExtractor()
         self.index = InvertedSDRIndex(config=self.config)
@@ -217,15 +225,17 @@ class SynapseEngine:
                 state = json.loads(str(row["value_json"]))
                 if isinstance(state, dict) and int(state.get("dim", 0)) == self.margin_guard.dim:
                     self.margin_guard.load_state(state)
-            except Exception:
-                pass
+            except (ValueError, KeyError, TypeError) as exc:
+                logger.warning("Ignoring corrupt persisted online_sdr_margin_guard state: %s", exc)
 
     def _persist_margin_guard_locked(self) -> None:
         if not self._initialized or self.margin_guard is None or self.storage._closed:
             return
         state_json = canonical_json(self.margin_guard.get_state())
         now_int = int(self._time_fn())
-        with self.storage.write_transaction() as tx:
+        # RATIONALE: Skip pre-write hydration here so close()-time persistence of local
+        # margin_guard weights is never overwritten by older DB state.
+        with self.storage.write_transaction(skip_before_write_hook=True) as tx:
             tx.conn.execute(
                 """
                 INSERT INTO system_kv_state (key, value_json, updated_at)
@@ -341,39 +351,32 @@ class SynapseEngine:
         if hydrate:
             self.hydrate()
 
-    def hydrate(self) -> dict[str, int]:
-        if not self._initialized:
-            self.storage.initialize()
-            self._initialized = True
-
+    def _hydrate_from_conn(self, conn: sqlite3.Connection) -> dict[str, int]:
         now_iso = self._now_iso()
-        with self.storage.read_connection(consistent_snapshot=True) as rconn:
-            ep_rows = rconn.execute(
-                """
-                SELECT episode_id, sdr_blob
-                FROM episodic_traces
-                WHERE status = 'ACTIVE'
-                  AND soft_deleted_at_iso IS NULL
-                  AND (expires_at_iso IS NULL OR expires_at_iso > ?)
-                """,
-                (now_iso,),
-            ).fetchall()
-            ep_entries: list[tuple[RecordType, str, tuple[int, ...]]] = [
-                (
-                    RecordType.EPISODIC,
-                    str(row["episode_id"]),
-                    tuple(int(b) for b in unpack_bits(bytes(row["sdr_blob"]), self.config.total_bits)),
-                )
-                for row in ep_rows
-            ]
-            self.index.bulk_load(ep_entries, replace=True)
-            sem_count = self.semantic_memory.hydrate_from_db(rconn, index=self.index)
-            ca3_count = self.hippocampus.hydrate_from_db(rconn)
-            proc_count = self.procedural_memory.hydrate_from_db(rconn)
-            if self.margin_guard is not None:
-                self._hydrate_margin_guard_from_db(rconn)
-
-        self._last_data_version = self.storage.get_data_version()
+        ep_rows = conn.execute(
+            """
+            SELECT episode_id, sdr_blob
+            FROM episodic_traces
+            WHERE status = 'ACTIVE'
+              AND soft_deleted_at_iso IS NULL
+              AND (expires_at_iso IS NULL OR expires_at_iso > ?)
+            """,
+            (now_iso,),
+        ).fetchall()
+        ep_entries: list[tuple[RecordType, str, tuple[int, ...]]] = [
+            (
+                RecordType.EPISODIC,
+                str(row["episode_id"]),
+                tuple(int(b) for b in unpack_bits(bytes(row["sdr_blob"]), self.config.total_bits)),
+            )
+            for row in ep_rows
+        ]
+        self.index.bulk_load(ep_entries, replace=True)
+        sem_count = self.semantic_memory.hydrate_from_db(conn, index=self.index)
+        ca3_count = self.hippocampus.hydrate_from_db(conn)
+        proc_count = self.procedural_memory.hydrate_from_db(conn)
+        if self.margin_guard is not None:
+            self._hydrate_margin_guard_from_db(conn)
         return {
             "episodic_indexed": len(ep_entries),
             "semantic_nodes": sem_count,
@@ -381,15 +384,43 @@ class SynapseEngine:
             "procedural_policies": proc_count,
         }
 
+    def _sync_if_stale_in_tx(self, conn: sqlite3.Connection) -> None:
+        """Synchronize in-memory caches while holding BEGIN IMMEDIATE (zero TOCTOU window)."""
+        if not self._initialized or self.storage._closed:
+            return
+        # INVARIANT: Caller holds SQLite's BEGIN IMMEDIATE lock on `conn`, so no external
+        # process can commit between reading data_version and finishing hydration.
+        row = conn.execute("PRAGMA data_version").fetchone()
+        curr_ver = int(row[0]) if row else 0
+        if self._last_data_version is not None and curr_ver == self._last_data_version:
+            return
+        self._hydrate_from_conn(conn)
+        self._last_data_version = curr_ver
+
+    def hydrate(self) -> dict[str, int]:
+        with self.storage._write_lock:
+            if not self._initialized:
+                self.storage.initialize()
+                self._initialized = True
+            # RATIONALE: Read PRAGMA data_version *before* opening the read snapshot so any
+            # concurrent external commit forces a conservative re-sync on the next check
+            # instead of marking an older snapshot as up-to-date.
+            ver_before = self.storage.get_data_version()
+            with self.storage.read_connection(consistent_snapshot=True) as rconn:
+                stats = self._hydrate_from_conn(rconn)
+            self._last_data_version = ver_before
+            return stats
+
     def sync_if_stale(self) -> bool:
         """Prüft per SQLite PRAGMA data_version, ob ein anderer Prozess die WAL-DB verändert hat."""
-        if not self._initialized or self.storage._closed:
+        with self.storage._write_lock:
+            if not self._initialized or self.storage._closed:
+                return False
+            curr_ver = self.storage.get_data_version()
+            if self._last_data_version is None or curr_ver != self._last_data_version:
+                self.hydrate()
+                return True
             return False
-        curr_ver = self.storage.get_data_version()
-        if self._last_data_version is None or curr_ver != self._last_data_version:
-            self.hydrate()
-            return True
-        return False
 
     @property
     def is_initialized(self) -> bool:
@@ -420,8 +451,9 @@ class SynapseEngine:
         if self._initialized and self.margin_guard is not None and not self.storage._closed:
             try:
                 self._persist_margin_guard_locked()
-            except Exception:
-                pass
+            except Exception as exc:
+                # RATIONALE: Always continue closing SQLite handles even if optional weight persistence fails.
+                logger.warning("Failed to persist online_sdr_margin_guard during close(): %s", exc)
         self.storage.close()
 
     def set_memory_preset(self, preset_name: str, **overrides: Any) -> MemoryPresetConfig:
@@ -551,7 +583,7 @@ class SynapseEngine:
             updated_at=now_int,
         )
 
-        with self.storage.write_transaction() as tx:
+        with self.storage.write_transaction(skip_before_write_hook=True) as tx:
             tx.conn.execute(
                 """
                 INSERT INTO agent_policies (
@@ -600,7 +632,7 @@ class SynapseEngine:
         if not self._initialized:
             self.initialize(hydrate=True)
         now_int = int(self._time_fn())
-        with self.storage.write_transaction() as tx:
+        with self.storage.write_transaction(skip_before_write_hook=True) as tx:
             tx.conn.execute(
                 """
                 INSERT INTO validation_anchors (
@@ -629,7 +661,9 @@ class SynapseEngine:
         self, agent_id: str, action: str, reason: str, target_id: str | None = None
     ) -> None:
         now_int = int(self._time_fn())
-        with self.storage.write_transaction() as tx:
+        # RATIONALE: Audit-only denial write must not trigger cache hydration or mask
+        # the caller's GovernanceDeniedError with an unrelated hydration failure.
+        with self.storage.write_transaction(skip_before_write_hook=True) as tx:
             self.storage.append_audit_log(
                 tx.conn,
                 agent_id=agent_id,

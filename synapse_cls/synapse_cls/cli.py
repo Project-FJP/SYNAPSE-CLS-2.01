@@ -206,8 +206,9 @@ def _cmd_pre_update_check(args: argparse.Namespace) -> int:
     try:
         try:
             engine.storage.wal_checkpoint("TRUNCATE")
-        except Exception:
-            pass
+        except (sqlite3.Error, RuntimeError) as exc:
+            # RATIONALE: Write diagnostics to stderr so stdout remains valid JSON; backup proceeds online.
+            print(f"[synapse-ctl] Pre-update WAL checkpoint skipped: {exc}", file=sys.stderr)
         backup_file = create_online_backup(paths.db_path, paths.backup_dir)
         schema_version = run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
         with engine.storage.read_connection(consistent_snapshot=False) as rconn:

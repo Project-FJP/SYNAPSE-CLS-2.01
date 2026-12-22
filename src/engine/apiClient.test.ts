@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
   ApiHttpError,
+  MAX_REQUEST_TIMEOUT_MS,
   classifyBackendError,
   getBackendApiToken,
   getBackendJson,
@@ -148,4 +149,14 @@ test('classifyBackendError separates auth, unreachable, and HTTP status errors',
     'unreachable'
   );
   assert.match(classifyBackendError(new TypeError('ECONNREFUSED')).errorMessage, /nicht erreichbar/);
+});
+
+test('apiClient rejects invalid timeoutMs boundaries fail-fast', async () => {
+  await assert.rejects(() => getBackendJson('http://127.0.0.1:9', '/x', 0), RangeError);
+  await assert.rejects(() => getBackendJson('http://127.0.0.1:9', '/x', -10), RangeError);
+  await assert.rejects(
+    () => probeBackendHealth('http://127.0.0.1:9', undefined, MAX_REQUEST_TIMEOUT_MS + 1),
+    RangeError
+  );
+  await assert.rejects(() => getBackendJson('http://127.0.0.1:9', '/x', Number.NaN), RangeError);
 });

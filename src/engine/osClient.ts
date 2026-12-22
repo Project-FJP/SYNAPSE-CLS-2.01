@@ -9,7 +9,23 @@ import type {
   SystemInfoSnapshot,
 } from '../core/types';
 
-async function requestJson<T>(url: string, init?: RequestInit, timeoutMs = 4500): Promise<T> {
+const DEFAULT_OS_TIMEOUT_MS = 4_500;
+const HEALTH_TIMEOUT_MS = 2_500;
+const PROCESS_ACTION_TIMEOUT_MS = 6_000;
+const PROCESS_RESTART_TIMEOUT_MS = 8_000;
+const DIAGNOSTICS_TIMEOUT_MS = 10_000;
+const MAX_OS_TIMEOUT_MS = 60_000; // BOUND: caps local OS-bridge requests against hung child processes
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_OS_TIMEOUT_MS
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_OS_TIMEOUT_MS) {
+    throw new RangeError(
+      `timeoutMs muss in (0, ${MAX_OS_TIMEOUT_MS}] liegen, erhalten: ${timeoutMs}`
+    );
+  }
   const res = await fetch(url, {
     ...init,
     signal: AbortSignal.timeout(timeoutMs),
@@ -48,7 +64,7 @@ export const osClient = {
       activeProcesses: number;
       permissions: { canReadDataDir: boolean; canWriteDataDir: boolean; canReadWorkspace: boolean };
       timestamp: string;
-    }>('/api/os/health', undefined, 2500),
+    }>('/api/os/health', undefined, HEALTH_TIMEOUT_MS),
 
   getSystemInfo: () => requestJson<SystemInfoSnapshot>('/api/os/system-info'),
 
@@ -117,11 +133,23 @@ export const osClient = {
 
   getProcesses: () => requestJson<{ processes: ManagedProcessInfo[] }>('/api/os/processes'),
   startProcess: (id: string) =>
-    requestJson<ManagedProcessInfo>(`/api/os/processes/${encodeURIComponent(id)}/start`, { method: 'POST' }, 6000),
+    requestJson<ManagedProcessInfo>(
+      `/api/os/processes/${encodeURIComponent(id)}/start`,
+      { method: 'POST' },
+      PROCESS_ACTION_TIMEOUT_MS
+    ),
   stopProcess: (id: string) =>
-    requestJson<ManagedProcessInfo>(`/api/os/processes/${encodeURIComponent(id)}/stop`, { method: 'POST' }, 6000),
+    requestJson<ManagedProcessInfo>(
+      `/api/os/processes/${encodeURIComponent(id)}/stop`,
+      { method: 'POST' },
+      PROCESS_ACTION_TIMEOUT_MS
+    ),
   restartProcess: (id: string) =>
-    requestJson<ManagedProcessInfo>(`/api/os/processes/${encodeURIComponent(id)}/restart`, { method: 'POST' }, 8000),
+    requestJson<ManagedProcessInfo>(
+      `/api/os/processes/${encodeURIComponent(id)}/restart`,
+      { method: 'POST' },
+      PROCESS_RESTART_TIMEOUT_MS
+    ),
   sendProcessCommand: (id: string, command: string) =>
     requestJson<{ ok: boolean; sent: string }>(`/api/os/processes/${encodeURIComponent(id)}/command`, {
       method: 'POST',
@@ -137,5 +165,9 @@ export const osClient = {
     }),
 
   runDiagnostics: () =>
-    requestJson<{ ranAt: string; checks: DiagnosticCheckResult[] }>('/api/os/diagnostics/run', { method: 'POST' }, 10000),
+    requestJson<{ ranAt: string; checks: DiagnosticCheckResult[] }>(
+      '/api/os/diagnostics/run',
+      { method: 'POST' },
+      DIAGNOSTICS_TIMEOUT_MS
+    ),
 };

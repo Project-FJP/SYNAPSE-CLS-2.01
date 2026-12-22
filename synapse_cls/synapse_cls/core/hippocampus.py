@@ -14,6 +14,8 @@ from synapse_cls.config import SynapseConfig
 from synapse_cls.core.storage import WriteTransactionContext
 from synapse_cls.models import SDREncodingResult, TrustBucket
 
+MAX_DG_SEPARATION_ATTEMPTS = 256  # BOUND: caps deterministic blake2b probing in dense SDR regions
+
 
 class HippocampalMemorySystem:
     """Hippocampus-Rechenkern: Gyrus Dentatus (Pattern Separation) + CA3-Attraktor-Matrix."""
@@ -156,27 +158,31 @@ class HippocampalMemorySystem:
 
         span_start = self.config.semantic_start
         span_len = self.config.total_bits - span_start
+        if span_len <= 0:
+            raise ValueError(
+                f"Ungültiger semantischer Bit-Bereich: semantic_start={span_start}, total_bits={self.config.total_bits}"
+            )
         forbidden = set(kept_bits) | union_neighbor_bits
 
         salt_base = f"{episode_id}|{context_salt}"
         for idx in range(inhibited_count):
-            attempt = 0
-            while True:
+            # BOUND: deterministic finite probe budget prevents spinning when semantic space is saturated.
+            last_candidate: int | None = None
+            for attempt in range(MAX_DG_SEPARATION_ATTEMPTS + 1):
                 digest = hashlib.blake2b(
                     f"{salt_base}#{idx}#{attempt}".encode("utf-8"),
                     digest_size=8,
                     person=b"SYN_DG01",
                 ).digest()
                 candidate_bit = span_start + (struct.unpack("<Q", digest)[0] % span_len)
+                last_candidate = candidate_bit
                 if candidate_bit not in forbidden:
                     kept_bits.add(candidate_bit)
                     forbidden.add(candidate_bit)
                     break
-                attempt += 1
-                if attempt > 256:
-                    if candidate_bit not in kept_bits:
-                        kept_bits.add(candidate_bit)
-                    break
+            else:
+                if last_candidate is not None and last_candidate not in kept_bits:
+                    kept_bits.add(last_candidate)
 
         return tuple(sorted(kept_bits)), True
 

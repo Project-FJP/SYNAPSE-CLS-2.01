@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import queue
 import re
 import sqlite3
@@ -13,6 +14,7 @@ from typing import Any
 from synapse_cls.config import SynapseConfig
 from synapse_cls.models import AuditOperation, TrustBucket, canonical_json
 
+logger = logging.getLogger(__name__)
 _SAVEPOINT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 DDL_STATEMENTS: tuple[str, ...] = (
@@ -303,6 +305,7 @@ class SQLiteWALManager:
         self._write_lock = threading.RLock()
         self._closed = False
         self._writer_conn: sqlite3.Connection | None = None
+        self._before_write_hook: Callable[[sqlite3.Connection], None] | None = None
         self._reader_pool: queue.LifoQueue[sqlite3.Connection] = queue.LifoQueue(
             maxsize=self.config.reader_pool_size
         )
@@ -482,8 +485,9 @@ class SQLiteWALManager:
             if started_tx and conn.in_transaction:
                 try:
                     conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
+                except sqlite3.Error as exc:
+                    # RATIONALE: Do not mask an active exception during finally cleanup.
+                    logger.warning("Rollback cleanup on reader connection failed: %s", exc)
             if self._closed:
                 conn.close()
             else:
@@ -492,15 +496,30 @@ class SQLiteWALManager:
                 except queue.Full:
                     conn.close()
 
+    def set_before_write_hook(self, hook: Callable[[sqlite3.Connection], None] | None) -> None:
+        """Register an optional hook invoked immediately after BEGIN IMMEDIATE inside write_transaction()."""
+        with self._write_lock:
+            self._before_write_hook = hook
+
     @contextmanager
-    def write_transaction(self) -> Iterator[WriteTransactionContext]:
+    def write_transaction(
+        self, *, skip_before_write_hook: bool = False
+    ) -> Iterator[WriteTransactionContext]:
         with self._write_lock:
             if self._closed or self._writer_conn is None:
                 raise RuntimeError("SQLiteWALManager ist nicht initialisiert oder bereits geschlossen.")
             conn = self._writer_conn
+            # INVARIANT: _write_lock is an RLock; fail fast on re-entrant write_transaction()
+            # instead of letting SQLite fail with an opaque nested-BEGIN error.
+            if conn.in_transaction:
+                raise RuntimeError(
+                    "Nested write_transaction() is not allowed; use tx.savepoint(...) instead."
+                )
             conn.execute("BEGIN IMMEDIATE")
             tx = WriteTransactionContext(conn)
             try:
+                if not skip_before_write_hook and self._before_write_hook is not None:
+                    self._before_write_hook(conn)
                 yield tx
                 conn.execute("COMMIT")
             except BaseException:
@@ -554,7 +573,8 @@ class SQLiteWALManager:
             if self._closed:
                 return
             self._closed = True
-            while True:
+            # BOUND: Reader pool holds at most maxsize connections.
+            for _ in range(max(0, self._reader_pool.maxsize)):
                 try:
                     reader = self._reader_pool.get_nowait()
                 except queue.Empty:

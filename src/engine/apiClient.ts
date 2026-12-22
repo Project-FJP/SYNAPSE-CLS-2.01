@@ -62,7 +62,27 @@ export function classifyBackendError(err: unknown): {
   };
 }
 
+const DEFAULT_HEALTH_TIMEOUT_MS = 3_000;
+const DEFAULT_GET_JSON_TIMEOUT_MS = 4_000;
+const DEFAULT_GET_TEXT_TIMEOUT_MS = 4_500;
+const DEFAULT_MUTATION_TIMEOUT_MS = 5_500;
+export const MAX_REQUEST_TIMEOUT_MS = 60_000; // BOUND: caps browser fetch hangs on unresponsive backends
+const MAX_ERROR_DETAIL_CHARS = 200;
+
 let sessionApiToken = '';
+
+/** Validate per-request timeout bounds before starting network I/O. */
+function assertValidTimeoutMs(timeoutMs: number): void {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_REQUEST_TIMEOUT_MS) {
+    throw new RangeError(
+      `timeoutMs muss in (0, ${MAX_REQUEST_TIMEOUT_MS}] liegen, erhalten: ${timeoutMs}`
+    );
+  }
+}
+
+function normalizeApiBase(apiBase: string): string {
+  return apiBase.replace(/\/+$/, '');
+}
 
 export function setBackendApiToken(token: string): void {
   sessionApiToken = token.trim();
@@ -74,6 +94,7 @@ export function getBackendApiToken(): string {
 
 function buildAuthHeaders(extra?: Record<string, string>, tokenOverride?: string): Record<string, string> {
   const headers: Record<string, string> = { ...(extra ?? {}) };
+  // WARNING: Never log headers or effectiveToken values; they carry secret Bearer credentials.
   const effectiveToken = (tokenOverride ?? sessionApiToken).trim();
   if (effectiveToken) {
     headers.Authorization = `Bearer ${effectiveToken}`;
@@ -88,12 +109,30 @@ async function parseErrorDetail(res: Response): Promise<string> {
     return data.detail || data.error || `HTTP ${res.status}`;
   }
   const text = await res.text().catch(() => '');
-  return text.trim().slice(0, 200) || `HTTP ${res.status}`;
+  return text.trim().slice(0, MAX_ERROR_DETAIL_CHARS) || `HTTP ${res.status}`;
+}
+
+async function requestBackend(
+  apiBase: string,
+  path: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  assertValidTimeoutMs(timeoutMs);
+  const res = await fetch(`${normalizeApiBase(apiBase)}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await parseErrorDetail(res));
+  }
+  return res;
 }
 
 export async function probeBackendHealth(
   apiBase: string,
-  tokenOverride?: string
+  tokenOverride?: string,
+  timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS
 ): Promise<{
   ok: boolean;
   latencyMs: number;
@@ -101,15 +140,13 @@ export async function probeBackendHealth(
   authEnabled?: boolean;
   sleepSchedulerRunning?: boolean;
 }> {
-  const cleanBase = apiBase.replace(/\/+$/, '');
   const t0 = performance.now();
-  const res = await fetch(`${cleanBase}/health`, {
-    headers: buildAuthHeaders(undefined, tokenOverride),
-    signal: AbortSignal.timeout(3000),
-  });
-  if (!res.ok) {
-    throw new ApiHttpError(res.status, await parseErrorDetail(res));
-  }
+  const res = await requestBackend(
+    apiBase,
+    '/health',
+    { headers: buildAuthHeaders(undefined, tokenOverride) },
+    timeoutMs
+  );
   const data = (await res.json().catch(() => ({}))) as {
     semantic_backend?: string;
     auth_enabled?: boolean;
@@ -128,32 +165,18 @@ export async function probeBackendHealth(
 export async function getBackendJson<T = Record<string, unknown>>(
   apiBase: string,
   path: string,
-  timeoutMs = 4000
+  timeoutMs = DEFAULT_GET_JSON_TIMEOUT_MS
 ): Promise<T> {
-  const cleanBase = apiBase.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}${path}`, {
-    headers: buildAuthHeaders(),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new ApiHttpError(res.status, await parseErrorDetail(res));
-  }
+  const res = await requestBackend(apiBase, path, { headers: buildAuthHeaders() }, timeoutMs);
   return (await res.json()) as T;
 }
 
 export async function getBackendText(
   apiBase: string,
   path: string,
-  timeoutMs = 4500
+  timeoutMs = DEFAULT_GET_TEXT_TIMEOUT_MS
 ): Promise<string> {
-  const cleanBase = apiBase.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}${path}`, {
-    headers: buildAuthHeaders(),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new ApiHttpError(res.status, await parseErrorDetail(res));
-  }
+  const res = await requestBackend(apiBase, path, { headers: buildAuthHeaders() }, timeoutMs);
   return await res.text();
 }
 
@@ -161,18 +184,18 @@ export async function postBackendJson<T = Record<string, unknown>>(
   apiBase: string,
   path: string,
   payload: unknown,
-  timeoutMs = 5500
+  timeoutMs = DEFAULT_MUTATION_TIMEOUT_MS
 ): Promise<T> {
-  const cleanBase = apiBase.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}${path}`, {
-    method: 'POST',
-    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new ApiHttpError(res.status, await parseErrorDetail(res));
-  }
+  const res = await requestBackend(
+    apiBase,
+    path,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    },
+    timeoutMs
+  );
   return (await res.json()) as T;
 }
 
@@ -180,17 +203,17 @@ export async function putBackendJson<T = Record<string, unknown>>(
   apiBase: string,
   path: string,
   payload: unknown,
-  timeoutMs = 5500
+  timeoutMs = DEFAULT_MUTATION_TIMEOUT_MS
 ): Promise<T> {
-  const cleanBase = apiBase.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}${path}`, {
-    method: 'PUT',
-    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) {
-    throw new ApiHttpError(res.status, await parseErrorDetail(res));
-  }
+  const res = await requestBackend(
+    apiBase,
+    path,
+    {
+      method: 'PUT',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    },
+    timeoutMs
+  );
   return (await res.json()) as T;
 }

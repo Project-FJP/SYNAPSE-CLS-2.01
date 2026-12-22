@@ -9,6 +9,9 @@ from synapse_cls.core.temporal_models import TemporalSemanticTriple
 from synapse_cls.models import SemanticTriple
 
 
+CHARS_PER_TOKEN_HEURISTIC = 3.6  # ASSUMPTION: average characters per token for DE/EN mixed text without tiktoken
+
+
 def count_tokens_approx(text: str) -> int:
     """Misst Tokenzahl exakt über tiktoken (`cl100k_base`) oder per robuster Heuristik."""
     if not text:
@@ -18,8 +21,8 @@ def count_tokens_approx(text: str) -> int:
 
         enc = tiktoken.get_encoding("cl100k_base")
         return len(enc.encode(text))
-    except Exception:
-        return max(1, math.ceil(len(text) / 3.6))
+    except (ImportError, ValueError, KeyError, OSError):
+        return max(1, math.ceil(len(text) / CHARS_PER_TOKEN_HEURISTIC))
 
 
 def _normalize_triple_dicts(

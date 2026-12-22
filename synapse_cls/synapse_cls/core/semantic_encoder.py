@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import logging
 import re
 import struct
 import threading
@@ -15,6 +16,7 @@ import numpy as np
 from synapse_cls.core.fast_extractor import expand_aliases
 from synapse_cls.core.quantum_math import LowRankTensorProjector
 
+logger = logging.getLogger(__name__)
 _WORD_RE = re.compile(r"[a-z0-9äöüß_]+", re.IGNORECASE)
 
 
@@ -133,7 +135,7 @@ class OnnxMiniLMEmbedder:
 
         try:
             from fastembed import TextEmbedding  # type: ignore[import-not-found]
-        except Exception:
+        except ImportError:
             self._onnx_model = None
             self.backend_name = "char_ngram_fallback"
             return
@@ -149,7 +151,10 @@ class OnnxMiniLMEmbedder:
                 model = TextEmbedding(self.model_name, **kwargs)
             self._onnx_model = model
             self.backend_name = "onnx"
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "ONNX embedder init failed (%s); falling back to char_ngram_fallback.", exc
+            )
             self._onnx_model = None
             self.backend_name = "char_ngram_fallback"
 
@@ -171,8 +176,11 @@ class OnnxMiniLMEmbedder:
                     padded[: arr.shape[0]] = arr
                     arr = padded
                 return _l2_normalize(arr)
-            except Exception:
-                # Falls ONNX-Laufzeit oder lokaler Modell-Cache beim Inferenz-Aufruf versagt: stiller Fallback
+            except Exception as exc:
+                # RATIONALE: Disable broken ONNX session after runtime failure to avoid repeated stalls.
+                logger.warning(
+                    "ONNX inference failed (%s); switching to char_ngram_fallback.", exc
+                )
                 self._onnx_model = None
                 self.backend_name = "char_ngram_fallback"
 
