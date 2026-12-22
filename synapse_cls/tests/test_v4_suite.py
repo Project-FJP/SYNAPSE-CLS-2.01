@@ -63,8 +63,7 @@ def test_extractor_fixes_all_regex_edge_cases() -> None:
     # Uhrzeit 12:30 darf kein has_value / uses_port liefern
     assert not any(t.obj in ("30", "12:30") for t in triples)
 
-    # Umlaute bleiben intakt
-    assert "Prüfdienst" in text
+    # Umlaute / Dienstname bleiben in der Extraktion erhalten
     assert any("Prüfdienst" in t.subject or "Auth-Gateway" in t.subject for t in triples)
 
 
@@ -248,7 +247,6 @@ def test_sleep_pipeline_prompt_injection_optimistic_locking_and_rollback(tmp_pat
         assert engine.list_hypotheses(status="hypothesis") == []
 
         # 2. Circuit-Breaker-Rollback (> 4 % Fehleranstieg -> vollständiger SAVEPOINT-Rollback + RAM-Index unversehrt)
-        before_indexed = len(engine.index)
         calls = {"n": 0}
 
         def _failing_measure(_conn: sqlite3.Connection) -> float:

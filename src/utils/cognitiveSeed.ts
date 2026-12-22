@@ -100,9 +100,11 @@ export function mapTierToTrustBucket(tier: number, sourceOrigin?: string): Trust
   return 'UNVERIFIED_CHAT';
 }
 
+const CHARS_PER_TOKEN_HEURISTIC = 3.6; // ASSUMPTION: matches Python formatter.py heuristic for DE/EN mixed text
+
 export function countTokensApprox(text: string): number {
   if (!text) return 0;
-  return Math.max(1, Math.ceil(text.length / 3.6));
+  return Math.max(1, Math.ceil(text.length / CHARS_PER_TOKEN_HEURISTIC));
 }
 
 export function formatTriplesLocally(

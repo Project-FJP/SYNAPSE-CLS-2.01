@@ -128,10 +128,19 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
   }
 
   function handleCopyHash() {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(shaDigest).catch(() => {});
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      onNotify('Clipboard unavailable – copy SHA-256 digest manually');
+      return;
     }
-    onNotify('SHA-256 digest copied');
+    navigator.clipboard
+      .writeText(shaDigest)
+      .then(() => {
+        onNotify('SHA-256 digest copied');
+      })
+      .catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : 'permission denied';
+        onNotify(`Failed to copy SHA-256 digest: ${detail}`);
+      });
   }
 
   const episodicPct = Math.max(0, 100 - gapPct);

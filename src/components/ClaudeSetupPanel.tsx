@@ -60,14 +60,23 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
   const topicsLine = GITHUB_TOPICS.join(', ');
 
   function copyText(id: string, text: string, label: string) {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(text).catch(() => {});
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      onNotify(`Zwischenablage nicht verfügbar – ${label} bitte manuell kopieren`);
+      return;
     }
-    setCopiedId(id);
-    onNotify(`${label} in Zwischenablage kopiert`);
-    window.setTimeout(() => {
-      setCopiedId((prev) => (prev === id ? null : prev));
-    }, 1800);
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedId(id);
+        onNotify(`${label} in Zwischenablage kopiert`);
+        window.setTimeout(() => {
+          setCopiedId((prev) => (prev === id ? null : prev));
+        }, 1800);
+      })
+      .catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : 'Zugriff verweigert';
+        onNotify(`Kopieren fehlgeschlagen (${label}): ${detail}`);
+      });
   }
 
   return (

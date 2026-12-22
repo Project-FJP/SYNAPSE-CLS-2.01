@@ -85,7 +85,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 │   │   │   └── engine.py                # SynapseEngine pipeline, BackgroundSleepScheduler, unlearning
 │   │   ├── api/app.py                   # FastAPI application factory (lifespan, Bearer auth, CORS, REST endpoints)
 │   │   └── mcp/server.py                # 19 MCP tools & briefing/health/inspector resources
-│   └── tests/                           # 13 pytest suites (WAL, SDR, WM, CLS, v4/v5 quantum, API/MCP, PR1, Ops & Security)
+│   └── tests/                           # 15 pytest suites (WAL, SDR, WM, CLS, v4/v5 quantum, API/MCP, PR1, PR2A, V4 hardening, Ops & Security)
 ├── synapse_cls.zip                      # Cleanly packaged distribution archive of synapse_cls/
 ├── scripts/                             # Operational scripts (install.sh, update.sh, uninstall.sh) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token

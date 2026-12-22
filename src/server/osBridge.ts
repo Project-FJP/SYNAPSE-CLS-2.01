@@ -721,7 +721,15 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
 
   async function shutdownAll(): Promise<void> {
     const ids = Array.from(profileMap.keys());
-    await Promise.all(ids.map((id) => stopProcess(id).catch(() => undefined)));
+    await Promise.all(
+      ids.map((id) =>
+        stopProcess(id).catch((err: unknown) => {
+          const detail = err instanceof Error ? err.message : String(err);
+          // RATIONALE: Do not abort shutdown of sibling processes when one stop fails.
+          console.warn(`[osBridge] Failed to stop process ${id} during shutdown: ${detail}`);
+        })
+      )
+    );
     isShuttingDown = true;
     await logWriteQueue;
   }

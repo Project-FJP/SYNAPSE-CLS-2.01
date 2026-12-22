@@ -330,10 +330,16 @@ export default function App() {
     const urlWin = params.get('window');
     const urlAdapter = params.get('adapter') as HostAdapterMode | null;
 
+    const warnHydrationError = (label: string) => (err: unknown) => {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.warn(`[Observatory] Initial ${label} load failed; using local defaults: ${detail}`);
+      return null;
+    };
+
     Promise.all([
-      osClient.getSettings().catch(() => null),
-      osClient.getWindows().catch(() => null),
-      osClient.getSystemInfo().catch(() => null),
+      osClient.getSettings().catch(warnHydrationError('settings')),
+      osClient.getWindows().catch(warnHydrationError('windows')),
+      osClient.getSystemInfo().catch(warnHydrationError('system-info')),
     ]).then(([savedSettings, savedWinRes, sys]) => {
       if (savedSettings) {
         const validated = validateObservatorySettings(savedSettings).normalized;
