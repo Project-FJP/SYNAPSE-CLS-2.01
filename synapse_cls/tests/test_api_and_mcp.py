@@ -69,6 +69,8 @@ def test_optional_mcp_server_registration(tmp_path: Path) -> None:
                     dumped = anno.model_dump(by_alias=True)
                     if camel in dumped:
                         return dumped[camel]
+                if isinstance(anno, dict):
+                    return anno.get(camel, anno.get(snake))
                 return getattr(anno, camel, getattr(anno, snake, None))
 
             if "recall" in by_name and getattr(by_name["recall"], "annotations", None) is not None:
@@ -449,10 +451,14 @@ def test_plugin_bundle_manifests_are_valid() -> None:
 
     mcp_cfg = json.loads((plugin_dir / "mcp_config.json").read_text(encoding="utf-8"))
     assert "synapse-cls-memory" in mcp_cfg["mcpServers"]
-    assert "SYNAPSE_DB_PATH" in mcp_cfg["mcpServers"]["synapse-cls-memory"]["env"]
+    cfg_env = mcp_cfg["mcpServers"]["synapse-cls-memory"]["env"]
+    assert "SYNAPSE_DB_PATH" in cfg_env
+    assert cfg_env.get("SYNAPSE_MCP_AGENT_ID") == "claude"
+    assert cfg_env.get("SYNAPSE_VAULT_DIR") == ""
 
     mcp_tpl = json.loads((plugin_dir / "mcp_config.template.json").read_text(encoding="utf-8"))
     assert mcp_tpl["mcpServers"]["synapse-cls-memory"]["args"] == ["-m", "synapse_cls", "--mode", "mcp"]
+    assert mcp_tpl["mcpServers"]["synapse-cls-memory"]["env"].get("SYNAPSE_MCP_AGENT_ID") == "claude"
 
     agents_md = (plugin_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
     assert not agents_md.lstrip().startswith("---")

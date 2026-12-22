@@ -6,7 +6,7 @@
       "env": {
         "SYNAPSE_DB_PATH": "/absolute/path/to/synapse.db",
         "SYNAPSE_VAULT_DIR": "",
-        "SYNAPSE_MCP_AGENT_ID": ""
+        "SYNAPSE_MCP_AGENT_ID": "claude"
       }
     }
   }

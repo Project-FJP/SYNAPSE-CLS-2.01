@@ -45,8 +45,8 @@ The launcher loads `~/.config/synapse-cls/.env` without overriding explicit envi
 
 - `SYNAPSE_DB_PATH`: SQLite WAL database path (empty string keeps `.env` / XDG default `~/.local/share/synapse-cls/synapse.db`).
 - `SYNAPSE_PYTHON_BIN`: Optional explicit path to Python interpreter with `synapse_cls` and `mcp` installed.
-- `SYNAPSE_MCP_AGENT_ID`: Optional privileged identity for admin tools like `set_quantum_config` (trusted local setups only).
-- `SYNAPSE_VAULT_DIR`: Optional Obsidian vault root for `sync_obsidian_vault`.
+- `SYNAPSE_MCP_AGENT_ID`: Pinned agent identity for mutating MCP tools. Defaults to `"claude"` (seeded least-privilege worker: `VERIFIED_AGENT`, `can_write=1`, allowed to call `remember`, `trigger_sleep_consolidation`, and `sync_obsidian_vault`; **denied** `unlearn_tag`, `reconsolidate`, `set_memory_preset`, and `set_quantum_config`). For trusted local admin workflows only, override to `"system_admin"` (or a custom privileged policy) in your host `mcp_config.json`.
+- `SYNAPSE_VAULT_DIR`: Optional Obsidian vault root for `sync_obsidian_vault` (kept empty by default in `mcp_config.json` to avoid machine-specific paths).
 
 ## Included Rules, Skills & Resources
 

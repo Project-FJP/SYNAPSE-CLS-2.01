@@ -296,7 +296,7 @@ def render_inspector_html(tools: SynapseMCPTools) -> str:
         h.model_dump(mode="json")
         for h in tools.engine.list_hypotheses(status="hypothesis", limit=8)
     ]
-    briefing = tools.get_agent_briefing(max_chars=1800)
+    briefing = build_agent_briefing(tools.engine, max_chars=1800, wrap_untrusted=False)
 
     def _esc(value: Any) -> str:
         return html.escape(str(value), quote=True)

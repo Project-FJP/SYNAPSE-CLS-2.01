@@ -126,7 +126,7 @@ function probeCandidate(candidate, env) {
       env,
       shell: false,
       stdio: 'ignore',
-      timeout: 5000,
+      timeout: 20000,
       windowsHide: true,
     }
   );
@@ -138,9 +138,17 @@ const candidates = getCandidatePythons(env, effectiveRepoRoot);
 const chosen = candidates.find((c) => probeCandidate(c, env));
 
 if (!chosen) {
+  const checked = candidates.map((c) => `  - ${[c.bin, ...c.prefixArgs].join(' ')}`).join('\n');
+  const pkgRoot = path.join(effectiveRepoRoot, 'synapse_cls');
+  const repoHint = fs.existsSync(pkgRoot)
+    ? `Detected repo package at ${pkgRoot}`
+    : `Package directory ${pkgRoot} not found — set SYNAPSE_REPO_ROOT to your SYNAPSE-CLS checkout (or install synapse-cls into your venv).`;
   process.stderr.write(
-    '[synapse-cls-mcp] Error: Could not find a Python interpreter with `synapse_cls` and `mcp` installed.\n' +
-      'Set SYNAPSE_PYTHON_BIN or install with: pip install -e "./synapse_cls[api,mcp]"\n'
+    '[synapse-cls-mcp] Error: Could not find a Python interpreter with `synapse_cls` and `mcp` installed (probe timeout: 20s).\n' +
+      `${repoHint}\n` +
+      `Checked Python candidates:\n${checked}\n` +
+      'Fix: Set SYNAPSE_PYTHON_BIN (and SYNAPSE_REPO_ROOT if installed standalone), or install with:\n' +
+      '  pip install -e "./synapse_cls[api,mcp]"\n'
   );
   process.exit(1);
 }

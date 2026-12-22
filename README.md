@@ -84,8 +84,8 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 │   │   │   ├── extensions.py            # Timeline queries, Multi-Hop/Quantum Walk, Conflict Resolution
 │   │   │   └── engine.py                # SynapseEngine pipeline, BackgroundSleepScheduler, unlearning
 │   │   ├── api/app.py                   # FastAPI application factory (lifespan, Bearer auth, CORS, REST endpoints)
-│   │   └── mcp/server.py                # 14 FastMCP tools & briefing resource
-│   └── tests/                           # 12 pytest suites (WAL, SDR, WM, CLS, v4/v5 quantum, API/MCP, Ops & Security)
+│   │   └── mcp/server.py                # 19 MCP tools & briefing/health/inspector resources
+│   └── tests/                           # 13 pytest suites (WAL, SDR, WM, CLS, v4/v5 quantum, API/MCP, PR1, Ops & Security)
 ├── synapse_cls.zip                      # Cleanly packaged distribution archive of synapse_cls/
 ├── scripts/                             # Operational scripts (install.sh, update.sh, uninstall.sh) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token
@@ -279,7 +279,7 @@ When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `
 * **Windows Executable Release (`.github/workflows/release-exe.yml`):**
   * Builds `dist/` via Vite, tests `synapse_cls/tests`, and packages `synapse-cls.exe` from `synapse_cls/synapse_cls/__main__.py` with `--add-data "dist;dist"`.
 * **Frontend Checks & Cross-Stack Contract Sync:**
-  * `npm run lint` (`tsc --noEmit`), `npm test` (all 6 `.test.ts` suites), and `npm run build`.
+  * `npm run lint` (`tsc --noEmit`), `npm test` (all 7 `.test.ts` suites), and `npm run build`.
   * `npm run package:python` regenerates and verifies `synapse_cls.zip` from `synapse_cls/`.
   * Keep schema updates in `synapse_cls/synapse_cls/api/app.py` and `models.py` synchronized with `src/engine/apiClient.ts`, `src/engine/synapseEngine.ts`, and `src/utils/cognitiveSeed.ts`.
 

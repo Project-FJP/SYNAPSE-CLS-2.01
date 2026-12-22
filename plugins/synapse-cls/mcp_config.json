@@ -5,7 +5,9 @@
       "args": ["${PLUGIN_ROOT}/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs"],
       "env": {
         "SYNAPSE_DB_PATH": "",
-        "SYNAPSE_PYTHON_BIN": ""
+        "SYNAPSE_PYTHON_BIN": "",
+        "SYNAPSE_VAULT_DIR": "",
+        "SYNAPSE_MCP_AGENT_ID": "claude"
       }
     }
   }
