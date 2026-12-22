@@ -300,15 +300,18 @@ def test_cross_process_wal_sync_if_stale(tmp_path: Path) -> None:
 
 
 def test_reasoning_path_exposes_readable_chain_and_chain_text() -> None:
-    from synapse_cls.models import ReasoningPathRecord
+    from synapse_cls.models import ReasoningPathRecord, TrustBucket
 
     path_rec = ReasoningPathRecord(
-        path_id="rp_1",
-        node_labels=["Auth-Service", "port:9001"],
-        relation_labels=["uses_port"],
+        seed_node_id="node_auth",
+        node_ids=("node_auth", "node_port_9001"),
+        node_labels=("Auth-Service", "port:9001"),
+        relations=("uses_port",),
+        edge_weights=(0.92,),
+        hops=1,
+        path_score=0.92,
+        min_trust_bucket=TrustBucket.VERIFIED_AGENT,
         chain_text="Auth-Service -> uses_port -> port:9001",
-        hop_count=1,
-        score=0.92,
     )
     dumped = path_rec.model_dump(mode="json")
     assert dumped["chain_text"] == "Auth-Service -> uses_port -> port:9001"

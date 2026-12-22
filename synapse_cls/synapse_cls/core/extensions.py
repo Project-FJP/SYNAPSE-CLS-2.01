@@ -649,7 +649,7 @@ def resolve_conflict(
     if not engine._initialized:
         engine.initialize(hydrate=True)
 
-    from synapse_cls.core.engine import EpisodeNotFoundError, GovernanceDeniedError
+    from synapse_cls.core.engine import GovernanceDeniedError
 
     with engine.storage._write_lock:
         engine.sync_if_stale()

@@ -15,6 +15,7 @@ coverage/
 
 # Packaging & Tests
 *.spec
+*.egg-info/
 .pytest_cache/
 
 # Secrets & Local Runtime Data

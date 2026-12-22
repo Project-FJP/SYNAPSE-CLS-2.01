@@ -8,7 +8,6 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
 from synapse_cls.config import SynapseConfig

@@ -354,12 +354,14 @@ def create_app(
         with engine.storage.read_connection(consistent_snapshot=True) as rconn:
             rows = rconn.execute(
                 """
-                SELECT episode_id, agent_id, created_at, trust_bucket, status,
-                       raw_text, triples_json, tags_json, replay_priority, consolidation_stage
-                FROM episodic_traces
-                WHERE soft_deleted_at_iso IS NULL
-                  AND (expires_at_iso IS NULL OR expires_at_iso > ?)
-                ORDER BY created_at DESC
+                SELECT e.episode_id, e.agent_id, e.created_at, e.trust_bucket, e.status,
+                       e.raw_summary_ref, e.canonical_triples, e.tags_json,
+                       COALESCE(h.replay_priority, 0.5) AS replay_priority, e.consolidation_stage
+                FROM episodic_traces e
+                LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
+                WHERE e.soft_deleted_at_iso IS NULL
+                  AND (e.expires_at_iso IS NULL OR e.expires_at_iso > ?)
+                ORDER BY e.created_at DESC
                 LIMIT ?
                 """,
                 (now_iso, limit),
@@ -374,7 +376,7 @@ def create_app(
                 else:
                     tb = TrustBucket(str(r["trust_bucket"]))
                     ver_status = "VERIFIED" if tb.rank >= TrustBucket.VERIFIED_AGENT.rank else "UNVERIFIED"
-                triples_raw = json.loads(r["triples_json"]) if r["triples_json"] else []
+                triples_raw = json.loads(r["canonical_triples"]) if r["canonical_triples"] else []
                 tags_raw = json.loads(r["tags_json"]) if r["tags_json"] else []
                 created_sec = int(r["created_at"])
                 episodes.append(
@@ -384,7 +386,7 @@ def create_app(
                         "source_origin": str(r["agent_id"]),
                         "verification_status": ver_status,
                         "source_trust_tier": TrustBucket(str(r["trust_bucket"])).default_ca3_weight,
-                        "summary": str(r["raw_text"] or ""),
+                        "summary": str(r["raw_summary_ref"] or ""),
                         "triples": [
                             {
                                 "subject": str(t.get("subject", "")),
