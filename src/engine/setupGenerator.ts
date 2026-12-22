@@ -79,11 +79,11 @@ export const CORE_MCP_TOOLS = [
 export function getDefaultRepoPath(os: TargetOS): string {
   switch (os) {
     case 'macos':
-      return '/Users/dev/SYNAPSE-CLS-0.01';
+      return '/Users/dev/SYNAPSE-CLS-2.01';
     case 'linux':
-      return '/home/dev/SYNAPSE-CLS-0.01';
+      return '/home/dev/SYNAPSE-CLS-2.01';
     case 'windows':
-      return 'C:\\Users\\dev\\SYNAPSE-CLS-0.01';
+      return 'C:\\Users\\dev\\SYNAPSE-CLS-2.01';
   }
 }
 
@@ -210,8 +210,8 @@ export function buildClaudeCodeCommand(
 export function buildVenvQuickstartCommands(os: TargetOS): string {
   const { venvActivateCmd } = getClaudePaths(os);
   return [
-    'git clone https://github.com/Project-FJP/SYNAPSE-CLS-0.01.git',
-    'cd SYNAPSE-CLS-0.01',
+    'git clone https://github.com/Project-FJP/SYNAPSE-CLS-2.01.git',
+    'cd SYNAPSE-CLS-2.01',
     'python3 -m venv .venv',
     venvActivateCmd,
     'pip install -e "./synapse_cls[api,mcp]"',
@@ -245,6 +245,9 @@ export function buildAntigravityPluginConfig(
           env: {
             SYNAPSE_DB_PATH: dbPath,
             SYNAPSE_PYTHON_BIN: '',
+            SYNAPSE_VAULT_DIR: '',
+            // RATIONALE: Matches plugins/synapse-cls/mcp_config.json least-privilege default.
+            SYNAPSE_MCP_AGENT_ID: 'claude',
           },
         },
       },

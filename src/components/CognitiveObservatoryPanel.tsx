@@ -24,6 +24,7 @@ import type { SynapseObservatoryState } from '../engine/synapseEngine';
 import type {
   AuditLogEntryRecord,
   ConflictResolutionDecision,
+  ConflictResolutionResult,
   FormattedMemoryExport,
   MemoryPresetConfig,
   MemoryPresetName,
@@ -46,6 +47,7 @@ import {
   PRESET_CONFIGS,
   runLocalMultiHopReason,
 } from '../utils/cognitiveSeed';
+import { downloadBlob } from '../utils/download';
 import { TermHint } from './TermHint';
 
 type CognitiveTab = 'timeline' | 'reason' | 'conflicts' | 'hypotheses' | 'audit';
@@ -82,18 +84,6 @@ const PRESET_LABELS: Record<MemoryPresetName, string> = {
   graphiti_bitemporal: 'graphiti_bitemporal',
   letta_sleep: 'letta_sleep',
 };
-
-function downloadMarkdownFile(filename: string, content: string) {
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
-}
 
 export function CognitiveObservatoryPanel({
   state,
@@ -334,14 +324,14 @@ export function CognitiveObservatoryPanel({
   async function handleDownloadObsidian() {
     setErrorMsg(null);
     if (!isLive) {
-      downloadMarkdownFile('synapse_knowledge.md', buildLocalMarkdownExport(state));
+      downloadBlob('synapse_knowledge.md', buildLocalMarkdownExport(state), 'text/markdown;charset=utf-8');
       onNotify('Obsidian Markdown-Export (Demo) heruntergeladen');
       return;
     }
     setLoading(true);
     try {
       const md = await getBackendText(apiBase, '/api/export/markdown');
-      downloadMarkdownFile('synapse_knowledge.md', md);
+      downloadBlob('synapse_knowledge.md', md, 'text/markdown;charset=utf-8');
       onNotify('Obsidian Markdown-Export vom Server heruntergeladen');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Markdown-Download fehlgeschlagen');
@@ -446,7 +436,7 @@ export function CognitiveObservatoryPanel({
     }
     setLoading(true);
     try {
-      await postBackendJson(apiBase, '/api/conflicts/resolve', {
+      await postBackendJson<ConflictResolutionResult>(apiBase, '/api/conflicts/resolve', {
         agent_id: actorAgentId.trim() || 'system_admin',
         conflict_id: conflictId,
         decision,

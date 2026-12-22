@@ -4,6 +4,7 @@ import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
+import { DEFAULT_OBSERVATORY_SETTINGS } from '../core/settingsValidator.ts';
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
 
@@ -55,22 +56,6 @@ export interface OsBridgeHandle {
   shutdownAll: () => Promise<void>;
   getDataDir: () => string;
 }
-
-const DEFAULT_SETTINGS = {
-  adapterMode: 'standalone',
-  backendUrl: 'http://127.0.0.1:8000',
-  autoConnectBackend: false,
-  refreshIntervalMs: 5000,
-  pruneRetentionThreshold: 0.28,
-  maxPruningErrorDelta: 0.04,
-  wmCapacity: 16,
-  desktopNotifications: true,
-  persistWindowLayout: true,
-  logRetentionLimit: 500,
-  exportSubdir: 'exports',
-  hermesMultiWindow: true,
-  claudeConfigTarget: 'auto',
-};
 
 function resolveConfinedPath(baseDir: string, unsafeRelativePath: string): string {
   const normalizedInput = (unsafeRelativePath || '').replace(/\0/g, '').trim();
@@ -819,8 +804,8 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
 
   router.get('/settings', async (_req: Request, res: Response) => {
     await ensureDir(dataDir);
-    const saved = await readJsonOrDefault(settingsFile, DEFAULT_SETTINGS);
-    res.json({ ...DEFAULT_SETTINGS, ...saved });
+    const saved = await readJsonOrDefault(settingsFile, DEFAULT_OBSERVATORY_SETTINGS);
+    res.json({ ...DEFAULT_OBSERVATORY_SETTINGS, ...saved });
   });
 
   router.put('/settings', async (req: Request, res: Response) => {
@@ -830,7 +815,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         res.status(400).json({ error: 'Ungültiges Einstellungsformat.' });
         return;
       }
-      const nextSettings = { ...DEFAULT_SETTINGS, ...body };
+      const nextSettings = { ...DEFAULT_OBSERVATORY_SETTINGS, ...body };
       await atomicWriteJson(settingsFile, nextSettings);
       await appendLog('INFO', 'settings', 'Einstellungen dauerhaft auf Datenträger gespeichert.');
       res.json(nextSettings);

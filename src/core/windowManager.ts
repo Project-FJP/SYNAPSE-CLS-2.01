@@ -7,15 +7,6 @@ export interface ViewportBounds {
 
 const DEFAULT_VIEWPORT: ViewportBounds = { width: 1380, height: 780 };
 
-export const CORE_WINDOW_KINDS: WindowKind[] = [
-  'main',
-  'dashboard',
-  'sessions',
-  'logs',
-  'settings',
-  'diagnostics',
-];
-
 export function createDefaultWindows(viewport: ViewportBounds = DEFAULT_VIEWPORT): DesktopWindowState[] {
   const vw = Math.max(760, viewport.width);
   const vh = Math.max(520, viewport.height);

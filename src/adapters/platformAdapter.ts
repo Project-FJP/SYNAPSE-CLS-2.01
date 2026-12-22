@@ -92,11 +92,3 @@ export const HOST_ADAPTERS: Record<HostAdapterMode, HostPlatformAdapter> = {
 export function getClaudeDesktopConfigForOs(os: TargetOS, repoPath?: string): string {
   return buildClaudeDesktopConfig(os, repoPath || getDefaultRepoPath(os), true);
 }
-
-export function detectTargetOsClient(): TargetOS {
-  if (typeof navigator === 'undefined') return 'linux';
-  const plat = `${navigator.platform} ${navigator.userAgent}`.toLowerCase();
-  if (plat.includes('win')) return 'windows';
-  if (plat.includes('mac')) return 'macos';
-  return 'linux';
-}

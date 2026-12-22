@@ -84,6 +84,7 @@ import {
   type SynapseObservatoryState,
   type VerificationStatus,
 } from './engine/synapseEngine';
+import { downloadBlob } from './utils/download';
 
 const LS_WINDOWS_KEY = 'synapse_observatory_windows_v2';
 const LS_SETTINGS_KEY = 'synapse_observatory_settings_v2';
@@ -111,18 +112,6 @@ function buildInitialTimeSeries(state: SynapseObservatoryState): TimeSeriesPoint
       throughputOps: Math.round(52 + (0.25 - Math.min(0.24, err)) * 90),
     };
   });
-}
-
-function downloadBlob(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 export default function App() {
@@ -262,7 +251,9 @@ export default function App() {
       }
       if (windowSaveTimerRef.current !== null) window.clearTimeout(windowSaveTimerRef.current);
       windowSaveTimerRef.current = window.setTimeout(() => {
-        osClient.saveWindows(nextWindows).catch(() => {});
+        osClient.saveWindows(nextWindows).catch((err) => {
+          console.warn('Fensterlayout konnte nicht gespeichert werden:', err);
+        });
       }, 250);
     },
     [settings.persistWindowLayout]

@@ -168,7 +168,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
           {/* Local Repository Path Input */}
           <div className="lg:col-span-6 flex flex-col gap-1.5">
             <label htmlFor="claude-repo-path" className="text-[11px] font-medium text-on-surface-variant">
-              Lokaler Pfad zu SYNAPSE-CLS-0.01
+              Lokaler Pfad zu SYNAPSE-CLS-2.01
             </label>
             <input
               id="claude-repo-path"
@@ -439,7 +439,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
               <div className="flex items-center gap-2">
                 <FolderGit2 className="w-4 h-4 text-primary" aria-hidden="true" />
                 <h3 className="text-[13px] font-semibold text-on-surface">
-                  Repository-Checkliste (SYNAPSE-CLS-0.01)
+                  Repository-Checkliste (SYNAPSE-CLS-2.01)
                 </h3>
               </div>
               <span className="font-mono text-[11px] text-verified">

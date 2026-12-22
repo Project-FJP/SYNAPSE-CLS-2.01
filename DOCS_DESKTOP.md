@@ -82,6 +82,7 @@ Registriert den konfliktfreien Shortcut `Alt + N` zum Herauslösen eigener Fenst
     --python-bin /pfad/zu/.venv/bin/python
   ```
   Der portable Launcher `launch_mcp.mjs` lädt `~/.config/synapse-cls/.env`, expandiert `~`-Pfade, erkennt `.venv` plattformübergreifend und stellt **19 dokumentierte MCP-Tools** sowie **3 Resources** bereit (`synapse://context/briefing`, `synapse://context/health`, `ui://synapse-cls/inspector.html`).
+  Standardmäßig setzt `mcp_config.json` **`SYNAPSE_MCP_AGENT_ID="claude"`** (Least-Privilege-Worker: darf `remember`, `trigger_sleep_consolidation` und `sync_obsidian_vault`, jedoch **kein** `unlearn_tag`, `reconsolidate`, `set_memory_preset` oder `set_quantum_config`; Override auf `"system_admin"` nur für vertrauenswürdige lokale Admin-Workflows). **`SYNAPSE_VAULT_DIR`** legt optional den erlaubten Obsidian-Vault-Pfad fest.
 
 ---
 

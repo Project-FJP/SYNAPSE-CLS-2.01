@@ -1,10 +1,3 @@
-export type NavView =
-  | 'overview'
-  | 'retrieval'
-  | 'consolidation'
-  | 'agents'
-  | 'simulator';
-
 export type VerificationStatus = 'VERIFIED' | 'UNVERIFIED' | 'QUARANTINED' | 'CONFLICTING';
 
 export type GraphNodeId = 'sensory' | 'working' | 'hippocampal' | 'neocortical';
