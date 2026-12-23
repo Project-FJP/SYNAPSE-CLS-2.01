@@ -37,12 +37,22 @@ async function requestJson<T>(
       data = JSON.parse(text) as T & { error?: string };
     } catch {
       if (!res.ok) {
+        if (res.status === 405) {
+          throw new Error(
+            `HTTP 405: OS-Bridge (${url}) erlaubt ${init?.method || 'GET'} auf diesem Server nicht. Bitte über server.ts starten (npm run dev / npm start) statt über vite preview oder statisches Hosting.`
+          );
+        }
         throw new Error(`HTTP ${res.status}`);
       }
       throw new Error(`Ungültige JSON-Antwort von ${url}`);
     }
   }
   if (!res.ok) {
+    if (res.status === 405 && !data?.error) {
+      throw new Error(
+        `HTTP 405: OS-Bridge (${url}) erlaubt ${init?.method || 'GET'} auf diesem Server nicht. Bitte über server.ts starten (npm run dev / npm start) statt über vite preview oder statisches Hosting.`
+      );
+    }
     throw new Error(data?.error || `HTTP ${res.status}`);
   }
   if (!data || typeof data !== 'object') {

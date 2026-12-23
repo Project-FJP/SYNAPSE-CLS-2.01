@@ -123,6 +123,17 @@ test('OS Bridge starts, monitors, restarts, and stops real OS worker processes a
     assert.equal(diag.checks.find((c) => c.id === 'path_guard')?.status, 'PASS');
     assert.equal(diag.checks.find((c) => c.id === 'process_lifecycle')?.status, 'PASS');
 
+    const diagGetRes = await fetch(`${ctx.baseUrl}/diagnostics/run`, { method: 'GET' });
+    assert.equal(diagGetRes.status, 405);
+    assert.equal(diagGetRes.headers.get('allow'), 'POST');
+    const diagGetJson = (await diagGetRes.json()) as { error?: string };
+    assert.match(diagGetJson.error ?? '', /POST/);
+
+    const missingRes = await fetch(`${ctx.baseUrl}/does-not-exist`);
+    assert.equal(missingRes.status, 404);
+    const missingJson = (await missingRes.json()) as { error?: string };
+    assert.ok(missingJson.error);
+
     const exportRes = await fetch(`${ctx.baseUrl}/logs/export`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

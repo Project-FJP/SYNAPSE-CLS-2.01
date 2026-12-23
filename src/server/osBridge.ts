@@ -1229,6 +1229,21 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     res.json({ ranAt: new Date().toISOString(), checks });
   });
 
+  // INVARIANT: /api/os/*-Anfragen dürfen bei falscher Methode oder fehlendem Pfad niemals
+  // still an das SPA-/Vite-HTML-Fallback durchgereicht werden.
+  router.all('/diagnostics/run', (req: Request, res: Response) => {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({
+      error: `Methode ${req.method} nicht erlaubt für /api/os/diagnostics/run (erwartet: POST).`,
+    });
+  });
+
+  router.use((req: Request, res: Response) => {
+    res.status(404).json({
+      error: `OS-Bridge-Endpunkt nicht gefunden: ${req.method} /api/os${req.path}`,
+    });
+  });
+
   return {
     router,
     shutdownAll,

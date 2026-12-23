@@ -176,6 +176,7 @@ export default function App() {
   const [processError, setProcessError] = useState<string | null>(null);
   const [logs, setLogs] = useState<StructuredLogEntry[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticCheckResult[]>([]);
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const [runningDiagnostics, setRunningDiagnostics] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -700,14 +701,31 @@ export default function App() {
 
   async function handleRunDiagnostics() {
     setRunningDiagnostics(true);
+    setDiagnosticsError(null);
     try {
-      const [sys, diag] = await Promise.all([osClient.getSystemInfo(), osClient.runDiagnostics()]);
-      setSystemInfo(sys);
-      setDiagnostics(Array.isArray(diag?.checks) ? diag.checks : []);
+      const [sysRes, diagRes] = await Promise.allSettled([
+        osClient.getSystemInfo(),
+        osClient.runDiagnostics(),
+      ]);
+      if (sysRes.status === 'fulfilled') {
+        setSystemInfo(sysRes.value);
+      }
+      if (diagRes.status === 'rejected') {
+        const msg =
+          diagRes.reason instanceof Error
+            ? diagRes.reason.message
+            : 'Diagnose fehlgeschlagen';
+        setDiagnosticsError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      setDiagnostics(Array.isArray(diagRes.value?.checks) ? diagRes.value.checks : []);
       await refreshOsData();
       showToast('Systemdiagnose abgeschlossen', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Diagnose fehlgeschlagen', 'error');
+      const msg = err instanceof Error ? err.message : 'Diagnose fehlgeschlagen';
+      setDiagnosticsError(msg);
+      showToast(msg, 'error');
     } finally {
       setRunningDiagnostics(false);
     }
@@ -1299,13 +1317,22 @@ export default function App() {
         <HelpDiagnosticsWindow
           systemInfo={systemInfo}
           diagnostics={diagnostics}
+          diagnosticsError={diagnosticsError}
           runningDiagnostics={runningDiagnostics}
           onRunDiagnostics={() => void handleRunDiagnostics()}
           onRefreshSystemInfo={() =>
-            void osClient.getSystemInfo().then((s) => {
-              setSystemInfo(s);
-              showToast('Systemdaten aktualisiert', 'info');
-            })
+            void osClient
+              .getSystemInfo()
+              .then((s) => {
+                setSystemInfo(s);
+                showToast('Systemdaten aktualisiert', 'info');
+              })
+              .catch((err) => {
+                const msg =
+                  err instanceof Error ? err.message : 'Systemdaten konnten nicht geladen werden';
+                setDiagnosticsError(msg);
+                showToast(msg, 'error');
+              })
           }
           onNotify={(m) => showToast(m, 'info')}
         />

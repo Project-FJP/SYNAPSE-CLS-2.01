@@ -9,6 +9,7 @@ import { SYNAPSE_GLOSSARY } from '../TermHint';
 interface HelpDiagnosticsWindowProps {
   systemInfo: SystemInfoSnapshot | null;
   diagnostics: DiagnosticCheckResult[];
+  diagnosticsError?: string | null;
   runningDiagnostics: boolean;
   onRunDiagnostics: () => void;
   onRefreshSystemInfo: () => void;
@@ -18,6 +19,7 @@ interface HelpDiagnosticsWindowProps {
 export function HelpDiagnosticsWindow({
   systemInfo,
   diagnostics,
+  diagnosticsError = null,
   runningDiagnostics,
   onRunDiagnostics,
   onRefreshSystemInfo,
@@ -158,6 +160,15 @@ export function HelpDiagnosticsWindow({
                 {systemInfo.permissions.canWriteDataDir ? 'Schreiben OK' : 'Kein Schreiben'}
               </span>
             </div>
+          </div>
+        )}
+
+        {diagnosticsError && (
+          <div
+            role="alert"
+            className="p-2.5 rounded-[6px] bg-quarantined/10 border border-quarantined/40 text-[11px] text-quarantined font-mono break-words"
+          >
+            Selbsttest fehlgeschlagen: {diagnosticsError}
           </div>
         )}
 
