@@ -495,9 +495,22 @@ def test_tool_error_raising_and_tool_annotations_helper() -> None:
     def _del_op() -> str:
         return "ok"
 
-    assert recorded[0]["readOnlyHint"] is True and recorded[0]["destructiveHint"] is False
-    assert recorded[1]["readOnlyHint"] is False and recorded[1]["destructiveHint"] is True
-    assert recorded[1]["idempotentHint"] is True
+    def _get_anno(anno: Any, camel: str, snake: str) -> Any:
+        if hasattr(anno, "model_dump"):
+            dumped = anno.model_dump(by_alias=True)
+            if camel in dumped:
+                return dumped[camel]
+            if snake in dumped:
+                return dumped[snake]
+        if isinstance(anno, dict):
+            return anno.get(camel, anno.get(snake))
+        return getattr(anno, camel, getattr(anno, snake, None))
+
+    assert _get_anno(recorded[0], "readOnlyHint", "read_only_hint") is True
+    assert _get_anno(recorded[0], "destructiveHint", "destructive_hint") is False
+    assert _get_anno(recorded[1], "readOnlyHint", "read_only_hint") is False
+    assert _get_anno(recorded[1], "destructiveHint", "destructive_hint") is True
+    assert _get_anno(recorded[1], "idempotentHint", "idempotent_hint") is True
     assert create_mcp_server is not None
 
 

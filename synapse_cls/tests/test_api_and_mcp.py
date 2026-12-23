@@ -87,7 +87,15 @@ def test_optional_mcp_server_registration(tmp_path: Path) -> None:
 
         if hasattr(server, "list_resources"):
             resources = asyncio.run(server.list_resources())
-            uris = {str(r.uri): getattr(r, "mimeType", None) for r in resources}
+            def _get_mime(res: Any) -> Any:
+                dumped = res.model_dump(by_alias=True) if hasattr(res, "model_dump") else {}
+                return (
+                    getattr(res, "mimeType", None)
+                    or getattr(res, "mime_type", None)
+                    or dumped.get("mimeType")
+                    or dumped.get("mime_type")
+                )
+            uris = {str(r.uri): _get_mime(r) for r in resources}
             assert "synapse://context/briefing" in uris
             assert "synapse://context/health" in uris
             assert uris.get("ui://synapse-cls/inspector.html") == "text/html;profile=mcp-app"

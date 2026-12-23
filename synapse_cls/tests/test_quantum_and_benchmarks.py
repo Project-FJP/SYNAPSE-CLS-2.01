@@ -39,9 +39,15 @@ def test_phasor_prevents_role_confusion(tmp_path: Path) -> None:
     assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Service-A")) > 0.25
     assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Legacy-B")) < 0.15
 
+    # Phase-Only FHRR erhält Einheitsmodul-Symbole bis auf float32-Rundung exakt (> 0.999).
+    sym_a = space.encode_symbol("Service-A")
+    sym_a_restored = space.from_phase_angles(space.to_phase_angles(sym_a))
+    assert space.fidelity_kernel(sym_a, sym_a_restored) > 0.999
+
+    # Bei einer 3-Term-Superposition verwirft Phase-Only die Amplituden (Rayleigh-Grenze pi/4 ≈ 0.785, N=3 ≈ 0.826).
     angles = space.to_phase_angles(p_ab)
     restored = space.from_phase_angles(angles)
-    assert space.fidelity_kernel(p_ab, restored) > 0.999
+    assert space.fidelity_kernel(p_ab, restored) > 0.75
 
     cfg = SynapseConfig(quantum=QuantumMathConfig(use_phasor_binding=True))
     engine = SynapseEngine(tmp_path / "phasor.db", config=cfg)

@@ -5,7 +5,7 @@ import importlib.metadata
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
 
@@ -1173,7 +1173,18 @@ def create_mcp_server(
     return mcp
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
+    eff_argv = list(sys.argv[1:] if argv is None else argv)
+    if any(arg in ("-h", "--help") for arg in eff_argv):
+        print(
+            "usage: python -m synapse_cls.mcp.server [-h]\n\n"
+            "Starts the SYNAPSE-CLS stdio MCP server.\n\n"
+            "Environment variables:\n"
+            "  SYNAPSE_DB_PATH        Path to SQLite WAL database file\n"
+            "  SYNAPSE_MCP_AGENT_ID   Pinned agent identity for mutating tools\n"
+            "  SYNAPSE_VAULT_DIR      Optional Obsidian vault directory (opt-in)\n"
+        )
+        return 0
     load_user_env()
     if not os.environ.get("SYNAPSE_MCP_AGENT_ID", "").strip():
         print(
