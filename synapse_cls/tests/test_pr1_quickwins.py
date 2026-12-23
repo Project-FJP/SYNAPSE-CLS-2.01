@@ -21,8 +21,8 @@ from synapse_cls.core.extensions import (
 from synapse_cls.core.storage import SQLiteWALManager
 from synapse_cls.mcp.server import (
     SynapseMCPTools,
-    _FallbackToolError,
     _register_tool,
+    _resolve_tool_error_cls,
     _safe_mcp_call,
     _safe_mcp_text,
     create_mcp_server,
@@ -467,12 +467,13 @@ def test_tool_error_raising_and_tool_annotations_helper() -> None:
     def _fail() -> dict[str, str]:
         raise DuplicateEpisodeError("dup")
 
-    with pytest.raises(_FallbackToolError) as exc_info:
+    tool_error_cls = _resolve_tool_error_cls()
+    with pytest.raises(tool_error_cls) as exc_info:
         _safe_mcp_call(_fail, raise_tool_error=True)
     payload = json.loads(str(exc_info.value))
     assert payload["code"] == "CONFLICT" and payload["hint"]
 
-    with pytest.raises(_FallbackToolError) as text_exc:
+    with pytest.raises(tool_error_cls) as text_exc:
         _safe_mcp_text(lambda: (_ for _ in ()).throw(ValueError("bad")), raise_tool_error=True)
     assert "ERROR [INVALID_ARGUMENT]" in str(text_exc.value)
     assert "Hint:" in str(text_exc.value)

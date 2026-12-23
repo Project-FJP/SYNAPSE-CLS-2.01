@@ -830,15 +830,31 @@ class SynapseEngine:
 
         conflicts: list[ConflictLink] = []
         flagged_targets: set[str] = set()
+        flagged_ep_ids: set[str] = set()
+        seen_symbol_contradictions: set[tuple[str, str, str, str]] = set()
+        seen_phasor_inversions: set[tuple[str, str, str, str, str, str]] = set()
+        ep_id_set = set(ep_ids)
         for target_id, _tb, existing_triples, ex_phasor_blob in target_records:
             if target_id == episode_id or target_id in flagged_targets:
                 continue
+            is_episodic_target = target_id in ep_id_set
             for ex in existing_triples:
+                # INVARIANT: Ein bereits auf Episode-Ebene gemeldeter Konflikt darf durch denselben
+                # konsolidierten Semantik-Knoten nicht als Duplikat in conflict_links landen.
+                if not is_episodic_target and any(src in flagged_ep_ids for src in ex.source_episode_ids):
+                    continue
                 sp = (self._normalize_str(ex.subject), self._normalize_str(ex.predicate))
                 if sp in new_sp_map:
                     new_obj = new_sp_map[sp]
-                    if new_obj != self._normalize_str(ex.object):
+                    ex_obj_norm = self._normalize_str(ex.object)
+                    if new_obj != ex_obj_norm:
+                        contra_sig = (sp[0], sp[1], ex_obj_norm, new_obj)
+                        if contra_sig in seen_symbol_contradictions:
+                            continue
+                        seen_symbol_contradictions.add(contra_sig)
                         flagged_targets.add(target_id)
+                        if is_episodic_target:
+                            flagged_ep_ids.add(target_id)
                         conflicts.append(
                             ConflictLink(
                                 conflict_id=f"cfl_{uuid.uuid4().hex[:16]}",
@@ -865,6 +881,9 @@ class SynapseEngine:
                             and nt_s == ex_o_norm
                             and nt_o == ex_s_norm
                         ):
+                            inv_sig = (ex_s_norm, ex_p_norm, ex_o_norm, nt_s, nt_p, nt_o)
+                            if inv_sig in seen_phasor_inversions:
+                                continue
                             new_ph = self.phasor_space.encode_triple(nt.subject, nt.predicate, nt.object)
                             if ex_phasor_blob is not None and len(ex_phasor_blob) == self.phasor_space.dim * 4:
                                 ex_ph = self.phasor_space.from_phase_angles(bytes(ex_phasor_blob))
@@ -878,7 +897,10 @@ class SynapseEngine:
                             )
                             role_fid = self.phasor_space.fidelity_kernel(new_subj_role, ex_subj_role)
                             if role_fid < 0.35:
+                                seen_phasor_inversions.add(inv_sig)
                                 flagged_targets.add(target_id)
+                                if is_episodic_target:
+                                    flagged_ep_ids.add(target_id)
                                 conflicts.append(
                                     ConflictLink(
                                         conflict_id=f"cfl_{uuid.uuid4().hex[:16]}",
@@ -952,7 +974,7 @@ class SynapseEngine:
             if allow_supersede and self.config.preset.auto_supersede_functional and tt.functional and not tt.negated and tt.status == "active":
                 old_rows = tx.conn.execute(
                     """
-                    SELECT triple_id, source_episode_id, trust_tier
+                    SELECT triple_id, source_episode_id, trust_tier, object
                     FROM temporal_triples
                     WHERE status = 'active'
                       AND soft_deleted_at_iso IS NULL
@@ -967,6 +989,7 @@ class SynapseEngine:
                 for old_r in old_rows:
                     old_tid = str(old_r["triple_id"])
                     old_ep = str(old_r["source_episode_id"])
+                    old_obj = str(old_r["object"])
                     soft_del = None if self.config.preset.keep_invalidated_history else now_iso
                     tx.conn.execute(
                         """
@@ -978,6 +1001,24 @@ class SynapseEngine:
                         WHERE triple_id = ?
                         """,
                         (now_iso, soft_del, tt.triple_id, old_tid),
+                    )
+                    # RATIONALE: Abgeleitete Symbol-Tripel (`subject == source_episode_id`, z. B. `port:8080`)
+                    # müssen synchron zum invalidierten Fakten-Tripel abgelöst werden, sonst leakt der alte Wert
+                    # bei `mem0_add_update` (`include_history=True`) und im aktuellen `graphiti_bitemporal`-Recall.
+                    tx.conn.execute(
+                        """
+                        UPDATE temporal_triples
+                        SET status = 'superseded',
+                            valid_to_iso = ?,
+                            soft_deleted_at_iso = COALESCE(soft_deleted_at_iso, ?),
+                            superseded_by_id = ?
+                        WHERE status = 'active'
+                          AND soft_deleted_at_iso IS NULL
+                          AND source_episode_id = ?
+                          AND LOWER(subject) = LOWER(?)
+                          AND LOWER(object) = LOWER(?)
+                        """,
+                        (now_iso, soft_del, tt.triple_id, old_ep, old_ep, old_obj),
                     )
                     if old_ep != episode_id:
                         superseded_episode_ids.add(old_ep)
@@ -1004,6 +1045,7 @@ class SynapseEngine:
                     (h_subj, h_pred, h_old_obj, rep_tier + 1e-9, episode_id),
                 ).fetchall()
                 for hr in hint_rows:
+                    h_old_ep = str(hr["source_episode_id"])
                     tx.conn.execute(
                         """
                         UPDATE temporal_triples
@@ -1015,7 +1057,22 @@ class SynapseEngine:
                         """,
                         (now_iso, soft_del, rep_id, str(hr["triple_id"])),
                     )
-                    superseded_episode_ids.add(str(hr["source_episode_id"]))
+                    tx.conn.execute(
+                        """
+                        UPDATE temporal_triples
+                        SET status = 'superseded',
+                            valid_to_iso = ?,
+                            soft_deleted_at_iso = COALESCE(soft_deleted_at_iso, ?),
+                            superseded_by_id = ?
+                        WHERE status = 'active'
+                          AND soft_deleted_at_iso IS NULL
+                          AND source_episode_id = ?
+                          AND LOWER(subject) = LOWER(?)
+                          AND LOWER(object) = LOWER(?)
+                        """,
+                        (now_iso, soft_del, rep_id, h_old_ep, h_old_ep, h_old_obj),
+                    )
+                    superseded_episode_ids.add(h_old_ep)
 
         for sup_ep in superseded_episode_ids:
             tx.conn.execute(
@@ -2350,168 +2407,208 @@ class SynapseEngine:
             if sleep_llm is not None and sleep_inputs:
                 precomputed_llm_out = sleep_llm.extract_batch(sleep_inputs, SLEEP_OUTPUT_SCHEMA)
 
+            class _SleepBatchRollback(Exception):
+                """Internes Sentinel zum atomaren Savepoint-Rollback des gesamten Schlaf-Batches."""
+
+            prev_counts = (
+                total_replayed,
+                total_interleaved,
+                total_nodes_upserted,
+                total_edges_upserted,
+                total_pol_created,
+                total_pol_merged,
+                total_downgrades_blocked,
+            )
+            p_created = 0
+            p_merged = 0
+            rolled_back_batch = False
+
             with self.storage.write_transaction() as tx:
-                staged_nodes = {n.node_id: n for n in self.semantic_memory.list_nodes()}
-                established_pool = list(staged_nodes.values())
-                interleave_cursor = 0
-                m_new = self.config.sleep_interleave_ratio_new
-                n_old = self.config.sleep_interleave_ratio_old
+                try:
+                    with tx.savepoint("sleep_batch_cycle"):
+                        staged_nodes = {n.node_id: n for n in self.semantic_memory.list_nodes()}
+                        established_pool = list(staged_nodes.values())
+                        interleave_cursor = 0
+                        m_new = self.config.sleep_interleave_ratio_new
+                        n_old = self.config.sleep_interleave_ratio_old
 
-                staged_edges: dict[str, SemanticEdgeRecord] = {}
-                for n in staged_nodes.values():
-                    for e in self.semantic_memory.get_edges_for_node(n.node_id):
-                        staged_edges[e.edge_id] = e
+                        staged_edges: dict[str, SemanticEdgeRecord] = {}
+                        for n in staged_nodes.values():
+                            for e in self.semantic_memory.get_edges_for_node(n.node_id):
+                                staged_edges[e.edge_id] = e
 
-                for idx, ep in enumerate(valid_episodes):
-                    ep_id = ep["episode_id"]
-                    ep_bits: tuple[int, ...] = ep["bits"]
-                    ep_trust: TrustBucket = ep["trust_bucket"]
+                        for idx, ep in enumerate(valid_episodes):
+                            ep_id = ep["episode_id"]
+                            ep_bits: tuple[int, ...] = ep["bits"]
+                            ep_trust: TrustBucket = ep["trust_bucket"]
 
-                    if established_pool and (idx % m_new == 0):
-                        for _ in range(min(n_old, len(established_pool))):
-                            anchor_node = established_pool[interleave_cursor % len(established_pool)]
-                            interleave_cursor += 1
-                            reaffirmed = SemanticNodeRecord(
-                                node_id=anchor_node.node_id,
-                                label=anchor_node.label,
-                                prototype_bits=anchor_node.prototype_bits,
-                                canonical_triples=anchor_node.canonical_triples,
-                                trust_bucket=anchor_node.trust_bucket,
-                                support_count=anchor_node.support_count,
-                                support_episode_ids=anchor_node.support_episode_ids,
-                                is_protected=anchor_node.is_protected,
-                                retention_score=min(
-                                    1.0,
-                                    anchor_node.retention_score + self.config.sleep_learning_rate * 0.1,
+                            if established_pool and (idx % m_new == 0):
+                                for _ in range(min(n_old, len(established_pool))):
+                                    anchor_node = established_pool[interleave_cursor % len(established_pool)]
+                                    interleave_cursor += 1
+                                    reaffirmed = SemanticNodeRecord(
+                                        node_id=anchor_node.node_id,
+                                        label=anchor_node.label,
+                                        prototype_bits=anchor_node.prototype_bits,
+                                        canonical_triples=anchor_node.canonical_triples,
+                                        trust_bucket=anchor_node.trust_bucket,
+                                        support_count=anchor_node.support_count,
+                                        support_episode_ids=anchor_node.support_episode_ids,
+                                        is_protected=anchor_node.is_protected,
+                                        retention_score=min(
+                                            1.0,
+                                            anchor_node.retention_score + self.config.sleep_learning_rate * 0.1,
+                                        ),
+                                        updated_at=now_int,
+                                    )
+                                    self._persist_semantic_node(tx, reaffirmed)
+                                    staged_nodes[reaffirmed.node_id] = reaffirmed
+                                    total_interleaved += 1
+
+                            for tr in ep["triples"]:
+                                subj_node, s_upserted, blocked = self._upsert_semantic_node_from_episode(
+                                    tx=tx,
+                                    node_label=tr.subject,
+                                    ep_id=ep_id,
+                                    ep_trust=ep_trust,
+                                    ep_bits=ep_bits,
+                                    triple_to_attach=tr,
+                                    staged_nodes=staged_nodes,
+                                    now_int=now_int,
+                                )
+                                if s_upserted:
+                                    total_nodes_upserted += 1
+                                if blocked:
+                                    total_downgrades_blocked += 1
+                                    continue
+
+                                obj_node, o_upserted, obj_blocked = self._upsert_semantic_node_from_episode(
+                                    tx=tx,
+                                    node_label=tr.object,
+                                    ep_id=ep_id,
+                                    ep_trust=ep_trust,
+                                    ep_bits=ep_bits,
+                                    triple_to_attach=None,
+                                    staged_nodes=staged_nodes,
+                                    now_int=now_int,
+                                )
+                                if o_upserted:
+                                    total_nodes_upserted += 1
+                                if obj_blocked or subj_node is None or obj_node is None:
+                                    if obj_blocked:
+                                        total_downgrades_blocked += 1
+                                    continue
+
+                                edge_id = self._semantic_edge_id(subj_node.node_id, tr.predicate, obj_node.node_id)
+                                old_edge = staged_edges.get(edge_id)
+                                if old_edge is None:
+                                    new_edge = SemanticEdgeRecord(
+                                        edge_id=edge_id,
+                                        source_node_id=subj_node.node_id,
+                                        target_node_id=obj_node.node_id,
+                                        relation_type=tr.predicate,
+                                        weight=min(1.0, 0.5 + self.config.sleep_learning_rate),
+                                        trust_bucket=ep_trust,
+                                        support_episode_ids=(ep_id,),
+                                        retention_score=1.0,
+                                        is_protected=False,
+                                    )
+                                else:
+                                    e_trust = old_edge.trust_bucket if ep_trust.rank < old_edge.trust_bucket.rank else ep_trust
+                                    merged_e_eps = tuple(sorted(set(old_edge.support_episode_ids) | {ep_id}))
+                                    new_edge = SemanticEdgeRecord(
+                                        edge_id=edge_id,
+                                        source_node_id=old_edge.source_node_id,
+                                        target_node_id=old_edge.target_node_id,
+                                        relation_type=old_edge.relation_type,
+                                        weight=min(1.0, old_edge.weight + self.config.sleep_learning_rate * (1.0 - old_edge.weight)),
+                                        trust_bucket=e_trust,
+                                        support_episode_ids=merged_e_eps,
+                                        retention_score=min(1.0, old_edge.retention_score + 0.1),
+                                        is_protected=old_edge.is_protected,
+                                    )
+                                self._persist_semantic_edge(tx, new_edge, add_provenance_ep_ids=(ep_id,))
+                                staged_edges[edge_id] = new_edge
+                                total_edges_upserted += 1
+
+                            new_stage = min(1.0, round(ep["stage"] + consolidation_step, 4))
+                            tx.conn.execute(
+                                "UPDATE episodic_traces SET consolidation_stage = ?, updated_at = ? WHERE episode_id = ?",
+                                (new_stage, now_int, ep_id),
+                            )
+                            tx.conn.execute(
+                                "UPDATE hippocampal_indices SET last_replayed_at = ? WHERE episode_id = ?",
+                                (now_int, ep_id),
+                            )
+                            total_replayed += 1
+
+                        p_created, p_merged = self.procedural_memory.distill_sequences(
+                            tx=tx, chains=chains, now_ts=now_int
+                        )
+                        total_pol_created += p_created
+                        total_pol_merged += p_merged
+
+                        if sleep_llm is not None and sleep_inputs:
+                            raw_out = precomputed_llm_out if precomputed_llm_out is not None else {}
+
+                            # RATIONALE: Payload über __init__ binden statt Schleifenvariable in Closure zu fangen (ruff B023).
+                            class _PrecomputedClient:
+                                def __init__(self, payload: dict[str, Any], model: str, version: str) -> None:
+                                    self._payload = payload
+                                    self.model_name = model
+                                    self.prompt_version = version
+
+                                def extract_batch(
+                                    self,
+                                    _eps: Sequence[SleepEpisodeInput],
+                                    _schema: dict[str, Any] = SLEEP_OUTPUT_SCHEMA,
+                                ) -> dict[str, Any]:
+                                    return self._payload
+
+                            pipeline = SafeMultiPhaseSleepPipeline(
+                                llm_client=_PrecomputedClient(
+                                    raw_out, sleep_llm.model_name, sleep_llm.prompt_version
                                 ),
-                                updated_at=now_int,
+                                config=self.config,
                             )
-                            self._persist_semantic_node(tx, reaffirmed)
-                            staged_nodes[reaffirmed.node_id] = reaffirmed
-                            total_interleaved += 1
-
-                    for tr in ep["triples"]:
-                        subj_node, s_upserted, blocked = self._upsert_semantic_node_from_episode(
-                            tx=tx,
-                            node_label=tr.subject,
-                            ep_id=ep_id,
-                            ep_trust=ep_trust,
-                            ep_bits=ep_bits,
-                            triple_to_attach=tr,
-                            staged_nodes=staged_nodes,
-                            now_int=now_int,
-                        )
-                        if s_upserted:
-                            total_nodes_upserted += 1
-                        if blocked:
-                            total_downgrades_blocked += 1
-                            continue
-
-                        obj_node, o_upserted, obj_blocked = self._upsert_semantic_node_from_episode(
-                            tx=tx,
-                            node_label=tr.object,
-                            ep_id=ep_id,
-                            ep_trust=ep_trust,
-                            ep_bits=ep_bits,
-                            triple_to_attach=None,
-                            staged_nodes=staged_nodes,
-                            now_int=now_int,
-                        )
-                        if o_upserted:
-                            total_nodes_upserted += 1
-                        if obj_blocked or subj_node is None or obj_node is None:
-                            if obj_blocked:
-                                total_downgrades_blocked += 1
-                            continue
-
-                        edge_id = self._semantic_edge_id(subj_node.node_id, tr.predicate, obj_node.node_id)
-                        old_edge = staged_edges.get(edge_id)
-                        if old_edge is None:
-                            new_edge = SemanticEdgeRecord(
-                                edge_id=edge_id,
-                                source_node_id=subj_node.node_id,
-                                target_node_id=obj_node.node_id,
-                                relation_type=tr.predicate,
-                                weight=min(1.0, 0.5 + self.config.sleep_learning_rate),
-                                trust_bucket=ep_trust,
-                                support_episode_ids=(ep_id,),
-                                retention_score=1.0,
-                                is_protected=False,
+                            err_fn = measure_error_fn or (
+                                lambda c: self._evaluate_validation_anchors(c)[0]
                             )
-                        else:
-                            e_trust = old_edge.trust_bucket if ep_trust.rank < old_edge.trust_bucket.rank else ep_trust
-                            merged_e_eps = tuple(sorted(set(old_edge.support_episode_ids) | {ep_id}))
-                            new_edge = SemanticEdgeRecord(
-                                edge_id=edge_id,
-                                source_node_id=old_edge.source_node_id,
-                                target_node_id=old_edge.target_node_id,
-                                relation_type=old_edge.relation_type,
-                                weight=min(1.0, old_edge.weight + self.config.sleep_learning_rate * (1.0 - old_edge.weight)),
-                                trust_bucket=e_trust,
-                                support_episode_ids=merged_e_eps,
-                                retention_score=min(1.0, old_edge.retention_score + 0.1),
-                                is_protected=old_edge.is_protected,
-                            )
-                        self._persist_semantic_edge(tx, new_edge, add_provenance_ep_ids=(ep_id,))
-                        staged_edges[edge_id] = new_edge
-                        total_edges_upserted += 1
-
-                    new_stage = min(1.0, round(ep["stage"] + consolidation_step, 4))
-                    tx.conn.execute(
-                        "UPDATE episodic_traces SET consolidation_stage = ?, updated_at = ? WHERE episode_id = ?",
-                        (new_stage, now_int, ep_id),
+                            with tx.savepoint("sleep_v4_cycle"):
+                                last_sleep_res = pipeline.run_cycle(
+                                    tx.conn,
+                                    sleep_inputs,
+                                    now_iso=now_iso,
+                                    measure_error_fn=err_fn,
+                                    savepoint_prefix="sleep_inner",
+                                )
+                                if last_sleep_res.rolled_back:
+                                    raise _SleepBatchRollback()
+                except _SleepBatchRollback:
+                    # INVARIANT: Bei Circuit-Breaker-Rollback des Schlafzyklus müssen auch die im selben Batch
+                    # angelegten Semantik-Knoten/Kanten und RAM-Callbacks vollständig zurückgesetzt werden.
+                    (
+                        total_replayed,
+                        total_interleaved,
+                        total_nodes_upserted,
+                        total_edges_upserted,
+                        total_pol_created,
+                        total_pol_merged,
+                        total_downgrades_blocked,
+                    ) = prev_counts
+                    p_created = 0
+                    p_merged = 0
+                    rolled_back_batch = True
+                    assert last_sleep_res is not None
+                    self.storage.append_audit_log(
+                        tx.conn,
+                        agent_id="sleep_scheduler",
+                        operation=AuditOperation.PRUNE_ROLLBACK,
+                        target_id=last_sleep_res.cycle_id,
+                        details=last_sleep_res.model_dump(mode="json"),
+                        timestamp=now_int,
                     )
-                    tx.conn.execute(
-                        "UPDATE hippocampal_indices SET last_replayed_at = ? WHERE episode_id = ?",
-                        (now_int, ep_id),
-                    )
-                    total_replayed += 1
-
-                p_created, p_merged = self.procedural_memory.distill_sequences(
-                    tx=tx, chains=chains, now_ts=now_int
-                )
-                total_pol_created += p_created
-                total_pol_merged += p_merged
-
-                if sleep_llm is not None and sleep_inputs:
-                    raw_out = precomputed_llm_out if precomputed_llm_out is not None else {}
-
-                    class _PrecomputedClient:
-                        model_name = sleep_llm.model_name
-                        prompt_version = sleep_llm.prompt_version
-
-                        @staticmethod
-                        def extract_batch(
-                            _eps: Sequence[SleepEpisodeInput],
-                            _schema: dict[str, Any] = SLEEP_OUTPUT_SCHEMA,
-                        ) -> dict[str, Any]:
-                            return raw_out
-
-                    pipeline = SafeMultiPhaseSleepPipeline(
-                        llm_client=_PrecomputedClient(),
-                        config=self.config,
-                    )
-                    err_fn = measure_error_fn or (
-                        lambda c: self._evaluate_validation_anchors(c)[0]
-                    )
-                    with tx.savepoint("sleep_v4_cycle"):
-                        last_sleep_res = pipeline.run_cycle(
-                            tx.conn,
-                            sleep_inputs,
-                            now_iso=now_iso,
-                            measure_error_fn=err_fn,
-                            savepoint_prefix="sleep_inner",
-                        )
-                        if last_sleep_res.rolled_back:
-                            self.storage.append_audit_log(
-                                tx.conn,
-                                agent_id="sleep_scheduler",
-                                operation=AuditOperation.PRUNE_ROLLBACK,
-                                target_id=last_sleep_res.cycle_id,
-                                details=last_sleep_res.model_dump(mode="json"),
-                                timestamp=now_int,
-                            )
-                            tx.after_commit(self.hydrate)
+                    tx.after_commit(self.hydrate)
 
                 self.storage.append_audit_log(
                     tx.conn,
@@ -2519,10 +2616,11 @@ class SynapseEngine:
                     operation=AuditOperation.SLEEP,
                     target_id=last_sleep_res.cycle_id if last_sleep_res else None,
                     details={
-                        "replayed": len(valid_episodes),
+                        "replayed": 0 if rolled_back_batch else len(valid_episodes),
                         "interleaved": total_interleaved,
                         "policies_created": p_created,
                         "policies_merged": p_merged,
+                        "rolled_back": rolled_back_batch,
                         "sleep_v4": last_sleep_res.model_dump(mode="json") if last_sleep_res else None,
                     },
                     timestamp=now_int,
@@ -2808,6 +2906,79 @@ class SynapseEngine:
                 "UPDATE hippocampal_indices SET dg_separated_bits = ?, ca3_attractor_seed = ? WHERE episode_id = ?",
                 (json.dumps(list(new_dg_bits)), json.dumps(list(new_dg_bits)), target_episode_id),
             )
+
+            # INVARIANT: `recall()` bevorzugt `temporal_triples` gegenüber `episodic_traces.canonical_triples`.
+            # Ohne synchrones Superseding + Neu-Persistieren liefert `recall()` nach `reconsolidate()` Altwerte.
+            recon_now_iso = self._now_iso(now_float)
+            soft_del = None if self.config.preset.keep_invalidated_history else recon_now_iso
+            new_temporal_triples = [
+                TemporalSemanticTriple.from_semantic_triple(
+                    t,
+                    source_trace_id=target_episode_id,
+                    trust_tier=new_trust.default_ca3_weight,
+                    provenance=f"reconsolidate:{agent_id}",
+                    valid_from_iso=recon_now_iso,
+                    status="active",
+                )
+                for t in eff_triples
+            ]
+            rep_by_sp = {
+                (self._normalize_str(tt.subject), self._normalize_str(tt.predicate)): tt.triple_id
+                for tt in new_temporal_triples
+                if not tt.negated
+            }
+            old_tt_rows = tx.conn.execute(
+                """
+                SELECT triple_id, subject, predicate, object
+                FROM temporal_triples
+                WHERE source_episode_id = ?
+                  AND status = 'active'
+                  AND soft_deleted_at_iso IS NULL
+                """,
+                (target_episode_id,),
+            ).fetchall()
+            superseded_objs: set[str] = set()
+            for old_tt in old_tt_rows:
+                old_sp = (
+                    self._normalize_str(str(old_tt["subject"])),
+                    self._normalize_str(str(old_tt["predicate"])),
+                )
+                superseded_objs.add(self._normalize_str(str(old_tt["object"])))
+                tx.conn.execute(
+                    """
+                    UPDATE temporal_triples
+                    SET status = 'superseded',
+                        valid_to_iso = ?,
+                        soft_deleted_at_iso = COALESCE(soft_deleted_at_iso, ?),
+                        superseded_by_id = ?
+                    WHERE triple_id = ?
+                    """,
+                    (recon_now_iso, soft_del, rep_by_sp.get(old_sp), str(old_tt["triple_id"])),
+                )
+            for old_obj_norm in superseded_objs:
+                tx.conn.execute(
+                    """
+                    UPDATE temporal_triples
+                    SET status = 'superseded',
+                        valid_to_iso = ?,
+                        soft_deleted_at_iso = COALESCE(soft_deleted_at_iso, ?)
+                    WHERE source_episode_id = ?
+                      AND status = 'active'
+                      AND soft_deleted_at_iso IS NULL
+                      AND LOWER(subject) = LOWER(?)
+                      AND LOWER(object) = ?
+                    """,
+                    (recon_now_iso, soft_del, target_episode_id, target_episode_id, old_obj_norm),
+                )
+            if new_temporal_triples:
+                self._persist_temporal_triples(
+                    tx=tx,
+                    episode_id=target_episode_id,
+                    triples=new_temporal_triples,
+                    now_iso=recon_now_iso,
+                    now_int=now_int,
+                    allow_supersede=False,
+                )
 
             affected_node_rows = tx.conn.execute(
                 "SELECT node_id FROM semantic_node_provenance WHERE episode_id = ?",

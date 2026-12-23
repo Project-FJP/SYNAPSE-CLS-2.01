@@ -63,7 +63,14 @@ def test_optional_mcp_server_registration(tmp_path: Path) -> None:
             by_name = {t.name: t for t in tools}
             for t in tools:
                 assert getattr(t, "description", "").strip(), f"Missing docstring on tool {t.name}"
-                assert getattr(t, "inputSchema", None) is not None
+                dumped_tool = t.model_dump(by_alias=True) if hasattr(t, "model_dump") else {}
+                schema = (
+                    getattr(t, "inputSchema", None)
+                    or getattr(t, "input_schema", None)
+                    or dumped_tool.get("inputSchema")
+                    or dumped_tool.get("input_schema")
+                )
+                assert schema is not None, f"Missing inputSchema on tool {t.name}"
             def _get_anno(anno: Any, camel: str, snake: str) -> Any:
                 if hasattr(anno, "model_dump"):
                     dumped = anno.model_dump(by_alias=True)

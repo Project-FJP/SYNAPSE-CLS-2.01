@@ -8,7 +8,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -528,15 +528,15 @@ def create_app(
 
     @app.get("/conflicts", response_model=list[ConflictLink])
     def conflicts(
-        state: ConflictResolutionState | None = Query(default=None),
-        limit: int = Query(default=100, ge=1, le=500),
+        state: Annotated[ConflictResolutionState | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> list[ConflictLink]:
         return engine.list_conflicts(state=state, limit=limit)
 
     @app.get("/audit")
     def audit(
-        operation: AuditOperation | None = Query(default=None),
-        limit: int = Query(default=100, ge=1, le=500),
+        operation: Annotated[AuditOperation | None, Query()] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> list[dict[str, Any]]:
         return engine.list_audit_log(limit=limit, operation=operation)
 

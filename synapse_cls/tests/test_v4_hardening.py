@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from synapse_cls.config import SynapseConfig
+from synapse_cls.config import QuantumMathConfig, SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.formatter import CHARS_PER_TOKEN_HEURISTIC, count_tokens_approx
 from synapse_cls.core.hippocampus import MAX_DG_SEPARATION_ATTEMPTS, HippocampalMemorySystem
@@ -68,7 +68,8 @@ def test_backup_collision_loop_fails_fast_at_bound(
 def test_corrupt_margin_guard_logs_warning_instead_of_silent_pass(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    engine = SynapseEngine(tmp_path / "synapse.db")
+    cfg = SynapseConfig(quantum=QuantumMathConfig(use_sdr_margin_guard=True))
+    engine = SynapseEngine(tmp_path / "synapse.db", config=cfg)
     engine.initialize(hydrate=True)
     try:
         with engine.storage.write_transaction(skip_before_write_hook=True) as tx:

@@ -34,8 +34,10 @@ def test_phasor_prevents_role_confusion(tmp_path: Path) -> None:
 
     role_subj = space.encode_symbol("role:subject")
     unbound_subj = space.unbind(p_ab, role_subj)
-    assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Service-A")) > 0.70
-    assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Legacy-B")) < 0.25
+    # RATIONALE: Unbinding aus einer L2-normierten 3-Term-Superposition liefert theoretisch
+    # |<psi_s|phi>|^2 ≈ 1/3 (0.333), während ein fremdes Symbol nahe 1/D ≈ 0.002 liegt.
+    assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Service-A")) > 0.25
+    assert space.fidelity_kernel(unbound_subj, space.encode_symbol("Legacy-B")) < 0.15
 
     angles = space.to_phase_angles(p_ab)
     restored = space.from_phase_angles(angles)
@@ -412,7 +414,7 @@ def run_benchmarks(tmp_dir: Path | None = None) -> dict[str, Any]:
             for i in range(1000):
                 t0 = time.perf_counter()
                 engine.encode_episode(
-                    agent_id="hermes",
+                    agent_id="system_admin",
                     episode_id=f"bench_ep_{i}",
                     text=f"Microservice Node-{i} in Cluster-{i % 12} uses port:{8000 + (i % 50)}",
                     symbols=[f"svc:node_{i}", f"cluster:{i % 12}", f"port:{8000 + (i % 50)}"],

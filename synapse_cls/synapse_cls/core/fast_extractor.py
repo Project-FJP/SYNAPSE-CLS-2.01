@@ -204,7 +204,7 @@ RULE_TECH = re.compile(
 )
 RULE_REPLACES = re.compile(
     r"(?P<subj>[\w.\-]+(?:\s+[\w.\-]+)?)\s+(?:replaces|ersetzt)\s+(?P<old>[\w.\-]+)"
-    r"|(?P<neg_subj>[\w.\-]+(?:\s+[\w.\-]+)?)\s+(?:no\s+longer\s+uses|nutzt\s+nicht\s+mehr|verwendet\s+nicht\s+mehr|nutzt\s+kein|verwendet\s+kein)\s+(?P<neg_obj>[\w.\-]+)",
+    r"|(?P<neg_subj>[\w.\-]+(?:\s+[\w.\-]+)?)\s+(?:no[\s_]+longer[\s_]+uses|nutzt\s+nicht\s+mehr|verwendet\s+nicht\s+mehr|nutzt\s+kein|verwendet\s+kein)\s+(?P<neg_obj>[\w.\-]+)",
     re.IGNORECASE,
 )
 RULE_LOCATED = re.compile(
@@ -220,7 +220,7 @@ RULE_KV = re.compile(
 )
 
 _NEGATION_WINDOW_RE = re.compile(
-    r"(?:no\s+longer\s+uses|nicht\s+mehr\s+(?:verwendet|nutzt)|verwendet\s+kein|nutzt\s+kein|deprecated|removed)\s*$",
+    r"(?:no[\s_]+longer[\s_]+uses|nicht\s+mehr\s+(?:verwendet|nutzt)|verwendet\s+kein|nutzt\s+kein|deprecated|removed)\s*$",
     re.IGNORECASE,
 )
 

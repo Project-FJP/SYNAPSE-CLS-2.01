@@ -83,7 +83,7 @@ def test_online_backup_during_active_wal_writes_and_rotation(tmp_path: Path) -> 
     try:
         time.sleep(0.02)
         b1 = create_online_backup(db_path, backup_dir, keep_last=2)
-        b2 = create_online_backup(db_path, backup_dir, keep_last=2)
+        create_online_backup(db_path, backup_dir, keep_last=2)
         b3 = create_online_backup(db_path, backup_dir, keep_last=2)
     finally:
         stop_event.set()

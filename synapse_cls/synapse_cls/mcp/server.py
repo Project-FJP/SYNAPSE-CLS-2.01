@@ -388,6 +388,7 @@ class SynapseMCPTools:
         if (
             policy is None
             or policy.is_quarantined
+            or not policy.can_unlearn
             or policy.max_trust_bucket.rank < TrustBucket.SYSTEM_UI.rank
         ):
             self.engine.log_governance_denial(eff_agent_id, action, "INSUFFICIENT_PRIVILEGES")
@@ -1102,11 +1103,11 @@ def create_mcp_server(
     @_register_tool(mcp, read_only=False, destructive=False, idempotent=True)
     def set_memory_preset(
         preset_name: Annotated[MemoryPresetName, Field(description="Behavioral preset controlling superseding, history retention, and sleep defaults.")],
-        agent_id: Annotated[str | None, Field(description="Privileged agent_id (SYSTEM_UI or TRUSTED_INTERNAL). Optional when SYNAPSE_MCP_AGENT_ID is pinned by the host; mismatched values are rejected.")] = None,
+        agent_id: Annotated[str | None, Field(description="Privileged admin agent_id (requires can_unlearn and >= SYSTEM_UI, e.g. system_admin). Optional when SYNAPSE_MCP_AGENT_ID is pinned by the host; mismatched values are rejected.")] = None,
         keep_invalidated_history: Annotated[bool | None, Field(description="Optional override for retaining superseded fact history.")] = None,
         recency_half_life_hours: Annotated[float | None, Field(gt=0.0, description="Optional override for recency decay half-life in hours.")] = None,
     ) -> dict[str, Any]:
-        """Switch the active memory consolidation preset at runtime (requires privileged SYSTEM_UI or TRUSTED_INTERNAL agent)."""
+        """Switch the active memory consolidation preset at runtime (requires privileged admin agent with can_unlearn)."""
         return _call_or_tool_error(
             lambda: tools.set_memory_preset(
                 preset_name=preset_name,
@@ -1123,7 +1124,7 @@ def create_mcp_server(
 
     @_register_tool(mcp, read_only=False, destructive=False, idempotent=True)
     def set_quantum_config(
-        agent_id: Annotated[str | None, Field(description="Privileged agent_id (SYSTEM_UI or TRUSTED_INTERNAL). Optional when SYNAPSE_MCP_AGENT_ID is pinned by the host; mismatched values are rejected.")] = None,
+        agent_id: Annotated[str | None, Field(description="Privileged admin agent_id (requires can_unlearn and >= SYSTEM_UI, e.g. system_admin). Optional when SYNAPSE_MCP_AGENT_ID is pinned by the host; mismatched values are rejected.")] = None,
         semantic_backend: Annotated[SemanticBackendName | None, Field(description="Semantic encoder backend ('auto', 'ngram', 'onnx').")] = None,
         use_low_rank_projection: Annotated[bool | None, Field(description="Enable factorized Low-Rank Tensor projection for semantic SDRs.")] = None,
         low_rank_bond_dim: Annotated[int | None, Field(ge=4, le=128, description="Bond rank for Low-Rank Tensor projection.")] = None,
@@ -1136,7 +1137,7 @@ def create_mcp_server(
         margin_guard_threshold: Annotated[float | None, Field(ge=-10.0, le=10.0, description="Decision threshold below which repeated poison patterns are quarantined (-10.0 to 10.0).")] = None,
         hash_algorithm: Annotated[HashAlgorithmName | None, Field(description="Content hash algorithm ('sha256', 'sha3_256', 'blake2b').")] = None,
     ) -> dict[str, Any]:
-        """Update v5.0 quantum-inspired and semantic-encoder runtime flags (requires privileged SYSTEM_UI or TRUSTED_INTERNAL agent)."""
+        """Update v5.0 quantum-inspired and semantic-encoder runtime flags (requires privileged admin agent with can_unlearn)."""
         return _call_or_tool_error(
             lambda: tools.set_quantum_config(
                 agent_id=agent_id,
