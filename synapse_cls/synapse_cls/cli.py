@@ -8,14 +8,19 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
+from synapse_cls.bridges import sync_coding_agent_markdown
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
+from synapse_cls.core.scope import ScopeContext
+from synapse_cls.eval.runner import format_eval_report_markdown, run_eval_suite
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
     OBSIDIAN_MEMORY_DIRNAME,
     create_online_backup,
+    dry_run_schema_migration,
     ensure_runtime_directories,
     is_loopback_host,
     load_user_env,
@@ -117,17 +122,23 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from synapse_cls.api.app import create_app
 
     vault_target = paths.vault_dir if (args.vault_dir or os.environ.get("SYNAPSE_VAULT_DIR", "").strip()) else None
+    server_holder: dict[str, uvicorn.Server] = {}
     app = create_app(
         engine,
         require_auth=require_auth,
         vault_dir=vault_target,
+        shutdown_callback=lambda: setattr(server_holder["srv"], "should_exit", True)
+        if "srv" in server_holder
+        else None,
     )
     static_dir = _resolve_static_dir(args.static_dir)
     if static_dir is not None:
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
 
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port))
+    server_holder["srv"] = server
     try:
-        uvicorn.run(app, host=args.host, port=args.port)
+        server.run()
     finally:
         engine.close()
     return 0
@@ -171,10 +182,55 @@ def _cmd_sync_obsidian(args: argparse.Namespace) -> int:
     engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
     try:
         engine.initialize(hydrate=True)
-        summary = sync_obsidian_vault(engine, paths.vault_dir)
+        scope = ScopeContext(
+            tenant_id=args.tenant_id,
+            project_id=args.project_id,
+            user_id=args.user_id,
+            agent_id=args.agent_id,
+        )
+        summary = sync_obsidian_vault(
+            engine,
+            paths.vault_dir,
+            bidirectional=bool(args.bidirectional),
+            agent_id=args.agent_id,
+            scope=scope,
+            redact_pii=True if args.redact_pii else None,
+        )
     finally:
         engine.close()
     print(json.dumps({"status": "ok", **summary}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_sync_agent_md(args: argparse.Namespace) -> int:
+    paths = resolve_runtime_paths(
+        db_path=args.db_path,
+        config_dir=args.config_dir,
+        backup_dir=args.backup_dir,
+        vault_dir=args.vault_dir,
+    )
+    ensure_runtime_directories(paths)
+    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    try:
+        engine.initialize(hydrate=True)
+        scope = ScopeContext(
+            tenant_id=args.tenant_id,
+            project_id=args.project_id,
+            user_id=args.user_id,
+            agent_id=args.agent_id,
+        )
+        res = sync_coding_agent_markdown(
+            engine,
+            args.file,
+            agent_id=args.agent_id,
+            direction=args.direction,
+            max_chars=int(args.max_chars),
+            scope=scope,
+            redact_pii=True if args.redact_pii else None,
+        )
+    finally:
+        engine.close()
+    print(json.dumps({"status": "ok", **res.model_dump(mode="json")}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -205,7 +261,7 @@ def _cmd_pre_update_check(args: argparse.Namespace) -> int:
     engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
     try:
         try:
-            engine.storage.wal_checkpoint("TRUNCATE")
+            engine.storage.checkpoint_before_migration("TRUNCATE")
         except (sqlite3.Error, RuntimeError) as exc:
             # RATIONALE: Write diagnostics to stderr so stdout remains valid JSON; backup proceeds online.
             print(f"[synapse-ctl] Pre-update WAL checkpoint skipped: {exc}", file=sys.stderr)
@@ -315,10 +371,61 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if healthy else 1
 
 
+def _cmd_migrate(args: argparse.Namespace) -> int:
+    paths = resolve_runtime_paths(
+        db_path=args.db_path,
+        config_dir=args.config_dir,
+        backup_dir=args.backup_dir,
+        vault_dir=args.vault_dir,
+    )
+    ensure_runtime_directories(paths)
+    if args.dry_run:
+        report = dry_run_schema_migration(paths.db_path)
+        print(json.dumps({"status": "ok" if report["ok"] else "error", **report}, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
+
+    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    try:
+        version = run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
+    finally:
+        engine.close()
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                "dry_run": False,
+                "db_path": str(paths.db_path),
+                "schema_version": version,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    report = run_eval_suite(suite=args.suite, seed=int(args.seed))
+    json_text = report.model_dump_json(indent=2)
+    md_text = format_eval_report_markdown(report)
+
+    if args.output_json:
+        out_json = Path(args.output_json)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json_text, encoding="utf-8")
+    if args.output_md:
+        out_md = Path(args.output_md)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text(md_text, encoding="utf-8")
+
+    print(md_text if args.format == "markdown" else json_text)
+    return 0 if report.passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="synapse-ctl",
-        description="SYNAPSE-CLS v5.0 Produktions-CLI (Init, Serve, Online-Backup, Migration & Obsidian-Sync)",
+        description="SYNAPSE-CLS v6.0 Produktions-CLI (Init, Serve, Backup, Migration, Bridges & Eval)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -336,15 +443,53 @@ def build_parser() -> argparse.ArgumentParser:
     _add_path_args(p_backup)
     p_backup.add_argument("--keep-last", type=int, default=14)
 
-    p_sync = sub.add_parser("sync-obsidian", help="Synchronisiert Wissensnotizen atomar in 00_Synapse_Memory/.")
+    p_sync = sub.add_parser("sync-obsidian", help="Synchronisiert Wissensnotizen atomar (optional 2-Wege-Delta) in 00_Synapse_Memory/.")
     _add_path_args(p_sync)
     p_sync.add_argument("--vault", default=None, help="Ziel-Obsidian-Vault-Pfad.")
+    p_sync.add_argument("--bidirectional", action="store_true", help="Importiert zusätzlich neue/geänderte Inbox- und synapse_sync-Notizen.")
+    p_sync.add_argument("--agent-id", default="system_admin", help="Autorisierter Agent für Audit & 2-Wege-Import.")
+    p_sync.add_argument("--tenant-id", default="default", help="Ziel-Tenant-ID.")
+    p_sync.add_argument("--project-id", default="default", help="Ziel-Projekt-ID.")
+    p_sync.add_argument("--user-id", default="default", help="Ziel-User-ID.")
+    p_sync.add_argument("--redact-pii", action="store_true", help="Maskiert E-Mail/Telefon/IBAN/Karten vor dem Import.")
+
+    p_sync_md = sub.add_parser("sync-agent-md", help="Bidirektionaler Delta-Sync für CLAUDE.md, MEMORY.md oder AGENTS.md.")
+    _add_path_args(p_sync_md)
+    p_sync_md.add_argument("--file", required=True, help="Pfad zur Ziel-Markdown-Datei (z. B. CLAUDE.md).")
+    p_sync_md.add_argument("--agent-id", default="system_admin", help="Autorisierter Agent für Governance & Scope-Isolation.")
+    p_sync_md.add_argument("--tenant-id", default="default", help="Ziel-Tenant-ID.")
+    p_sync_md.add_argument("--project-id", default="default", help="Ziel-Projekt-ID.")
+    p_sync_md.add_argument("--user-id", default="default", help="Ziel-User-ID.")
+    p_sync_md.add_argument("--direction", choices=["pull", "push", "both"], default="both", help="Sync-Richtung.")
+    p_sync_md.add_argument("--max-chars", type=int, default=3200, help="Zeichenbudget für den SYNAPSE-CLS Managed-Block.")
+    p_sync_md.add_argument("--redact-pii", action="store_true", help="Maskiert PII vor dem Import.")
 
     p_pre = sub.add_parser("pre-update-check", help="Führt WAL-Checkpoint, Backup & Integritätsprüfung vor Updates aus.")
     _add_path_args(p_pre)
 
     p_doc = sub.add_parser("doctor", help="Prüft Laufzeitpfade, Dateiberechtigungen, DB-WAL & Backups.")
     _add_path_args(p_doc)
+
+    p_mig = sub.add_parser("migrate", help="Führt Schema-Migrationen aus oder simuliert sie per --dry-run.")
+    _add_path_args(p_mig)
+    p_mig.add_argument("--dry-run", action="store_true", help="Prüft Migration auf temporärer Kopie ohne Schreibzugriff.")
+
+    p_eval = sub.add_parser("eval", help="Führt das deterministische Evaluations- & Evidence-Gating-Harness aus.")
+    p_eval.add_argument(
+        "--suite",
+        choices=["core_ablation", "bitemporal", "isolation", "all"],
+        default="all",
+        help="Auszuführende Benchmark-Suite.",
+    )
+    p_eval.add_argument("--seed", type=int, default=42, help="Deterministischer RNG-Seed.")
+    p_eval.add_argument(
+        "--format",
+        choices=["json", "markdown"],
+        default="json",
+        help="Ausgabeformat auf stdout.",
+    )
+    p_eval.add_argument("--output-json", default=None, help="Optionaler Dateipfad für den JSON-Report.")
+    p_eval.add_argument("--output-md", default=None, help="Optionaler Dateipfad für den Markdown-Report.")
 
     return parser
 
@@ -361,10 +506,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_backup(args)
     if args.command == "sync-obsidian":
         return _cmd_sync_obsidian(args)
+    if args.command == "sync-agent-md":
+        return _cmd_sync_agent_md(args)
     if args.command == "pre-update-check":
         return _cmd_pre_update_check(args)
     if args.command == "doctor":
         return _cmd_doctor(args)
+    if args.command == "migrate":
+        return _cmd_migrate(args)
+    if args.command == "eval":
+        return _cmd_eval(args)
     parser.error(f"Unbekannter Befehl: {args.command}")
     return 2
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
@@ -302,14 +303,16 @@ class SDREncoder:
         budget_k: int,
         slots_per_token: int,
         personalization: bytes,
+        tenant_salt: str = "",
     ) -> np.ndarray:
         if not tokens:
             return np.empty(0, dtype=np.uint16)
 
+        prefix = f"{tenant_salt}|" if tenant_salt else ""
         scores: dict[int, float] = {}
         for tok in tokens:
             for slot_rank in range(slots_per_token):
-                h = blake2b_u64(f"{tok}#{slot_rank}", personalization=personalization)
+                h = blake2b_u64(f"{prefix}{tok}#{slot_rank}", personalization=personalization)
                 local_bit = int(h % size)
                 tie = ((h >> 40) & 0xFFFF) * 1e-9
                 slot_score = (1.0 - 0.1 * slot_rank) + tie
@@ -318,17 +321,37 @@ class SDREncoder:
                     scores[local_bit] = slot_score
 
         if len(scores) <= budget_k:
-            chosen = sorted(offset + bit for bit in scores.keys())
+            chosen = sorted(offset + bit for bit in scores)
         else:
             ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:budget_k]
             chosen = sorted(offset + bit for bit, _ in ranked)
         return np.asarray(chosen, dtype=np.uint16)
+
+    def _permute_semantic_bits(self, bits: np.ndarray, tenant_salt: str) -> np.ndarray:
+        if not tenant_salt or bits.size == 0:
+            return bits
+        size = int(self.config.semantic_size)
+        offset = int(self.config.semantic_start)
+        h_mul = blake2b_u64(f"{tenant_salt}:mul", personalization=b"SYN_SALT")
+        h_add = blake2b_u64(f"{tenant_salt}:add", personalization=b"SYN_SALT")
+        mult = int((h_mul % max(2, size - 2)) + 1)
+        if mult % 2 == 0:
+            mult += 1
+        while math.gcd(mult, size) != 1:
+            mult = (mult + 2) % size or 1
+        shift = int(h_add % size)
+        local = bits.astype(np.int64) - offset
+        permuted = offset + ((local * mult + shift) % size)
+        out = np.asarray(permuted, dtype=np.uint16)
+        out.sort()
+        return out
 
     def encode_symbols(
         self,
         text: str | None = None,
         symbols: Sequence[str] | Mapping[str, Any] | None = None,
         triples: Sequence[SemanticTriple] | None = None,
+        tenant_salt: str = "",
     ) -> np.ndarray:
         tokens = self._extract_symbol_tokens(text=text, symbols=symbols, triples=triples)
         return self._encode_sparse_hashed_subspace(
@@ -338,12 +361,14 @@ class SDREncoder:
             budget_k=self.config.symbol_k,
             slots_per_token=self.config.symbol_slots_per_token,
             personalization=b"SYN_SYM1",
+            tenant_salt=tenant_salt,
         )
 
     def encode_semantic(
         self,
         text: str | None,
         aliases: Sequence[str] | None = None,
+        tenant_salt: str = "",
     ) -> np.ndarray:
         if (not text or not text.strip()) and not aliases:
             return np.empty(0, dtype=np.uint16)
@@ -353,11 +378,13 @@ class SDREncoder:
         auto_aliases = expand_aliases(words)
         merged_aliases = list(dict.fromkeys([*(aliases or ()), *auto_aliases]))
         if not self._has_custom_vectorizer:
-            return self.semantic_encoder.encode(text=text, aliases=merged_aliases or None)
-        alias_suffix = " ".join(al.replace(":", "_") for al in merged_aliases)
-        combined = f"{text or ''} {alias_suffix}".strip()
-        feature_vec = self.vectorizer.vectorize(combined)
-        return self.fly_hash.project(feature_vec)
+            raw_bits = self.semantic_encoder.encode(text=text, aliases=merged_aliases or None)
+        else:
+            alias_suffix = " ".join(al.replace(":", "_") for al in merged_aliases)
+            combined = f"{text or ''} {alias_suffix}".strip()
+            feature_vec = self.vectorizer.vectorize(combined)
+            raw_bits = self.fly_hash.project(feature_vec)
+        return self._permute_semantic_bits(raw_bits, tenant_salt)
 
     def _extract_context_tokens(self, context: ContextMetadata | None) -> list[str]:
         if context is None:
@@ -396,7 +423,11 @@ class SDREncoder:
 
         return tokens
 
-    def encode_context(self, context: ContextMetadata | None) -> np.ndarray:
+    def encode_context(
+        self,
+        context: ContextMetadata | None,
+        tenant_salt: str = "",
+    ) -> np.ndarray:
         tokens = self._extract_context_tokens(context)
         return self._encode_sparse_hashed_subspace(
             tokens=tokens,
@@ -405,6 +436,7 @@ class SDREncoder:
             budget_k=self.config.context_k,
             slots_per_token=self.config.context_slots_per_token,
             personalization=b"SYN_CTX1",
+            tenant_salt=tenant_salt,
         )
 
     def encode(
@@ -414,6 +446,7 @@ class SDREncoder:
         triples: Sequence[SemanticTriple] | None = None,
         context: ContextMetadata | None = None,
         aliases: Sequence[str] | None = None,
+        tenant_salt: str = "",
     ) -> SDREncodingResult:
         sym_aliases: list[str] = list(aliases or ())
         if symbols is not None and not isinstance(symbols, Mapping):
@@ -422,9 +455,13 @@ class SDREncoder:
                 if s.lower().startswith("alias:"):
                     sym_aliases.append(s)
 
-        sym_bits = self.encode_symbols(text=text, symbols=symbols, triples=triples)
-        sem_bits = self.encode_semantic(text=text, aliases=sym_aliases or None)
-        ctx_bits = self.encode_context(context=context)
+        sym_bits = self.encode_symbols(
+            text=text, symbols=symbols, triples=triples, tenant_salt=tenant_salt
+        )
+        sem_bits = self.encode_semantic(
+            text=text, aliases=sym_aliases or None, tenant_salt=tenant_salt
+        )
+        ctx_bits = self.encode_context(context=context, tenant_salt=tenant_salt)
 
         if sym_bits.size or sem_bits.size or ctx_bits.size:
             all_bits = np.concatenate([sym_bits, sem_bits, ctx_bits]).astype(np.uint16, copy=False)

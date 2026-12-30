@@ -17,6 +17,8 @@ coverage/
 *.spec
 *.egg-info/
 .pytest_cache/
+synapse_cls.zip
+dist-artifacts/
 
 # Secrets & Local Runtime Data
 .env*

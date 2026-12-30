@@ -20,8 +20,15 @@ MAX_DG_SEPARATION_ATTEMPTS = 256  # BOUND: caps deterministic blake2b probing in
 class HippocampalMemorySystem:
     """Hippocampus-Rechenkern: Gyrus Dentatus (Pattern Separation) + CA3-Attraktor-Matrix."""
 
-    def __init__(self, config: SynapseConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: SynapseConfig | None = None,
+        tenant_id: str = "default",
+        project_id: str = "default",
+    ) -> None:
         self.config = config or SynapseConfig()
+        self.tenant_id = tenant_id
+        self.project_id = project_id
         self._lock = threading.RLock()
 
         self._pair_state: dict[tuple[int, int], tuple[float, int]] = {}
@@ -51,7 +58,12 @@ class HippocampalMemorySystem:
 
     def hydrate_from_db(self, conn: sqlite3.Connection) -> int:
         weight_rows = conn.execute(
-            "SELECT bit_low, bit_high, weight_sum, ref_count, effective_weight FROM ca3_weights"
+            """
+            SELECT bit_low, bit_high, weight_sum, ref_count, effective_weight
+            FROM ca3_weights
+            WHERE tenant_id = ? AND project_id = ?
+            """,
+            (self.tenant_id, self.project_id),
         ).fetchall()
 
         ep_rows = conn.execute(
@@ -59,9 +71,13 @@ class HippocampalMemorySystem:
             SELECT h.episode_id
             FROM hippocampal_indices h
             JOIN episodic_traces e ON e.episode_id = h.episode_id
-            WHERE e.status = 'ACTIVE' AND h.ca3_attractor_seed != '[]'
+            WHERE e.status = 'ACTIVE'
+              AND e.tenant_id = ?
+              AND e.project_id = ?
+              AND h.ca3_attractor_seed != '[]'
             ORDER BY e.created_at ASC
-            """
+            """,
+            (self.tenant_id, self.project_id),
         ).fetchall()
 
         new_pair_state: dict[tuple[int, int], tuple[float, int]] = {}
@@ -170,7 +186,7 @@ class HippocampalMemorySystem:
             last_candidate: int | None = None
             for attempt in range(MAX_DG_SEPARATION_ATTEMPTS + 1):
                 digest = hashlib.blake2b(
-                    f"{salt_base}#{idx}#{attempt}".encode("utf-8"),
+                    f"{salt_base}#{idx}#{attempt}".encode(),
                     digest_size=8,
                     person=b"SYN_DG01",
                 ).digest()
@@ -199,9 +215,12 @@ class HippocampalMemorySystem:
             WHERE h.is_protected = 0
               AND h.ca3_attractor_seed != '[]'
               AND e.status = 'ACTIVE'
+              AND e.tenant_id = ?
+              AND e.project_id = ?
             ORDER BY e.consolidation_stage DESC, h.retention_score ASC, e.created_at ASC
             LIMIT 1
-            """
+            """,
+            (self.tenant_id, self.project_id),
         ).fetchone()
         if row is None:
             return
@@ -232,8 +251,8 @@ class HippocampalMemorySystem:
         if len(unique_bits) < 2:
             return
 
-        updates: list[tuple[int, int, float, int, float]] = []
-        deletes: list[tuple[int, int]] = []
+        updates: list[tuple[str, str, int, int, float, int, float]] = []
+        deletes: list[tuple[str, str, int, int]] = []
         ram_deltas: list[tuple[int, int, float, int, float]] = []
 
         with self._lock:
@@ -242,8 +261,9 @@ class HippocampalMemorySystem:
                 for j in range(i + 1, len(unique_bits)):
                     high = unique_bits[j]
                     pair = (low, high)
-                    if pair in tx.ca3_staged_pairs:
-                        cur_sum, cur_ref = tx.ca3_staged_pairs[pair]
+                    staged_key = (self.tenant_id, self.project_id, low, high)
+                    if staged_key in tx.ca3_staged_pairs:
+                        cur_sum, cur_ref = tx.ca3_staged_pairs[staged_key]
                     else:
                         cur_sum, cur_ref = self._pair_state.get(pair, (0.0, 0))
                     if cur_ref <= 0:
@@ -251,24 +271,26 @@ class HippocampalMemorySystem:
                     new_ref = cur_ref - 1
                     new_sum = max(0.0, cur_sum - weight_delta) if new_ref > 0 else 0.0
                     new_eff = self._effective_weight(new_sum, new_ref)
-                    tx.ca3_staged_pairs[pair] = (new_sum, new_ref)
+                    tx.ca3_staged_pairs[staged_key] = (new_sum, new_ref)
                     if new_ref == 0:
-                        deletes.append(pair)
+                        deletes.append(staged_key)
                     else:
-                        updates.append((low, high, new_sum, new_ref, new_eff))
+                        updates.append((self.tenant_id, self.project_id, low, high, new_sum, new_ref, new_eff))
                     ram_deltas.append((low, high, new_sum, new_ref, new_eff))
 
         if deletes:
             tx.conn.executemany(
-                "DELETE FROM ca3_weights WHERE bit_low = ? AND bit_high = ?",
+                "DELETE FROM ca3_weights WHERE tenant_id = ? AND project_id = ? AND bit_low = ? AND bit_high = ?",
                 deletes,
             )
         if updates:
             tx.conn.executemany(
                 """
-                INSERT INTO ca3_weights (bit_low, bit_high, weight_sum, ref_count, effective_weight)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(bit_low, bit_high) DO UPDATE SET
+                INSERT INTO ca3_weights (
+                    tenant_id, project_id, bit_low, bit_high, weight_sum, ref_count, effective_weight
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id, project_id, bit_low, bit_high) DO UPDATE SET
                     weight_sum = excluded.weight_sum,
                     ref_count = excluded.ref_count,
                     effective_weight = excluded.effective_weight
@@ -290,7 +312,7 @@ class HippocampalMemorySystem:
         with self._lock:
             self._evict_oldest_ca3_if_needed(tx)
 
-            upserts: list[tuple[int, int, float, int, float]] = []
+            upserts: list[tuple[str, str, int, int, float, int, float]] = []
             ram_deltas: list[tuple[int, int, float, int, float]] = []
 
             for i in range(len(unique_bits)):
@@ -298,24 +320,27 @@ class HippocampalMemorySystem:
                 for j in range(i + 1, len(unique_bits)):
                     high = unique_bits[j]
                     pair = (low, high)
-                    if pair in tx.ca3_staged_pairs:
-                        cur_sum, cur_ref = tx.ca3_staged_pairs[pair]
+                    staged_key = (self.tenant_id, self.project_id, low, high)
+                    if staged_key in tx.ca3_staged_pairs:
+                        cur_sum, cur_ref = tx.ca3_staged_pairs[staged_key]
                     else:
                         cur_sum, cur_ref = self._pair_state.get(pair, (0.0, 0))
                     new_sum = cur_sum + trust_weight
                     new_ref = cur_ref + 1
                     new_eff = self._effective_weight(new_sum, new_ref)
-                    tx.ca3_staged_pairs[pair] = (new_sum, new_ref)
-                    upserts.append((low, high, new_sum, new_ref, new_eff))
+                    tx.ca3_staged_pairs[staged_key] = (new_sum, new_ref)
+                    upserts.append((self.tenant_id, self.project_id, low, high, new_sum, new_ref, new_eff))
                     ram_deltas.append((low, high, new_sum, new_ref, new_eff))
 
         tx.ca3_staged_evictions.discard(episode_id)
         if upserts:
             tx.conn.executemany(
                 """
-                INSERT INTO ca3_weights (bit_low, bit_high, weight_sum, ref_count, effective_weight)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(bit_low, bit_high) DO UPDATE SET
+                INSERT INTO ca3_weights (
+                    tenant_id, project_id, bit_low, bit_high, weight_sum, ref_count, effective_weight
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id, project_id, bit_low, bit_high) DO UPDATE SET
                     weight_sum = excluded.weight_sum,
                     ref_count = excluded.ref_count,
                     effective_weight = excluded.effective_weight
@@ -359,11 +384,13 @@ class HippocampalMemorySystem:
     def _get_row_arrays_locked(
         self,
         bit_idx: int,
-        staged_pairs: dict[tuple[int, int], tuple[float, int]] | None = None,
+        staged_pairs: dict[tuple[str, str, int, int], tuple[float, int]] | None = None,
     ) -> tuple[np.ndarray, np.ndarray] | None:
         if staged_pairs:
             base_row = dict(self._adj[bit_idx])
-            for (low, high), (w_sum, ref) in staged_pairs.items():
+            for (tid, pid, low, high), (w_sum, ref) in staged_pairs.items():
+                if tid != self.tenant_id or pid != self.project_id:
+                    continue
                 if low == bit_idx:
                     other = high
                 elif high == bit_idx:
@@ -408,7 +435,7 @@ class HippocampalMemorySystem:
         query_bits: Sequence[int],
         target_k: int = 64,
         max_iterations: int | None = None,
-        staged_pairs_overlay: dict[tuple[int, int], tuple[float, int]] | None = None,
+        staged_pairs_overlay: dict[tuple[str, str, int, int], tuple[float, int]] | None = None,
     ) -> tuple[int, ...]:
         if not query_bits:
             return ()

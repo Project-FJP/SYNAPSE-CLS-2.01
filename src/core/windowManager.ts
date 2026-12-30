@@ -19,7 +19,7 @@ export function createDefaultWindows(viewport: ViewportBounds = DEFAULT_VIEWPORT
       id: 'main',
       kind: 'main',
       title: 'Hauptfenster · SYNAPSE-CLS Observatory',
-      subtitle: 'Übersicht, Abruf-Audit, Konsolidierung, Simulator & Kognition v5.0',
+      subtitle: 'Übersicht, Abruf-Audit, Konsolidierung, Simulator & Kognition v6.0',
       x: 12,
       y: 12,
       width: mainW,

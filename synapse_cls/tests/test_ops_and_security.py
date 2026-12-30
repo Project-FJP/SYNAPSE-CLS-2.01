@@ -205,7 +205,7 @@ def test_api_bearer_auth_and_minimal_health_and_obsidian_endpoint(
         with TestClient(app) as client:
             health = client.get("/health")
             assert health.status_code == 200
-            assert health.json() == {"status": "ok"}
+            assert health.json() == {"status": "ok", "auth_required": True}
 
             assert client.get("/api/state").status_code == 401
             assert client.post("/api/obsidian/sync").status_code == 401
@@ -227,9 +227,9 @@ def test_api_bearer_auth_and_minimal_health_and_obsidian_endpoint(
                 },
             )
             assert r_mem.status_code == 200
-            assert client.post("/sleep", headers=headers, json={"cycles": 1}).status_code == 200
+            assert client.post("/sleep", headers=headers, json={"agent_id": "system_admin", "cycles": 1}).status_code == 200
 
-            sync_res = client.post("/api/obsidian/sync", headers=headers)
+            sync_res = client.post("/api/obsidian/sync", headers=headers, json={"agent_id": "system_admin"})
             assert sync_res.status_code == 200
             assert sync_res.json()["status"] == "ok"
             assert (vault_root / "00_Synapse_Memory" / "00_Live_Briefing.md").is_file()

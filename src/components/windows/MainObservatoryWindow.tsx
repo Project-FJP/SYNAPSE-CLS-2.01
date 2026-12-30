@@ -75,7 +75,7 @@ const SUB_TABS: { id: ObservatorySubView; label: string; icon: React.ComponentTy
   { id: 'retrieval', label: 'Abruf & Audit', icon: Search },
   { id: 'consolidation', label: 'Schlaf & Bereinigung', icon: Layers },
   { id: 'simulator', label: 'Trace-Simulator', icon: Activity },
-  { id: 'cognitive', label: 'Kognition v5.0', icon: GitBranch },
+  { id: 'cognitive', label: 'Kognition v6.0', icon: GitBranch },
 ];
 
 export function MainObservatoryWindow({
@@ -250,7 +250,7 @@ export function MainObservatoryWindow({
             <div className="flex flex-col gap-0.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] font-semibold text-probable">
-                  DEMO-SANDBOX · Beispieldaten im Browser
+                  Demo / Mock-Modus (Offline) · Beispieldaten im Browser
                 </span>
                 <span className="font-mono text-[11px] text-on-surface-variant">
                   Adapter: {adapterMode.toUpperCase()} · Quickstart: {completedSteps}/4

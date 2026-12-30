@@ -139,6 +139,46 @@ test('apiClient manages in-memory Bearer token and injects Authorization header'
   }
 });
 
+test('probeBackendHealth enforces /api/auth/check when auth_required is true', async () => {
+  const server = http.createServer((req, res) => {
+    const isAuthed = req.headers.authorization === 'Bearer valid-tok';
+    if (req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          status: 'ok',
+          auth_enabled: true,
+          auth_required: !isAuthed,
+        })
+      );
+      return;
+    }
+    if (req.url === '/api/auth/check') {
+      res.writeHead(isAuthed ? 200 : 401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(isAuthed ? { authenticated: true } : { detail: 'Unauthorized' }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Invalid address');
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  try {
+    setBackendApiToken('');
+    await assert.rejects(
+      () => probeBackendHealth(baseUrl),
+      (err: unknown) => err instanceof ApiHttpError && err.status === 401
+    );
+    const okProbe = await probeBackendHealth(baseUrl, 'valid-tok');
+    assert.equal(okProbe.ok, true);
+  } finally {
+    setBackendApiToken('');
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('classifyBackendError separates auth, unreachable, and HTTP status errors', () => {
   assert.equal(classifyBackendError(new ApiHttpError(401, 'no')).errorKind, 'auth');
   assert.equal(classifyBackendError(new ApiHttpError(403, 'denied')).errorKind, 'auth');

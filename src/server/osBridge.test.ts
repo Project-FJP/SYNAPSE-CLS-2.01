@@ -269,3 +269,67 @@ test('OS Bridge preflight check returns actionable hints for missing Python or p
   });
   assert.equal(simCheck, null);
 });
+
+test('OS Bridge security guards: token auth (401), invalid settings (400), symlink & .env escape (403)', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'synapse-sec-test-'));
+  const tmpWorkspace = path.join(tmpRoot, 'workspace');
+  const tmpData = path.join(tmpRoot, 'data');
+  const tmpOutside = path.join(tmpRoot, 'outside');
+  await fs.mkdir(tmpWorkspace, { recursive: true });
+  await fs.mkdir(tmpData, { recursive: true });
+  await fs.mkdir(tmpOutside, { recursive: true });
+  await fs.writeFile(path.join(tmpWorkspace, '.env'), 'SECRET_KEY=topsecret\n', 'utf8');
+  await fs.writeFile(path.join(tmpOutside, 'leak.txt'), 'OUTSIDE_DATA\n', 'utf8');
+  await fs.symlink(tmpOutside, path.join(tmpData, 'escape-link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  const token = 'test-os-bridge-token-123';
+  const bridge = createOsBridge({
+    workspaceDir: tmpWorkspace,
+    dataDir: tmpData,
+    authToken: token,
+  });
+  const app = express();
+  app.use('/api/os', bridge.router);
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Invalid test address');
+  const baseUrl = `http://127.0.0.1:${addr.port}/api/os`;
+
+  try {
+    const noTokenRes = await fetch(`${baseUrl}/health`);
+    assert.equal(noTokenRes.status, 401);
+
+    const wrongTokenRes = await fetch(`${baseUrl}/health`, {
+      headers: { 'X-Synapse-OS-Token': 'wrong-token' },
+    });
+    assert.equal(wrongTokenRes.status, 401);
+
+    const validRes = await fetch(`${baseUrl}/health`, {
+      headers: { 'X-Synapse-OS-Token': token },
+    });
+    assert.equal(validRes.status, 200);
+
+    const badSettingsRes = await fetch(`${baseUrl}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Synapse-OS-Token': token },
+      body: JSON.stringify({ refreshIntervalMs: 10, backendUrl: 'ftp://invalid.example' }),
+    });
+    assert.equal(badSettingsRes.status, 400);
+
+    const dotEnvReadRes = await fetch(`${baseUrl}/file?scope=workspace&path=${encodeURIComponent('.env')}`, {
+      headers: { 'X-Synapse-OS-Token': token },
+    });
+    assert.equal(dotEnvReadRes.status, 403);
+
+    const symlinkReadRes = await fetch(
+      `${baseUrl}/file?scope=data&path=${encodeURIComponent('escape-link/leak.txt')}`,
+      { headers: { 'X-Synapse-OS-Token': token } }
+    );
+    assert.equal(symlinkReadRes.status, 403);
+  } finally {
+    await bridge.shutdownAll();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

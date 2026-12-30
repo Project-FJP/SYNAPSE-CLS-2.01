@@ -141,7 +141,7 @@ export function DesktopShell({
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${pythonConnected ? 'bg-verified' : 'bg-probable'}`}
               aria-hidden="true"
             />
-            {pythonConnected ? 'LIVE PYTHON-API (SQLite-WAL)' : 'DEMO-SANDBOX (Browser)'}
+            {pythonConnected ? 'LIVE PYTHON-API (SQLite-WAL)' : 'Demo / Mock-Modus (Offline)'}
           </span>
 
           <span

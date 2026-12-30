@@ -2,7 +2,7 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v5.0.0` Modular Cognitive Package, Daemon CLI & Observatory Desktop
+**Release:** `v6.0.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
@@ -10,20 +10,39 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ---
 
-## What's New in `v5.0.0`
+## What's New in `v6.0.0`
+
+* **Schema v8, Storage Protocol & Partition-LRU (`synapse_cls/storage/`, `core/scope.py`, `core/partition_manager.py`):**
+  * True write-time isolation across `(tenant_id, project_id, user_id, agent_id)` backed by `ScopeACL` checks, tenant-salted SDR hashing (empty salt for `default/default` preserving 100% v5 compatibility), `PRAGMA secure_delete = ON`, composite primary key `(tenant_id, project_id, bit_low, bit_high)` on `ca3_weights`, LRU-evicted RAM `ScopePartition` instances with cold-reload telemetry, and zero-mutation `synapse-ctl migrate --dry-run`.
+* **True Bi-Temporal Time-Travel (`core/temporal_models.py`, `core/services/retrieval.py`, `reasoning.py`):**
+  * Separates Event Time (`valid_from_iso`, `valid_to_iso`) from Write Time (`recorded_at_iso`, `superseded_at_iso`) across `/recall`, `/api/timeline`, and MCP `recall` / `query_timeline` via `as_of_event_iso`, `as_of_write_iso`, and `include_history`.
+* **Compliance Pre-Filter & Verified GDPR Unlearning (`core/sanitizer.py`, `core/services/retention.py`):**
+  * Default-ON `SecretDetectedError` blocker on writes (`block_secrets_on_write=True`) without corrupting normal dev artifacts, strictly opt-in PII redaction (`redact_pii_on_write=False`), and deterministic cascade unlearning emitting a SHA-256 `DeletionCertificate` with post-commit zero-residual verification.
+* **Closed-Loop Procedural Action-Outcome Memory (`core/procedural.py`):**
+  * Learns from execution outcomes (`record_action_outcome` / `suggest_action_policies`) using signed TD Q-value updates and surfaces `PREFERRED` / `NEUTRAL` / `AVOID` action guidance.
+* **Welle-1 Local Memory Bridges (`synapse_cls/bridges/`):**
+  * Bidirectional delta sync for `CLAUDE.md`, `MEMORY.md`, and `AGENTS.md` (`CodingAgentMarkdownBridge`, managed HTML comment markers, character budget, Secret-Guard isolation) plus 2-way delta Obsidian sync (`ObsidianDeltaBridge`: SHA-256 skip-unchanged writes, opt-in inbox & `synapse_sync: true` frontmatter import) tracked in `system_kv_state`.
+* **Deterministic Eval-Harness & Observatory v6.0 UI (`synapse_cls/eval/`, `src/components/V6ObservabilityPanels.tsx`):**
+  * Built-in `synapse-ctl eval --suite all --seed 42` + `/api/eval/latest` + `POST /api/eval/run` for Evidence-Gating, alongside new UI tabs for Bi-Temporal Time-Travel, Scopes & Partition-LRU, Bridges & Procedural Policies, and Eval Metrics.
+
+---
+
+## Architecture Foundations (v5.0 → v6.0)
 
 * **Unified Modular Package & CLI (`synapse_cls/`, Python 3.12+):**
   * Clean architecture under `synapse_cls/` with `python -m synapse_cls --mode api|mcp|selftest` and console script `synapse-cls` (`[project.scripts]` in `synapse_cls/pyproject.toml`).
-  * Also packaged in `synapse_cls.zip` for offline or standalone distribution.
-* **v5.0 Quantum-Inspired Algebra & Offline Semantic SDRs:**
-  * Semantic encoder (`core/semantic_encoder.py`) with FastEmbed ONNX backend or deterministic Char 3–5-gram + **Low-Rank MPO/SVD projection** (`low_rank_bond_dim`), mapped into **FlyHash** semantic SDR subspaces (`core/sdr.py`).
-  * **Unitary Phasor Binding** (`core/quantum_math.py`), **Online SDR MarginGuard** for calibrated confidence/novelty gating, **QUBO Sleep Replay** subset optimization, and **Continuous-Time Quantum Walk** multi-hop graph reasoning (`core/extensions.py`).
+  * Also distributable as `synapse_cls.zip` via `scripts/package_synapse_cls.py` / CI release artifacts.
+* **v6.0 Evidence-Gated Math Defaults & Offline Semantic SDRs:**
+  * Semantic encoder (`core/semantic_encoder.py`) with FastEmbed ONNX backend or deterministic Char 3–5-gram + **Low-Rank MPO/SVD projection** (`use_low_rank_projection=False` opt-in / `CANDIDATE_DEFER`), mapped into **FlyHash** semantic SDR subspaces (`core/sdr.py`).
+  * **Unitary Phasor Binding** (`use_phasor_binding=True`), **Online SDR MarginGuard** (`use_sdr_margin_guard=True`), **QUBO Sleep Replay** (`use_qubo_replay=True`), and **Continuous-Time Quantum Walk** (`use_quantum_walk_reasoning=True`) promoted to v6.0 core defaults via deterministic Evidence-Gating (`experimental/quantum_math.py`, `core/services/reasoning.py`).
 * **Two-Tier Cognitive Hybrid Architecture (RAM Compute Kernel + SQLite WAL):**
   * Sub-millisecond candidate lookup via an in-memory bit-posting `InvertedSDRIndex` paired with incremental **SQLite WAL** persistence (`SQLiteWALManager`, `WriteTransactionContext` savepoint staging, and consistent-snapshot reader pool).
 * **Background Idle-Sleep Consolidation & Soft-Delete Purging:**
-  * FastAPI `lifespan` automatically initializes `SynapseEngine` and manages `BackgroundSleepScheduler`, performing interleaved sleep replay, safe multi-phase hypothesis distillation (`core/sleep_pipeline.py`), and periodic `purge_expired_soft_deletes()` during idle windows.
+  * FastAPI `lifespan` automatically initializes `SynapseEngine` and manages `BackgroundSleepScheduler`, performing deterministic interleaved sleep replay by default (`enable_sleep_llm=False`, optional opt-in System-2 LLM extraction via `SYNAPSE_SLEEP_LLM_PROVIDER=ollama|claude`), safe hypothesis distillation (`core/sleep_pipeline.py`), and periodic `purge_expired_soft_deletes()` during idle windows.
+* **Unified REST & MCP Governance Contract:**
+  * Both FastMCP tools and mutating REST endpoints (`POST /remember`, `/reconsolidate`, `/unlearn`, `/prune`, `/sleep`, `/preset`, `/api/obsidian/sync`, `/api/quantum/config`) enforce mandatory `agent_id` checks through `GovernanceService` (`SynapseEngine`), with optional Bearer-token protection (`SYNAPSE_API_TOKEN`) for non-loopback or authenticated deployments.
 * **Observatory Desktop UI (`src/` + Express OS Bridge):**
-  * 6 interactive windows (*Main Observatory — Kognition v5.0*, *Live Dashboard*, *Sessions & Agents*, *Log & Terminal*, *Settings*, *Help & Diagnostics*) aligned directly to `synapse_cls/api/app.py`, with adapters for Standalone Desktop, Hermes Desktop, and Claude Desktop / Claude Code.
+  * 6 interactive windows (*Main Observatory — Kognition v6.0*, *Live Dashboard*, *Sessions & Agents*, *Log & Terminal*, *Settings*, *Help & Diagnostics*) aligned directly to `synapse_cls/api/app.py`, with adapters for Standalone Desktop, Hermes Desktop, and Claude Desktop / Claude Code, plus an isolated `LocalMockDataSource` fallback clearly labeled as **Demo / Mock-Modus**.
 
 ---
 
@@ -57,37 +76,44 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v5.0.0, Python >=3.12)
+├── synapse_cls/                         # Primary modular Python package (v6.0.0, Python >=3.12)
 │   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
-│   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, ops)
+│   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)
 │   │   ├── __main__.py                  # CLI entrypoint (--mode api|mcp|selftest, auth & migrations)
-│   │   ├── cli.py                       # Production CLI (`synapse-ctl`: init, serve, backup, sync-obsidian, doctor)
-│   │   ├── ops.py                       # XDG path separation, online SQLite backups, PRAGMA user_version migrations, atomic Obsidian sync
+│   │   ├── cli.py                       # Production CLI (`synapse-ctl`: init, serve, backup, migrate, sync-obsidian, sync-agent-md, eval, doctor)
+│   │   ├── ops.py                       # XDG path separation, online SQLite backups, PRAGMA user_version migrations, path allowlists
+│   │   ├── bridges/                     # Welle-1 local bridges (CodingAgentMarkdownBridge, ObsidianDeltaBridge, state manifests)
+│   │   ├── eval/                        # Deterministic evaluation harness & Evidence-Gating metrics/suites
+│   │   ├── storage/                     # Decoupled StorageRepository / WriteTransactionProtocol interfaces
 │   │   ├── config.py                    # Immutable Pydantic SynapseConfig (SDR, Quantum, CA3, WAL, Pruning)
 │   │   ├── models.py                    # TrustBucket, ConfidenceVerdict, SemanticTriple, canonical hashing
 │   │   ├── core/
-│   │   │   ├── sdr.py                   # FeatureVectorizer, FlyHash projection, SDREncoder, pack/unpack bits
-│   │   │   ├── semantic_encoder.py      # CharNGram/FastEmbed semantic vectors + Low-Rank MPO projection
-│   │   │   ├── quantum_math.py          # UnitaryPhasorSpace, OnlineMarginGuard, QUBO & Quantum Walk math
-│   │   │   ├── index.py                 # Sub-millisecond RAM InvertedSDRIndex with subspace weights
-│   │   │   ├── storage.py               # SQLiteWALManager, savepoint WriteTransactionContext, audit log
-│   │   │   ├── working_memory.py        # Capacity- and TTL-bounded active WorkingMemoryBuffer
-│   │   │   ├── hippocampus.py           # DG pattern separation & CA3 attractor pattern completion
-│   │   │   ├── semantic.py              # NeocorticalSemanticMemory (prototypes & relation graph)
-│   │   │   ├── procedural.py            # BasalGangliaProceduralMemory (TD updates & policy matching)
-│   │   │   ├── temporal_models.py       # Bi-temporal SemanticTriple, Role Presets & MemoryPresetConfig
-│   │   │   ├── fast_extractor.py        # Deterministic regex/NLP triple & symbol extraction
-│   │   │   ├── sleep_pipeline.py        # SafeMultiPhaseSleepPipeline (compression, anchors, hypotheses)
-│   │   │   ├── formatter.py             # Adaptive Markdown / YAML / JSON / TOON context serializer
-│   │   │   ├── security.py              # AgentSignatureProvider & governance guards
-│   │   │   ├── extensions.py            # Timeline queries, Multi-Hop/Quantum Walk, Conflict Resolution
-│   │   │   └── engine.py                # SynapseEngine pipeline, BackgroundSleepScheduler, unlearning
-│   │   ├── api/app.py                   # FastAPI application factory (lifespan, Bearer auth, CORS, REST endpoints)
-│   │   └── mcp/server.py                # 19 MCP tools & briefing/health/inspector resources
-│   └── tests/                           # 15 pytest suites (WAL, SDR, WM, CLS, v4/v5 quantum, API/MCP, PR1, PR2A, V4 hardening, Ops & Security)
-├── synapse_cls.zip                      # Cleanly packaged distribution archive of synapse_cls/
-├── scripts/                             # Operational scripts (install.sh, update.sh, uninstall.sh) & synapse-worker.mjs
+│   │   │   ├── sanitizer.py                 # Write-time hard secret blocker & opt-in PII redactor
+│   │   │   ├── scope.py                     # ScopeContext & ScopeACL multi-tenant access control
+│   │   │   ├── partition_manager.py         # LRU ScopePartition lifecycle & cold-reload telemetry
+│   │   │   ├── errors.py                  # Domain errors (DuplicateEpisodeError, GovernanceDeniedError, etc.)
+│   │   │   ├── sdr.py                     # FeatureVectorizer, FlyHash projection, SDREncoder, pack/unpack bits
+│   │   │   ├── semantic_encoder.py        # CharNGram/FastEmbed semantic vectors + Low-Rank MPO projection
+│   │   │   ├── index.py                   # Sub-millisecond RAM InvertedSDRIndex with subspace weights
+│   │   │   ├── storage.py                 # SQLiteWALManager, savepoint WriteTransactionContext, audit log
+│   │   │   ├── working_memory.py          # Capacity- and TTL-bounded active WorkingMemoryBuffer
+│   │   │   ├── hippocampus.py             # DG pattern separation & CA3 attractor pattern completion
+│   │   │   ├── semantic.py                # NeocorticalSemanticMemory (prototypes & O(deg) adjacency graph)
+│   │   │   ├── procedural.py              # BasalGangliaProceduralMemory (TD updates & policy matching)
+│   │   │   ├── temporal_models.py         # Bi-temporal SemanticTriple, Role Presets & MemoryPresetConfig
+│   │   │   ├── fast_extractor.py          # Deterministic regex/NLP triple & symbol extraction
+│   │   │   ├── sleep_pipeline.py          # SafeMultiPhaseSleepPipeline & opt-in create_sleep_llm_from_env
+│   │   │   ├── formatter.py               # Adaptive Markdown / YAML / JSON / TOON context serializer
+│   │   │   ├── services/                  # Focused services (governance, ingestion, retrieval, consolidation, reconsolidation, retention, reasoning)
+│   │   │   ├── extensions.py              # Facade exports for timeline queries, Multi-Hop/Quantum Walk, Conflict Resolution
+│   │   │   └── engine.py                  # SynapseEngine facade coordinating storage, index & domain services
+│   │   ├── experimental/
+│   │   │   └── quantum_math.py            # UnitaryPhasorSpace, OnlineSDRMarginGuard, QUBO & Quantum Walk math (opt-in)
+│   │   ├── api/app.py                     # FastAPI application factory (lifespan, Bearer auth, CORS, unified REST governance)
+│   │   └── mcp/server.py                # 23 MCP tools & briefing/health/inspector resources
+│   └── tests/                           # 26 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
+├── scripts/                               # Operational scripts (install.sh, update.sh, uninstall.sh, package_synapse_cls.py) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token
 ├── .stignore.example                    # Syncthing ignore template for Obsidian vault sync
 ├── .env.example                         # Environment configuration template (paths, host/port, SYNAPSE_API_TOKEN)
@@ -230,10 +256,14 @@ npm run package:python
 | `GET` / `POST` | `/preset` | Inspects or switches memory behavior presets (`synapse_cls`, `mem0_add_update`, `graphiti_bitemporal`, `letta_sleep`) |
 | `GET` / `POST` | `/api/hypotheses` / `/api/hypotheses/{id}/review` | Lists or approves/rejects sleep-distilled semantic hypotheses |
 | `GET` | `/api/briefing`, `/api/export/markdown`, `/api/formatted-export` | Exports agent briefings, Markdown knowledge dumps, or TOON/YAML/JSON/Markdown payloads |
-| `POST` | `/api/obsidian/sync` | Atomically writes briefings, overview & concept notes to `<SYNAPSE_VAULT_DIR>/00_Synapse_Memory/` |
+| `POST` | `/api/obsidian/sync` | Atomically syncs briefings, overview & concept notes (optional 2-way delta import) to `<SYNAPSE_VAULT_DIR>/00_Synapse_Memory/` |
+| `POST` / `GET` | `/api/bridges/agent-md/sync` / `/api/bridges/status` | Bidirectional delta sync for `CLAUDE.md`/`MEMORY.md`/`AGENTS.md` and persisted bridge manifest status |
+| `GET` / `PUT` | `/api/scopes/acls` & `GET /api/partitions/stats` | Inspects/upserts multi-tenant `ScopeACL` rules and RAM Partition-LRU telemetry |
+| `POST` | `/api/procedural/outcome` & `/api/procedural/suggest` | Records closed-loop action outcomes and queries `PREFERRED`/`NEUTRAL`/`AVOID` policies |
+| `GET` / `POST` | `/api/eval/latest` & `/api/eval/run` | Reads latest persisted eval report or runs the deterministic evaluation suite |
 | `POST` | `/api/shutdown` | Gracefully stops the FastAPI server (loopback requests only) |
 
-### Operations, Backups & Obsidian Network Sync (`synapse-ctl`)
+### Operations, Backups, Bridges & Eval (`synapse-ctl`)
 
 SYNAPSE-CLS separates **app code** (`~/.local/share/synapse-cls-app`), **config/secrets** (`~/.config/synapse-cls/.env`, `0700`/`0600`), and **persistent user data** (`~/.local/share/synapse-cls/{synapse.db,backups,vault}`):
 
@@ -250,7 +280,10 @@ bash scripts/uninstall.sh
 # Direct CLI commands (synapse-ctl)
 synapse-ctl init
 synapse-ctl backup --keep-last 14
-synapse-ctl sync-obsidian --vault /path/to/obsidian-vault
+synapse-ctl migrate --dry-run
+synapse-ctl sync-obsidian --vault /path/to/obsidian-vault --bidirectional
+synapse-ctl sync-agent-md --file ./CLAUDE.md --agent-id system_admin
+synapse-ctl eval --suite all --seed 42 --format markdown
 synapse-ctl pre-update-check
 synapse-ctl doctor
 ```
@@ -260,9 +293,10 @@ When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `
 ### MCP Tools & Antigravity Plugin (`synapse_cls.mcp.server`, `plugins/synapse-cls/`)
 
 * Core Memory: `remember`, `recall`, `recall_formatted`, `reconsolidate`, `unlearn_tag`
+* Procedural Learning: `record_action_outcome`, `suggest_action_policies`
 * Temporal & Reasoning: `query_timeline`, `reason_multi_hop`
 * Conflict & Governance Triage: `list_open_conflicts`, `resolve_memory_conflict`, `list_hypotheses`, `review_hypothesis`, `get_audit_log`
-* Briefing, Presets, Ops & Telemetry: `get_agent_briefing`, `export_knowledge_markdown`, `set_memory_preset`, `trigger_sleep_consolidation`, `sync_obsidian_vault`, `get_quantum_status`, `set_quantum_config`
+* Local Bridges, Briefing, Presets, Ops & Telemetry: `sync_agent_markdown`, `list_bridge_status`, `sync_obsidian_vault`, `get_agent_briefing`, `export_knowledge_markdown`, `set_memory_preset`, `trigger_sleep_consolidation`, `get_quantum_status`, `set_quantum_config`
 * Resources: `synapse://context/briefing` (`text/markdown`), `synapse://context/health` (`application/json`), `ui://synapse-cls/inspector.html` (`text/html;profile=mcp-app`)
 * Antigravity Installer: `node plugins/synapse-cls/scripts/install_plugin.mjs` (see `plugins/synapse-cls/README.md`)
 
@@ -272,9 +306,9 @@ When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `
 
 * **Python Checks & Modular Suite (`.github/workflows/ci.yml`):**
   * `python -m compileall -q synapse_cls/synapse_cls synapse_cls/tests`
-  * `ruff check --select E9,F63,F7,F82,F401 synapse_cls`
+  * `ruff check synapse_cls`
   * `pytest synapse_cls/tests -v -m "not benchmark"`
-  * Latency verification after changes to `sdr.py`, `semantic_encoder.py`, `quantum_math.py`, or `index.py`:
+  * Latency verification after changes to `sdr.py`, `semantic_encoder.py`, `experimental/quantum_math.py`, or `index.py`:
     `pytest synapse_cls/tests -v -m benchmark`
 * **Windows Executable Release (`.github/workflows/release-exe.yml`):**
   * Builds `dist/` via Vite, tests `synapse_cls/tests`, and packages `synapse-cls.exe` from `synapse_cls/synapse_cls/__main__.py` with `--add-data "dist;dist"`.

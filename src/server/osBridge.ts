@@ -1,10 +1,32 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
-import { DEFAULT_OBSERVATORY_SETTINGS } from '../core/settingsValidator.ts';
+import { DEFAULT_OBSERVATORY_SETTINGS, validateObservatorySettings } from '../core/settingsValidator.ts';
+import type { ObservatorySettings } from '../core/types.ts';
+import { isDeniedWorkspacePath, resolveConfinedPath } from './pathGuard.ts';
+import {
+  expandHomePath,
+  getProcessPreflightError,
+  getSynapseConfigDir,
+  readUserDotEnv,
+  resolvePythonRuntime,
+  resolvePythonRuntimeAsync,
+  resolveUnifiedSynapseEnv,
+  type PythonRuntimeInfo,
+} from './pythonRuntime.ts';
+
+export {
+  expandHomePath,
+  getProcessPreflightError,
+  resolvePythonRuntime,
+  resolvePythonRuntimeAsync,
+  resolveUnifiedSynapseEnv,
+  type PythonRuntimeInfo,
+};
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
 
@@ -49,6 +71,8 @@ export interface OsBridgeOptions {
   workspaceDir: string;
   dataDir: string;
   profiles?: ProcessProfileDef[];
+  authToken?: string;
+  allowNonLoopback?: boolean;
 }
 
 export interface OsBridgeHandle {
@@ -57,17 +81,28 @@ export interface OsBridgeHandle {
   getDataDir: () => string;
 }
 
-function resolveConfinedPath(baseDir: string, unsafeRelativePath: string): string {
-  const normalizedInput = (unsafeRelativePath || '').replace(/\0/g, '').trim();
-  const baseResolved = path.resolve(baseDir);
-  if (!normalizedInput || normalizedInput === '.' || normalizedInput === '/') {
-    return baseResolved;
+function isLoopbackHostname(rawHost: string): boolean {
+  const lower = rawHost.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.startsWith('[')) {
+    const endBracket = lower.indexOf(']');
+    const ipv6 = endBracket >= 0 ? lower.slice(0, endBracket + 1) : lower;
+    return ipv6 === '[::1]';
   }
-  const candidate = path.resolve(baseResolved, normalizedInput);
-  if (candidate !== baseResolved && !candidate.startsWith(baseResolved + path.sep)) {
-    throw new Error('Zugriff außerhalb des erlaubten Arbeitsverzeichnisses verweigert (Pfad-Schutz).');
+  const colonCount = (lower.match(/:/g) || []).length;
+  if (colonCount > 1) {
+    return lower === '::1';
   }
-  return candidate;
+  const hostOnly = colonCount === 1 ? lower.slice(0, lower.indexOf(':')) : lower;
+  return hostOnly === '127.0.0.1' || hostOnly === 'localhost' || hostOnly === '::1';
+}
+
+function timingSafeTokenMatch(expected: string, provided: string | undefined): boolean {
+  if (!provided) return false;
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
 async function ensureDir(dirPath: string): Promise<void> {
@@ -88,208 +123,6 @@ async function readJsonOrDefault<T>(filePath: string, fallback: T): Promise<T> {
   } catch {
     return fallback;
   }
-}
-
-export function expandHomePath(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return trimmed;
-  if (trimmed === '~') return os.homedir();
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-  return trimmed;
-}
-
-function readUserDotEnv(configDir: string): Record<string, string> {
-  const envFromFile: Record<string, string> = {};
-  const dotEnvPath = path.join(configDir, '.env');
-  try {
-    if (fsSync.existsSync(dotEnvPath)) {
-      const raw = fsSync.readFileSync(dotEnvPath, 'utf8');
-      for (const line of raw.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx <= 0) continue;
-        const key = trimmed.slice(0, eqIdx).trim();
-        const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
-        if (key.startsWith('SYNAPSE_') && val) {
-          envFromFile[key] = val;
-        }
-      }
-    }
-  } catch {
-    // ignore unreadable user .env file
-  }
-  return envFromFile;
-}
-
-function getSynapseConfigDir(): string {
-  const home = os.homedir();
-  const xdgConfig = (process.env.XDG_CONFIG_HOME || '').trim() || path.join(home, '.config');
-  const rawCfg = (process.env.SYNAPSE_CONFIG_DIR || '').trim();
-  return rawCfg ? expandHomePath(rawCfg) : path.join(xdgConfig, 'synapse-cls');
-}
-
-export function resolveUnifiedSynapseEnv(): Record<string, string> {
-  const home = os.homedir();
-  const xdgData = (process.env.XDG_DATA_HOME || '').trim() || path.join(home, '.local', 'share');
-
-  const configDir = getSynapseConfigDir();
-  const envFromFile = readUserDotEnv(configDir);
-
-  const rawDataDir = (process.env.SYNAPSE_DATA_DIR || envFromFile.SYNAPSE_DATA_DIR || '').trim();
-  const dataDir = rawDataDir ? expandHomePath(rawDataDir) : path.join(xdgData, 'synapse-cls');
-
-  const rawDbPath = (process.env.SYNAPSE_DB_PATH || envFromFile.SYNAPSE_DB_PATH || '').trim();
-  const dbPath = rawDbPath ? expandHomePath(rawDbPath) : path.join(dataDir, 'synapse.db');
-
-  const rawBackupDir = (process.env.SYNAPSE_BACKUP_DIR || envFromFile.SYNAPSE_BACKUP_DIR || '').trim();
-  const backupDir = rawBackupDir ? expandHomePath(rawBackupDir) : path.join(dataDir, 'backups');
-
-  const rawVaultDir = (process.env.SYNAPSE_VAULT_DIR || envFromFile.SYNAPSE_VAULT_DIR || '').trim();
-  const vaultDir = rawVaultDir ? expandHomePath(rawVaultDir) : path.join(dataDir, 'vault');
-
-  return {
-    SYNAPSE_CONFIG_DIR: configDir,
-    SYNAPSE_DATA_DIR: dataDir,
-    SYNAPSE_DB_PATH: dbPath,
-    SYNAPSE_BACKUP_DIR: backupDir,
-    SYNAPSE_VAULT_DIR: vaultDir,
-  };
-}
-
-export interface PythonRuntimeInfo {
-  available: boolean;
-  command: string;
-  baseArgs: string[];
-  bin: string | null;
-  version: string | null;
-  modules: {
-    synapse_cls: boolean;
-    fastapi: boolean;
-    mcp: boolean;
-  };
-}
-
-export function resolvePythonRuntime(workspaceDir?: string): PythonRuntimeInfo {
-  const configDir = getSynapseConfigDir();
-  const envFromFile = readUserDotEnv(configDir);
-  const candidates: Array<{ command: string; baseArgs: string[]; requireExists?: boolean }> = [];
-
-  const configuredBin = (process.env.SYNAPSE_PYTHON_BIN || envFromFile.SYNAPSE_PYTHON_BIN || '').trim();
-  if (configuredBin) {
-    candidates.push({ command: expandHomePath(configuredBin), baseArgs: [] });
-  }
-
-  const venvSubPath =
-    process.platform === 'win32'
-      ? path.join('.venv', 'Scripts', 'python.exe')
-      : path.join('.venv', 'bin', 'python');
-
-  if (workspaceDir) {
-    candidates.push({ command: path.join(path.resolve(workspaceDir), venvSubPath), baseArgs: [], requireExists: true });
-  }
-  candidates.push({
-    command: path.join(os.homedir(), '.local', 'share', 'synapse-cls-app', venvSubPath),
-    baseArgs: [],
-    requireExists: true,
-  });
-
-  if (process.platform === 'win32') {
-    candidates.push({ command: 'py', baseArgs: ['-3'] });
-    candidates.push({ command: 'python', baseArgs: [] });
-    candidates.push({ command: 'python3', baseArgs: [] });
-  } else {
-    candidates.push({ command: 'python3', baseArgs: [] });
-    candidates.push({ command: 'python', baseArgs: [] });
-  }
-
-  const synapsePkgRoot = workspaceDir ? path.resolve(workspaceDir, 'synapse_cls') : '';
-  const probeEnv = synapsePkgRoot
-    ? {
-        ...process.env,
-        PYTHONPATH: process.env.PYTHONPATH
-          ? `${synapsePkgRoot}${path.delimiter}${process.env.PYTHONPATH}`
-          : synapsePkgRoot,
-      }
-    : process.env;
-
-  for (const cand of candidates) {
-    if (cand.requireExists && !fsSync.existsSync(cand.command)) continue;
-    try {
-      const verRes = spawnSync(cand.command, [...cand.baseArgs, '--version'], {
-        shell: false,
-        timeout: 1500,
-        encoding: 'utf8',
-      });
-      if (verRes.status !== 0) continue;
-
-      const version = (verRes.stdout || verRes.stderr || '').trim() || null;
-      const modules = { synapse_cls: false, fastapi: false, mcp: false };
-      try {
-        const modScript =
-          'import importlib.util, json; print(json.dumps({m: importlib.util.find_spec(m) is not None for m in ("synapse_cls","fastapi","mcp")}))';
-        const modRes = spawnSync(cand.command, [...cand.baseArgs, '-c', modScript], {
-          shell: false,
-          timeout: 2000,
-          encoding: 'utf8',
-          env: probeEnv,
-        });
-        if (modRes.status === 0 && modRes.stdout) {
-          const parsed = JSON.parse(modRes.stdout.trim()) as Partial<typeof modules>;
-          modules.synapse_cls = Boolean(parsed.synapse_cls);
-          modules.fastapi = Boolean(parsed.fastapi);
-          modules.mcp = Boolean(parsed.mcp);
-        }
-      } catch {
-        // leave module flags false if probe fails
-      }
-
-      return {
-        available: true,
-        command: cand.command,
-        baseArgs: cand.baseArgs,
-        bin: cand.baseArgs.length > 0 ? `${cand.command} ${cand.baseArgs.join(' ')}` : cand.command,
-        version,
-        modules,
-      };
-    } catch {
-      // try next candidate
-    }
-  }
-
-  const fallbackBin = process.platform === 'win32' ? 'python' : 'python3';
-  return {
-    available: false,
-    command: fallbackBin,
-    baseArgs: [],
-    bin: null,
-    version: null,
-    modules: { synapse_cls: false, fastapi: false, mcp: false },
-  };
-}
-
-export function getProcessPreflightError(profileId: string, py: PythonRuntimeInfo): string | null {
-  if (profileId !== 'synapse-api-server' && profileId !== 'python-core-selftest') {
-    return null;
-  }
-  if (!py.available) {
-    return (
-      'Kein Python-Interpreter gefunden (.venv, SYNAPSE_PYTHON_BIN oder PATH). ' +
-      'Einrichten mit: python3 -m venv .venv && pip install -e "./synapse_cls[api,mcp]"'
-    );
-  }
-  const missing: string[] = [];
-  if (!py.modules.synapse_cls) missing.push('synapse_cls');
-  if (profileId === 'synapse-api-server' && !py.modules.fastapi) missing.push('fastapi');
-  if (missing.length > 0) {
-    return (
-      `Fehlende Python-Pakete für ${profileId} (${py.bin ?? py.command}): ${missing.join(', ')}. ` +
-      'Installieren mit: pip install -e "./synapse_cls[api,mcp]"'
-    );
-  }
-  return null;
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {
@@ -415,9 +248,11 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
   }
 
   const inMemoryLogs: StructuredLogEntry[] = [];
+  const startingProfiles = new Set<string>();
   let logHydrated = false;
   let isShuttingDown = false;
   let logWriteQueue: Promise<void> = Promise.resolve();
+  let logWritesSinceRotation = 0;
 
   async function hydrateLogs(): Promise<void> {
     if (logHydrated) return;
@@ -464,6 +299,17 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         try {
           await ensureDir(dataDir);
           await fs.appendFile(logsFile, `${JSON.stringify(entry)}\n`, 'utf8');
+          logWritesSinceRotation += 1;
+          if (logWritesSinceRotation >= 100) {
+            logWritesSinceRotation = 0;
+            const st = await fs.stat(logsFile).catch(() => null);
+            if (st && st.size > 256 * 1024) {
+              const rotated = inMemoryLogs.map((item) => JSON.stringify(item)).join('\n');
+              const tmpLog = `${logsFile}.${process.pid}.${Date.now()}.tmp`;
+              await fs.writeFile(tmpLog, rotated ? `${rotated}\n` : '', 'utf8');
+              await fs.rename(tmpLog, logsFile);
+            }
+          }
         } catch {
           // keep in-memory log even if disk write fails
         }
@@ -512,42 +358,50 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     if (st.child && st.status === 'running') {
       return toProcessInfo(def);
     }
-
-    if (!options.profiles && (profileId === 'synapse-api-server' || profileId === 'python-core-selftest')) {
-      const py = resolvePythonRuntime(workspaceDir);
-      const preflightError = getProcessPreflightError(profileId, py);
-      if (preflightError) {
-        st.status = 'error';
-        st.lastError = preflightError;
-        pushProcessOutput(st, `[preflight] ${preflightError}`);
-        await appendLog('ERROR', def.id, preflightError);
-        throw new Error(preflightError);
-      }
-      // Refresh resolved Python binary dynamically in case .venv was created after server start
-      def.command = py.command;
-      const tailArgs =
-        profileId === 'synapse-api-server'
-          ? def.args.slice(def.args.indexOf('-m'))
-          : ['-m', 'synapse_cls', '--mode', 'selftest'];
-      if (tailArgs.length > 0 && tailArgs[0] === '-m') {
-        def.args = [...py.baseArgs, ...tailArgs];
-      }
+    if (startingProfiles.has(profileId)) {
+      throw new Error(`Prozess ${def.name} wird bereits gestartet.`);
     }
 
-    st.lastError = null;
-    st.exitCode = null;
-    st.startedAtMs = Date.now();
-    st.startedAtIso = new Date(st.startedAtMs).toISOString();
+    startingProfiles.add(profileId);
+    try {
+      let launchCommand = def.command;
+      let launchArgs = [...def.args];
 
-    return await new Promise<ManagedProcessInfo>((resolve, reject) => {
-      let settled = false;
-      const child = spawn(def.command, def.args, {
-        cwd: workspaceDir,
-        env: def.env ? { ...process.env, ...def.env } : process.env,
-        shell: false,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+      if (!options.profiles && (profileId === 'synapse-api-server' || profileId === 'python-core-selftest')) {
+        const py = await resolvePythonRuntimeAsync(workspaceDir);
+        const preflightError = getProcessPreflightError(profileId, py);
+        if (preflightError) {
+          st.status = 'error';
+          st.lastError = preflightError;
+          pushProcessOutput(st, `[preflight] ${preflightError}`);
+          await appendLog('ERROR', def.id, preflightError);
+          throw new Error(preflightError);
+        }
+        // Compute local launch args without mutating shared profile definition
+        launchCommand = py.command;
+        const tailArgs =
+          profileId === 'synapse-api-server'
+            ? def.args.slice(def.args.indexOf('-m'))
+            : ['-m', 'synapse_cls', '--mode', 'selftest'];
+        if (tailArgs.length > 0 && tailArgs[0] === '-m') {
+          launchArgs = [...py.baseArgs, ...tailArgs];
+        }
+      }
+
+      st.lastError = null;
+      st.exitCode = null;
+      st.startedAtMs = Date.now();
+      st.startedAtIso = new Date(st.startedAtMs).toISOString();
+
+      return await new Promise<ManagedProcessInfo>((resolve, reject) => {
+        let settled = false;
+        const child = spawn(launchCommand, launchArgs, {
+          cwd: workspaceDir,
+          env: def.env ? { ...process.env, ...def.env } : process.env,
+          shell: false,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
 
       st.child = child;
       st.pid = child.pid ?? null;
@@ -627,6 +481,9 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         }
       }, 350);
     });
+    } finally {
+      startingProfiles.delete(profileId);
+    }
   }
 
   async function stopProcess(profileId: string): Promise<ManagedProcessInfo> {
@@ -756,8 +613,8 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     return { canReadDataDir, canWriteDataDir, canReadWorkspace };
   }
 
-  function probePython() {
-    const info = resolvePythonRuntime(workspaceDir);
+  async function probePython() {
+    const info = await resolvePythonRuntimeAsync(workspaceDir);
     return {
       available: info.available,
       version: info.version,
@@ -767,6 +624,36 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
   }
 
   const router = express.Router();
+  router.use((req: Request, res: Response, next) => {
+    if (options.allowNonLoopback !== true) {
+      const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : '';
+      if (hostHeader && !isLoopbackHostname(hostHeader)) {
+        res.status(403).json({ error: 'Nicht-lokaler Host-Header verweigert (OS-Bridge).' });
+        return;
+      }
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      if (originHeader) {
+        try {
+          const originHost = new URL(originHeader).hostname;
+          if (!isLoopbackHostname(originHost)) {
+            res.status(403).json({ error: 'Nicht-lokaler Origin-Header verweigert (OS-Bridge).' });
+            return;
+          }
+        } catch {
+          res.status(403).json({ error: 'Ungültiger Origin-Header verweigert (OS-Bridge).' });
+          return;
+        }
+      }
+    }
+    if (options.authToken) {
+      const provided = req.header('x-synapse-os-token');
+      if (!timingSafeTokenMatch(options.authToken, provided)) {
+        res.status(401).json({ error: 'Fehlendes oder ungültiges OS-Bridge-Token (X-Synapse-OS-Token).' });
+        return;
+      }
+    }
+    next();
+  });
   router.use(express.json({ limit: '2mb' }));
 
   router.get('/health', async (_req: Request, res: Response) => {
@@ -788,7 +675,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
 
   router.get('/system-info', async (_req: Request, res: Response) => {
     const perms = probePermissions();
-    const py = probePython();
+    const py = await probePython();
     const cpus = os.cpus();
     res.json({
       platform: os.platform(),
@@ -823,7 +710,12 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         res.status(400).json({ error: 'Ungültiges Einstellungsformat.' });
         return;
       }
-      const nextSettings = { ...DEFAULT_OBSERVATORY_SETTINGS, ...body };
+      const validation = validateObservatorySettings(body as Partial<ObservatorySettings>);
+      if (!validation.valid) {
+        res.status(400).json({ error: 'Ungültige Einstellungen.', errors: validation.errors });
+        return;
+      }
+      const nextSettings = validation.normalized;
       await atomicWriteJson(settingsFile, nextSettings);
       await appendLog('INFO', 'settings', 'Einstellungen dauerhaft auf Datenträger gespeichert.');
       res.json(nextSettings);
@@ -905,8 +797,8 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     const format = (req.body as { format?: string })?.format === 'json' ? 'json' : 'log';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `synapse-logs-${stamp}.${format}`;
-    const targetPath = resolveConfinedPath(exportsDir, fileName);
     await ensureDir(exportsDir);
+    const targetPath = await resolveConfinedPath(exportsDir, fileName, { forWrite: true });
     const content =
       format === 'json'
         ? JSON.stringify(inMemoryLogs, null, 2)
@@ -923,12 +815,19 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     const relPath = typeof req.query.path === 'string' ? req.query.path : '';
     const baseDir = scope === 'workspace' ? workspaceDir : dataDir;
     try {
+      if (scope === 'workspace' && isDeniedWorkspacePath(relPath)) {
+        res.status(403).json({ error: 'Zugriff auf sensible Workspace-Dateien verweigert.' });
+        return;
+      }
       await ensureDir(dataDir);
-      const targetDir = resolveConfinedPath(baseDir, relPath);
+      const targetDir = await resolveConfinedPath(baseDir, relPath);
       const entries = await fs.readdir(targetDir, { withFileTypes: true });
       const visible = await Promise.all(
         entries
-          .filter((e) => !e.name.startsWith('.git') && e.name !== 'node_modules')
+          .filter((e) => {
+            if (e.name.startsWith('.git') || e.name === 'node_modules') return false;
+            return scope !== 'workspace' || !isDeniedWorkspacePath(e.name);
+          })
           .slice(0, 120)
           .map(async (entry) => {
             const full = path.join(targetDir, entry.name);
@@ -967,7 +866,11 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     }
     const baseDir = scope === 'workspace' ? workspaceDir : dataDir;
     try {
-      const target = resolveConfinedPath(baseDir, relPath);
+      if (scope === 'workspace' && isDeniedWorkspacePath(relPath)) {
+        res.status(403).json({ error: 'Zugriff auf sensible Workspace-Dateien verweigert.' });
+        return;
+      }
+      const target = await resolveConfinedPath(baseDir, relPath);
       const stat = await fs.stat(target);
       if (stat.isDirectory()) {
         res.status(400).json({ error: 'Angegebener Pfad ist ein Verzeichnis.' });
@@ -992,7 +895,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
       return;
     }
     try {
-      const target = resolveConfinedPath(dataDir, relPath);
+      const target = await resolveConfinedPath(dataDir, relPath, { forWrite: true });
       await ensureDir(path.dirname(target));
       await fs.writeFile(target, content, 'utf8');
       await appendLog('INFO', 'filesystem', `Datei geschrieben: ${path.relative(dataDir, target)}`);
@@ -1084,7 +987,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
       const perms = probePermissions();
       output = `Status: ${perms.canReadDataDir && perms.canWriteDataDir ? 'OK' : 'DEGRADED'} | OS: ${os.platform()} ${os.arch()} | R/W Datenordner: ${perms.canReadDataDir}/${perms.canWriteDataDir}`;
     } else if (cmd === 'sysinfo') {
-      const py = probePython();
+      const py = await probePython();
       output = `Host: ${os.hostname()} (${os.platform()} ${os.release()}) | CPU: ${os.cpus().length} Kerne | RAM frei: ${Math.round(os.freemem() / (1024 * 1024))} / ${Math.round(os.totalmem() / (1024 * 1024))} MB | Node: ${process.version} | Python: ${py.available ? py.version : 'nicht gefunden'}`;
     } else if (cmd === 'ps') {
       output = profiles
@@ -1096,7 +999,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     } else if (cmd === 'ls') {
       try {
         await ensureDir(dataDir);
-        const dir = resolveConfinedPath(dataDir, arg1);
+        const dir = await resolveConfinedPath(dataDir, arg1);
         const list = await fs.readdir(dir, { withFileTypes: true });
         output = list.length > 0 ? list.map((e) => `${e.isDirectory() ? '[DIR]' : '[FILE]'} ${e.name}`).join('\n') : '(Verzeichnis leer)';
       } catch (err) {
@@ -1109,7 +1012,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         output = 'Verwendung: cat <dateiname-im-datenordner>';
       } else {
         try {
-          const file = resolveConfinedPath(dataDir, arg1);
+          const file = await resolveConfinedPath(dataDir, arg1);
           output = (await fs.readFile(file, 'utf8')).slice(0, 8000);
         } catch (err) {
           level = 'ERROR';
@@ -1117,7 +1020,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
         }
       }
     } else if (cmd === 'python-check') {
-      const py = probePython();
+      const py = await probePython();
       output = py.available ? `Python verfügbar: ${py.version}` : 'Python nicht installiert oder nicht im PATH.';
       if (!py.available) level = 'WARN';
     } else {
@@ -1136,7 +1039,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     const tFs = Date.now();
     try {
       await ensureDir(dataDir);
-      const probeFile = resolveConfinedPath(dataDir, `.diag-${Date.now()}.tmp`);
+      const probeFile = await resolveConfinedPath(dataDir, `.diag-${Date.now()}.tmp`, { forWrite: true });
       const token = `synapse-diag-${Math.random().toString(36).slice(2)}`;
       await fs.writeFile(probeFile, token, 'utf8');
       const readBack = await fs.readFile(probeFile, 'utf8');
@@ -1162,7 +1065,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
     // 2. Path traversal protection boundary test
     const tSec = Date.now();
     try {
-      resolveConfinedPath(dataDir, '../../etc/passwd');
+      await resolveConfinedPath(dataDir, '../../etc/passwd');
       checks.push({
         id: 'path_guard',
         name: 'Pfad-Schutz & Berechtigungsprüfung',
@@ -1211,7 +1114,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
 
     // 4. Python runtime availability probe (informational WARN if optional deps absent)
     const tPy = Date.now();
-    const py = probePython();
+    const py = await probePython();
     const modDetail = py.available && py.modules
       ? ` Module: synapse_cls=${py.modules.synapse_cls ? 'ok' : 'fehlt'}, fastapi=${py.modules.fastapi ? 'ok' : 'fehlt'}, mcp=${py.modules.mcp ? 'ok' : 'fehlt'}.`
       : '';

@@ -1,9 +1,20 @@
+from synapse_cls.bridges import (
+    BridgeStateSummary,
+    BridgeSyncResult,
+    CodingAgentMarkdownBridge,
+    MemoryBridge,
+    ObsidianDeltaBridge,
+    list_bridge_states,
+    sync_coding_agent_markdown,
+    sync_obsidian_delta,
+)
 from synapse_cls.config import QuantumMathConfig, SynapseConfig
 from synapse_cls.core.engine import (
     BackgroundSleepScheduler,
     EpisodeNotFoundError,
     GovernanceDeniedError,
     RateLimitExceededError,
+    SecretDetectedError,
     SynapseEngine,
 )
 from synapse_cls.core.extensions import (
@@ -25,6 +36,9 @@ from synapse_cls.core.temporal_models import (
     recency_weight,
 )
 from synapse_cls.models import (
+    ActionOutcomeResult,
+    ActionPolicySuggestion,
+    ActionSuggestionResult,
     AgentPolicy,
     AuditOperation,
     ConfidenceVerdict,
@@ -33,6 +47,7 @@ from synapse_cls.models import (
     ConflictResolutionState,
     ConsolidationResult,
     ContextMetadata,
+    DeletionCertificate,
     EpisodeStatus,
     IndexCandidate,
     MultiHopReasoningResult,
@@ -53,6 +68,7 @@ from synapse_cls.models import (
     UnlearnResult,
     canonical_json,
     compute_episode_content_hash,
+    verify_deletion_certificate,
 )
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
@@ -66,23 +82,32 @@ from synapse_cls.ops import (
 )
 
 __all__ = [
+    "ActionOutcomeResult",
+    "ActionPolicySuggestion",
+    "ActionSuggestionResult",
     "AgentPolicy",
     "AgentRolePreset",
     "AuditOperation",
     "BackgroundSleepScheduler",
+    "BridgeStateSummary",
+    "BridgeSyncResult",
     "CURRENT_SCHEMA_VERSION",
+    "CodingAgentMarkdownBridge",
     "ConfidenceVerdict",
     "ConflictLink",
     "ConflictResolutionResult",
     "ConflictResolutionState",
     "ConsolidationResult",
     "ContextMetadata",
+    "DeletionCertificate",
     "EpisodeNotFoundError",
     "EpisodeStatus",
     "GovernanceDeniedError",
     "IndexCandidate",
+    "MemoryBridge",
     "MemoryPresetConfig",
     "MultiHopReasoningResult",
+    "ObsidianDeltaBridge",
     "OpenConflictDetail",
     "ProceduralPolicySummary",
     "ProvenanceRecord",
@@ -97,6 +122,7 @@ __all__ = [
     "RememberResult",
     "RuntimePaths",
     "SDREncodingResult",
+    "SecretDetectedError",
     "SemanticTriple",
     "SynapseConfig",
     "SynapseEngine",
@@ -107,12 +133,14 @@ __all__ = [
     "build_agent_briefing",
     "canonical_json",
     "compute_episode_content_hash",
+    "verify_deletion_certificate",
     "count_tokens_approx",
     "create_online_backup",
     "ensure_runtime_directories",
     "export_knowledge_markdown",
     "format_memory_output",
     "is_loopback_host",
+    "list_bridge_states",
     "list_open_conflicts_detailed",
     "multi_hop_reason",
     "recall_temporal_window",
@@ -120,5 +148,7 @@ __all__ = [
     "resolve_conflict",
     "resolve_runtime_paths",
     "run_schema_migrations",
+    "sync_coding_agent_markdown",
+    "sync_obsidian_delta",
     "sync_obsidian_vault",
 ]

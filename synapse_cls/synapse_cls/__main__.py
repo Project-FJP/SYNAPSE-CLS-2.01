@@ -176,17 +176,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from synapse_cls.api.app import create_app
 
+    server_holder: dict[str, uvicorn.Server] = {}
+
     app = create_app(
         engine,
         require_auth=require_auth,
         vault_dir=vault_target,
+        shutdown_callback=lambda: setattr(server_holder["srv"], "should_exit", True)
+        if "srv" in server_holder
+        else None,
     )
     static_dir = _resolve_static_dir(args.static_dir)
     if static_dir is not None:
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
 
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port))
+    server_holder["srv"] = server
     try:
-        uvicorn.run(app, host=args.host, port=args.port)
+        server.run()
     finally:
         engine.close()
     return 0

@@ -2,7 +2,7 @@ export type TargetOS = 'macos' | 'linux' | 'windows';
 
 export type SetupTab = 'desktop' | 'claude_code' | 'antigravity' | 'github';
 
-export const RELEASE_VERSION = 'v5.0.0';
+export const RELEASE_VERSION = 'v6.0.0';
 
 export const GITHUB_TOPICS = [
   'ai-memory',
@@ -31,13 +31,13 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'pyproject',
     fileName: 'synapse_cls/pyproject.toml',
-    summaryDe: 'synapse-cls v5.0.0 (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-cls-mcp)',
+    summaryDe: 'synapse-cls v6.0.0 (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-ctl)',
     ready: true,
   },
   {
     id: 'plugin',
     fileName: 'plugins/synapse-cls/plugin.json',
-    summaryDe: 'Antigravity-Plugin-Bundle (synapse-cls-memory) mit Launcher, Rules & Skills',
+    summaryDe: 'Antigravity-Plugin-Bundle v6.0.0 (synapse-cls-memory) mit Launcher, Rules & Skills',
     ready: true,
   },
   {
@@ -49,7 +49,7 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'readme',
     fileName: 'README.md',
-    summaryDe: 'Englische GitHub-Doku für synapse_cls v5.0, FastAPI, FastMCP & Observatory UI',
+    summaryDe: 'GitHub-Doku für synapse_cls v6.0.0, FastAPI, FastMCP, Bridges, Eval & Observatory UI',
     ready: true,
   },
 ];
@@ -73,7 +73,11 @@ export const CORE_MCP_TOOLS = [
   { name: 'export_knowledge_markdown', descDe: 'Vollständigen Wissensgraph als Markdown exportieren' },
   { name: 'set_memory_preset', descDe: 'Memory-Preset zur Laufzeit wechseln' },
   { name: 'get_quantum_status', descDe: 'Semantik-Backend, Phasor & MarginGuard prüfen' },
-  { name: 'set_quantum_config', descDe: 'v5.0 Quantum-/Encoder-Flags geschützt setzen' },
+  { name: 'set_quantum_config', descDe: 'v6.0 Experimental/Encoder-Flags geschützt setzen' },
+  { name: 'record_action_outcome', descDe: 'Prozedurales Handlungs-Ergebnis (TD Q-Update) speichern' },
+  { name: 'suggest_action_policies', descDe: 'PREFERRED/NEUTRAL/AVOID Action-Empfehlungen abrufen' },
+  { name: 'sync_agent_markdown', descDe: 'CLAUDE.md / MEMORY.md / AGENTS.md bidirektional delta-syncen' },
+  { name: 'list_bridge_status', descDe: 'Persistierte Bridge-Delta-Manifeste aus system_kv_state lesen' },
 ] as const;
 
 export function getDefaultRepoPath(os: TargetOS): string {
@@ -102,7 +106,7 @@ export function normalizeRepoPath(os: TargetOS, rawPath: string): string {
 
 export function getDefaultDbPath(os: TargetOS = 'linux'): string {
   if (os === 'windows') {
-    return '%USERPROFILE%\\.local\\share\\synapse-cls\\synapse.db';
+    return 'C:\\Users\\Administrator\\.local\\share\\synapse-cls\\synapse.db';
   }
   return '~/.local/share/synapse-cls/synapse.db';
 }
@@ -115,7 +119,7 @@ export function normalizeDbPath(os: TargetOS, rawDbPath?: string): string {
   }
   if (os === 'windows') {
     const expanded = trimmed.startsWith('~/') || trimmed.startsWith('~\\')
-      ? `%USERPROFILE%\\${trimmed.slice(2)}`
+      ? `C:\\Users\\Administrator\\${trimmed.slice(2)}`
       : trimmed;
     return expanded.replace(/\//g, '\\').replace(/\\+$/, '') || fallback;
   }
@@ -184,6 +188,7 @@ export function buildClaudeDesktopConfig(
           args,
           env: {
             SYNAPSE_DB_PATH: dbPath,
+            SYNAPSE_MCP_AGENT_ID: 'claude',
           },
         },
       },
@@ -260,7 +265,7 @@ export function buildAntigravityPluginConfig(
 export function buildGitHubPushCommands(): string {
   return [
     'git add .gitignore requirements.txt LICENSE README.md package.json synapse_cls/ plugins/ src/ scripts/ .github/ docker-compose.yml .env.example .stignore.example',
-    `git commit -m "release(${RELEASE_VERSION}): modular synapse_cls v5.0 CLI, Antigravity MCP plugin & API/UI alignment"`,
+    `git commit -m "release(${RELEASE_VERSION}): local-first v6.0 architecture, bi-temporal retrieval, ACL isolation, bridges & eval harness"`,
     'git push origin main',
   ].join('\n');
 }
@@ -270,9 +275,9 @@ export function buildGitHubReleaseNotes(version: string = RELEASE_VERSION): stri
     `## SYNAPSE-CLS ${version}`,
     '',
     '### Highlights',
-    '- **SYNAPSE-CLS v5.0 Package (`synapse_cls/`):** Modular Python 3.12+ engine with SQLite-WAL, cross-process `PRAGMA data_version` RAM sync, 8,192-bit SDR FlyHash/Low-Rank semantic encoding, Unitary Phasor binding, Online MarginGuard, QUBO replay, and Quantum Walk multi-hop reasoning.',
-    '- **Unified CLI, FastAPI & FastMCP (`python -m synapse_cls` / `synapse-cls-mcp`):** Supports `--mode api`, `--mode mcp`, and `--mode selftest` with background idle-sleep consolidation, 19 documented MCP tools, 3 resources (incl. `ui://synapse-cls/inspector.html`), and structured error payloads.',
-    '- **Antigravity Plugin (`plugins/synapse-cls/`):** Ready-to-use `plugin.json`, portable `launch_mcp.mjs`, `install_plugin.mjs`, governance `rules/AGENTS.md`, and 4 workflow skills.',
-    '- **Observatory UI (`src/`):** 6-window desktop & Hermes/Claude shell synchronized directly against `synapse_cls/api/app.py` with v5.0 quantum telemetry and interactive Claude/Antigravity setup generator.',
+    '- **SYNAPSE-CLS v6.0 Local-First Core (`synapse_cls/`):** Schema v8 with `--dry-run` migration, Write-Time tenant/project/user/agent ACL isolation + LRU `PartitionManager`, true bi-temporal Event-Time vs. Write-Time retrieval, Secret-Blocker + opt-in PII redaction, and verified GDPR `DeletionCertificate` unlearning.',
+    '- **Procedural Learning & Local Bridges:** Closed-loop `ActionOutcome` TD Q-learning (`PREFERRED`/`NEUTRAL`/`AVOID`), Welle-1 Coding-Agent Markdown bridge (`CLAUDE.md`/`MEMORY.md`/`AGENTS.md`), and 2-Way Delta Obsidian vault sync.',
+    '- **Unified CLI, FastAPI & FastMCP (`python -m synapse_cls` / `synapse-ctl`):** Offline deterministic eval & evidence-gating harness (`synapse-ctl eval`), 23 documented MCP tools, 3 resources (incl. `ui://synapse-cls/inspector.html`), and unified Bearer + `agent_id` governance.',
+    '- **Observatory UI (`src/`):** 6-window Observatory v6.0 interface with Bi-Temporal Time-Travel filters, Scope-ACLs & Partition-LRU telemetry, Bridge Sync & Procedural policy views, Eval/Evidence-Gate dashboard, and labeled Demo/Mock fallback.',
   ].join('\n');
 }

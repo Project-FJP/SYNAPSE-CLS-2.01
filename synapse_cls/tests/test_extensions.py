@@ -392,11 +392,12 @@ def test_briefing_markdown_export_fastapi_and_mcp_extensions(tmp_path: Path) -> 
 
         if fastapi_available:
             from fastapi.testclient import TestClient
+
             from synapse_cls.api.app import create_app
 
             client = TestClient(create_app(engine))
             assert client.get("/preset").json()["name"] == "graphiti_bitemporal"
-            assert client.post("/preset", json={"preset_name": "synapse_cls"}).status_code == 200
+            assert client.post("/preset", json={"agent_id": "system_admin", "preset_name": "synapse_cls"}).status_code == 200
             r_tl = client.get(
                 "/api/timeline",
                 params={"start_ts": 1_699_999_000, "end_ts": 1_700_001_000, "location": "eu-central-1"},

@@ -13,13 +13,13 @@ from synapse_cls.config import QuantumMathConfig, SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason, resolve_conflict
 from synapse_cls.core.formatter import format_memory_output
-from synapse_cls.core.quantum_math import (
+from synapse_cls.core.semantic_encoder import HybridSemanticSDREncoder
+from synapse_cls.experimental.quantum_math import (
     LowRankTensorProjector,
     QuantumWalkGraphReasoner,
     UnitaryPhasorSpace,
     qubo_select_diverse_replay_batch,
 )
-from synapse_cls.core.semantic_encoder import HybridSemanticSDREncoder
 from synapse_cls.models import ContextMetadata, SemanticTriple
 
 
@@ -339,7 +339,10 @@ def test_runtime_flag_toggle_and_cache_invalidation(tmp_path: Path) -> None:
         assert st0.status_code == 200
         j0 = st0.json()
         assert j0["config"]["use_low_rank_projection"] is False
-        assert j0["phasor_active"] is False
+        assert j0["phasor_active"] is True
+        assert j0["margin_guard"]["enabled"] is True
+        assert j0["config"]["use_qubo_replay"] is True
+        assert j0["config"]["use_quantum_walk_reasoning"] is True
 
         # Unberechtigter Agent darf Quantum-Konfiguration nicht umstellen
         r_denied = client.post(

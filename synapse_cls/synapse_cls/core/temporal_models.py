@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import uuid
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
@@ -26,12 +26,104 @@ def parse_iso_ms(value: str | None) -> int | None:
     if not value:
         return None
     norm = value.strip()
-    if norm.endswith("Z"):
+    if norm.endswith(("Z", "z")):
         norm = f"{norm[:-1]}+00:00"
     parsed = dt.datetime.fromisoformat(norm)
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
     return int(parsed.timestamp() * 1000)
+
+
+def normalize_iso_utc(value: str | None) -> str | None:
+    """Validiert einen ISO-8601-Zeitstempel und normalisiert ihn auf UTC mit 'Z'-Suffix."""
+    if value is None:
+        return None
+    norm = value.strip()
+    if not norm:
+        raise ValueError("Zeitstempel darf nicht leer sein.")
+    if norm.endswith(("Z", "z")):
+        norm = f"{norm[:-1]}+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(norm)
+    except ValueError as exc:
+        raise ValueError(f"Ungültiger ISO-8601-Zeitstempel: {value!r}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def matches_bitemporal_window(
+    *,
+    valid_from_iso: str | None,
+    valid_to_iso: str | None,
+    recorded_at_iso: str | None,
+    superseded_at_iso: str | None,
+    status: str,
+    soft_deleted_at_iso: str | None,
+    expires_at_iso: str | None,
+    now_iso: str,
+    as_of_event_iso: str | None = None,
+    as_of_write_iso: str | None = None,
+    include_history: bool = False,
+    include_quarantined: bool = False,
+) -> bool:
+    """Wertet bi-temporale Event-Time- und Write-Time-Fenster deterministisch in UTC-ms aus."""
+    if status in {"hypothesis", "rejected"}:
+        return False
+    if status == "quarantined" and not include_quarantined:
+        return False
+
+    t_event = parse_iso_ms(as_of_event_iso)
+    t_write = parse_iso_ms(as_of_write_iso)
+    now_ms = parse_iso_ms(now_iso) or utc_now_ms()
+    vf = parse_iso_ms(valid_from_iso)
+    vt = parse_iso_ms(valid_to_iso)
+    rec = parse_iso_ms(recorded_at_iso)
+    sup = parse_iso_ms(superseded_at_iso)
+    soft_del = parse_iso_ms(soft_deleted_at_iso)
+    exp = parse_iso_ms(expires_at_iso)
+
+    if t_write is not None:
+        if soft_del is not None and soft_del <= t_write:
+            return False
+    elif soft_del is not None:
+        return False
+
+    ref_exp_ms = t_event if t_event is not None else (t_write if t_write is not None else now_ms)
+    if exp is not None and exp <= ref_exp_ms:
+        return False
+
+    if t_event is None and t_write is None:
+        if include_history:
+            return True
+        if status == "superseded":
+            return False
+        if vt is not None and vt <= now_ms:
+            return False
+        return vf is None or vf <= now_ms + 1000
+
+    if t_write is not None and rec is not None and rec > t_write:
+        return False
+
+    supersede_not_yet_known = t_write is not None and sup is not None and sup > t_write
+    if t_event is not None:
+        if vf is not None and vf > t_event:
+            return False
+        effective_vt = None if supersede_not_yet_known else vt
+        return effective_vt is None or effective_vt > t_event
+
+    assert t_write is not None
+    supersede_known = (sup is not None and sup <= t_write) or (
+        status == "superseded" and sup is None
+    )
+    if not include_history:
+        if supersede_known:
+            return False
+        if sup is None and vt is not None and vt <= t_write:
+            return False
+        if vf is not None and vf > t_write + 1000:
+            return False
+    return True
 
 
 def iso_after_seconds(seconds: float | int, base_iso: str | None = None) -> str:
@@ -62,7 +154,7 @@ def recency_weight(
     return max(0.05, min(1.0, decay))
 
 
-class AgentRolePreset(str, Enum):
+class AgentRolePreset(StrEnum):
     """Rollen-Presets zur Governance-Abbildung auf TrustBucket und Agent-Rechte."""
 
     UNTRUSTED_READER = "untrusted_reader"
@@ -218,9 +310,11 @@ class TemporalSemanticTriple(BaseModel):
     functional: bool = False
     negated: bool = False
     created_at_iso: str = Field(default_factory=utc_now_iso)
+    recorded_at_iso: str | None = None
     last_verified_iso: str = Field(default_factory=utc_now_iso)
     valid_from_iso: str = Field(default_factory=utc_now_iso)
     valid_to_iso: str | None = None
+    superseded_at_iso: str | None = None
     expires_at_iso: str | None = None
     soft_deleted_at_iso: str | None = None
     trust_tier: float = Field(default=0.75, ge=0.0, le=1.0)
@@ -263,8 +357,13 @@ class TemporalSemanticTriple(BaseModel):
         expires_at_iso: str | None = None,
         status: Literal["active", "superseded", "hypothesis", "quarantined", "rejected"] = "active",
         valid_from_iso: str | None = None,
+        valid_to_iso: str | None = None,
+        created_at_iso: str | None = None,
+        recorded_at_iso: str | None = None,
     ) -> TemporalSemanticTriple:
-        now_iso = utc_now_iso()
+        eff_created = created_at_iso or utc_now_iso()
+        eff_recorded = recorded_at_iso or eff_created
+        eff_valid_from = valid_from_iso or eff_created
         src = source_trace_id or (triple.source_episode_ids[0] if triple.source_episode_ids else "")
         pred_norm = triple.predicate.strip().lower()
         return cls(
@@ -274,9 +373,11 @@ class TemporalSemanticTriple(BaseModel):
             tags=tags,
             functional=is_functional_predicate(pred_norm),
             negated=pred_norm == "no_longer_uses",
-            created_at_iso=now_iso,
-            last_verified_iso=now_iso,
-            valid_from_iso=valid_from_iso or now_iso,
+            created_at_iso=eff_created,
+            recorded_at_iso=eff_recorded,
+            last_verified_iso=eff_created,
+            valid_from_iso=eff_valid_from,
+            valid_to_iso=valid_to_iso,
             expires_at_iso=expires_at_iso,
             trust_tier=float(triple.confidence if trust_tier is None else trust_tier),
             provenance=provenance,

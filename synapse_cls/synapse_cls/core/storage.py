@@ -35,11 +35,18 @@ DDL_STATEMENTS: tuple[str, ...] = (
         content_hash         TEXT NOT NULL CHECK(length(content_hash) = 64),
         created_at           INTEGER NOT NULL,
         updated_at           INTEGER NOT NULL,
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
+        user_id              TEXT NOT NULL DEFAULT 'default',
+        valid_from_iso       TEXT,
+        valid_until_iso      TEXT,
+        superseded_at_iso    TEXT,
         version              INTEGER NOT NULL DEFAULT 1,
         expires_at_iso       TEXT,
         soft_deleted_at_iso  TEXT,
         role_preset          TEXT DEFAULT 'worker',
-        phasor_angles_blob   BLOB
+        phasor_angles_blob   BLOB,
+        event_ts             INTEGER
     );
     """,
     "CREATE INDEX IF NOT EXISTS idx_ep_status ON episodic_traces(status, consolidation_stage);",
@@ -54,10 +61,15 @@ DDL_STATEMENTS: tuple[str, ...] = (
         tags_json            TEXT NOT NULL DEFAULT '[]',
         functional           INTEGER NOT NULL DEFAULT 0 CHECK(functional IN (0, 1)),
         negated              INTEGER NOT NULL DEFAULT 0 CHECK(negated IN (0, 1)),
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
+        user_id              TEXT NOT NULL DEFAULT 'default',
         created_at_iso       TEXT NOT NULL,
+        recorded_at_iso      TEXT,
         last_verified_iso    TEXT NOT NULL,
         valid_from_iso       TEXT NOT NULL,
         valid_to_iso         TEXT,
+        superseded_at_iso    TEXT,
         expires_at_iso       TEXT,
         soft_deleted_at_iso  TEXT,
         trust_tier           REAL NOT NULL DEFAULT 0.75 CHECK(trust_tier >= 0.0 AND trust_tier <= 1.0),
@@ -89,17 +101,21 @@ DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_hip_retention ON hippocampal_indices(is_protected, retention_score);",
     """
     CREATE TABLE IF NOT EXISTS ca3_weights (
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
         bit_low              INTEGER NOT NULL CHECK(bit_low >= 0 AND bit_low <= 8191),
         bit_high             INTEGER NOT NULL CHECK(bit_high >= 0 AND bit_high <= 8191 AND bit_low < bit_high),
         weight_sum           REAL NOT NULL DEFAULT 0.0,
         ref_count            INTEGER NOT NULL DEFAULT 0 CHECK(ref_count >= 0),
         effective_weight     REAL NOT NULL DEFAULT 0.0,
-        PRIMARY KEY (bit_low, bit_high)
+        PRIMARY KEY (tenant_id, project_id, bit_low, bit_high)
     ) WITHOUT ROWID;
     """,
     """
     CREATE TABLE IF NOT EXISTS semantic_nodes (
         node_id              TEXT PRIMARY KEY,
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
         label                TEXT NOT NULL,
         prototype_sdr_blob   BLOB NOT NULL CHECK(length(prototype_sdr_blob) = 1024),
         canonical_triples    TEXT NOT NULL,
@@ -108,6 +124,10 @@ DDL_STATEMENTS: tuple[str, ...] = (
         support_episode_ids  TEXT NOT NULL DEFAULT '[]',
         is_protected         INTEGER NOT NULL DEFAULT 0 CHECK(is_protected IN (0, 1)),
         retention_score      REAL NOT NULL DEFAULT 1.0 CHECK(retention_score >= 0.0),
+        valid_from_iso       TEXT,
+        valid_until_iso      TEXT,
+        recorded_at_iso      TEXT,
+        superseded_at_iso    TEXT,
         updated_at           INTEGER NOT NULL
     );
     """,
@@ -125,6 +145,8 @@ DDL_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS semantic_edges (
         edge_id              TEXT PRIMARY KEY,
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
         source_node_id       TEXT NOT NULL,
         target_node_id       TEXT NOT NULL,
         relation_type        TEXT NOT NULL,
@@ -133,6 +155,10 @@ DDL_STATEMENTS: tuple[str, ...] = (
         support_episode_ids  TEXT NOT NULL DEFAULT '[]',
         retention_score      REAL NOT NULL DEFAULT 1.0 CHECK(retention_score >= 0.0),
         is_protected         INTEGER NOT NULL DEFAULT 0 CHECK(is_protected IN (0, 1)),
+        valid_from_iso       TEXT,
+        valid_until_iso      TEXT,
+        recorded_at_iso      TEXT,
+        superseded_at_iso    TEXT,
         FOREIGN KEY (source_node_id) REFERENCES semantic_nodes(node_id) ON DELETE CASCADE,
         FOREIGN KEY (target_node_id) REFERENCES semantic_nodes(node_id) ON DELETE CASCADE
     );
@@ -166,6 +192,8 @@ DDL_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS procedural_policies (
         policy_id            TEXT PRIMARY KEY,
+        tenant_id            TEXT NOT NULL DEFAULT 'default',
+        project_id           TEXT NOT NULL DEFAULT 'default',
         trigger_sdr_blob     BLOB NOT NULL CHECK(length(trigger_sdr_blob) = 1024),
         action_plan_json     TEXT NOT NULL,
         q_value              REAL NOT NULL DEFAULT 0.0,
@@ -176,6 +204,22 @@ DDL_STATEMENTS: tuple[str, ...] = (
         updated_at           INTEGER NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS scope_acls (
+        acl_id               TEXT PRIMARY KEY,
+        tenant_id            TEXT NOT NULL,
+        project_id           TEXT NOT NULL,
+        agent_id             TEXT NOT NULL,
+        can_read             INTEGER NOT NULL DEFAULT 1 CHECK(can_read IN (0, 1)),
+        can_write            INTEGER NOT NULL DEFAULT 0 CHECK(can_write IN (0, 1)),
+        can_read_users       TEXT NOT NULL DEFAULT '["self"]',
+        can_cross_project    INTEGER NOT NULL DEFAULT 0 CHECK(can_cross_project IN (0, 1)),
+        max_trust_bucket     TEXT NOT NULL CHECK(max_trust_bucket IN ('UNVERIFIED_CHAT','VERIFIED_AGENT','SYSTEM_UI','TRUSTED_INTERNAL')),
+        updated_at           INTEGER NOT NULL,
+        UNIQUE (tenant_id, project_id, agent_id)
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_scope_acls_lookup ON scope_acls(tenant_id, project_id, agent_id);",
     """
     CREATE TABLE IF NOT EXISTS procedural_policy_provenance (
         policy_id            TEXT NOT NULL,
@@ -239,11 +283,49 @@ DEFAULT_AGENT_POLICIES: tuple[tuple[str, str, int, int, int, int, int], ...] = (
 )
 
 _EPISODIC_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("project_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("user_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("valid_from_iso", "TEXT"),
+    ("valid_until_iso", "TEXT"),
+    ("superseded_at_iso", "TEXT"),
     ("version", "INTEGER NOT NULL DEFAULT 1"),
     ("expires_at_iso", "TEXT"),
     ("soft_deleted_at_iso", "TEXT"),
     ("role_preset", "TEXT DEFAULT 'worker'"),
     ("phasor_angles_blob", "BLOB"),
+    ("event_ts", "INTEGER"),
+)
+
+_TEMPORAL_TRIPLE_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("project_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("user_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("recorded_at_iso", "TEXT"),
+    ("superseded_at_iso", "TEXT"),
+)
+
+_SEMANTIC_NODE_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("project_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("valid_from_iso", "TEXT"),
+    ("valid_until_iso", "TEXT"),
+    ("recorded_at_iso", "TEXT"),
+    ("superseded_at_iso", "TEXT"),
+)
+
+_SEMANTIC_EDGE_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("project_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("valid_from_iso", "TEXT"),
+    ("valid_until_iso", "TEXT"),
+    ("recorded_at_iso", "TEXT"),
+    ("superseded_at_iso", "TEXT"),
+)
+
+_PROCEDURAL_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("tenant_id", "TEXT NOT NULL DEFAULT 'default'"),
+    ("project_id", "TEXT NOT NULL DEFAULT 'default'"),
 )
 
 
@@ -253,7 +335,7 @@ class WriteTransactionContext:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
         self._post_commit_callbacks: list[Callable[[], None]] = []
-        self.ca3_staged_pairs: dict[tuple[int, int], tuple[float, int]] = {}
+        self.ca3_staged_pairs: dict[tuple[str, str, int, int], tuple[float, int]] = {}
         self.ca3_staged_evictions: set[str] = set()
 
     def after_commit(self, callback: Callable[[], None]) -> None:
@@ -378,15 +460,134 @@ class SQLiteWALManager:
         return True
 
     @staticmethod
-    def _migrate_schema(conn: sqlite3.Connection) -> None:
+    def _ensure_columns(
+        conn: sqlite3.Connection,
+        table_name: str,
+        columns: tuple[tuple[str, str], ...],
+    ) -> None:
         existing_cols = {
             str(row["name"])
-            for row in conn.execute("PRAGMA table_info(episodic_traces)").fetchall()
+            for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
         }
-        for col_name, col_def in _EPISODIC_MIGRATION_COLUMNS:
+        for col_name, col_def in columns:
             if col_name not in existing_cols:
-                conn.execute(f"ALTER TABLE episodic_traces ADD COLUMN {col_name} {col_def}")
+                conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
+    @staticmethod
+    def _rebuild_ca3_weights_for_scope(conn: sqlite3.Connection) -> bool:
+        """Rebuilds legacy 2-col PK ca3_weights into (tenant_id, project_id, bit_low, bit_high) WITHOUT ROWID."""
+        cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(ca3_weights)").fetchall()
+        }
+        if not cols or ("tenant_id" in cols and "project_id" in cols):
+            return False
+
+        conn.execute("DROP TABLE IF EXISTS ca3_weights_v8")
+        conn.execute(
+            """
+            CREATE TABLE ca3_weights_v8 (
+                tenant_id            TEXT NOT NULL DEFAULT 'default',
+                project_id           TEXT NOT NULL DEFAULT 'default',
+                bit_low              INTEGER NOT NULL CHECK(bit_low >= 0 AND bit_low <= 8191),
+                bit_high             INTEGER NOT NULL CHECK(bit_high >= 0 AND bit_high <= 8191 AND bit_low < bit_high),
+                weight_sum           REAL NOT NULL DEFAULT 0.0,
+                ref_count            INTEGER NOT NULL DEFAULT 0 CHECK(ref_count >= 0),
+                effective_weight     REAL NOT NULL DEFAULT 0.0,
+                PRIMARY KEY (tenant_id, project_id, bit_low, bit_high)
+            ) WITHOUT ROWID
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO ca3_weights_v8 (
+                tenant_id, project_id, bit_low, bit_high, weight_sum, ref_count, effective_weight
+            )
+            SELECT
+                'default', 'default', bit_low, bit_high, weight_sum, ref_count, effective_weight
+            FROM ca3_weights
+            """
+        )
+        conn.execute("DROP TABLE ca3_weights")
+        conn.execute("ALTER TABLE ca3_weights_v8 RENAME TO ca3_weights")
+        return True
+
+    @staticmethod
+    def _migrate_schema(conn: sqlite3.Connection) -> None:
         SQLiteWALManager._rebuild_temporal_triples_for_rejected_status(conn)
+        SQLiteWALManager._ensure_columns(conn, "episodic_traces", _EPISODIC_MIGRATION_COLUMNS)
+        SQLiteWALManager._ensure_columns(conn, "temporal_triples", _TEMPORAL_TRIPLE_MIGRATION_COLUMNS)
+        SQLiteWALManager._ensure_columns(conn, "semantic_nodes", _SEMANTIC_NODE_MIGRATION_COLUMNS)
+        SQLiteWALManager._ensure_columns(conn, "semantic_edges", _SEMANTIC_EDGE_MIGRATION_COLUMNS)
+        SQLiteWALManager._ensure_columns(conn, "procedural_policies", _PROCEDURAL_MIGRATION_COLUMNS)
+
+        conn.execute(
+            """
+            UPDATE episodic_traces
+            SET event_ts = COALESCE(
+                CAST(json_extract(context_meta_json, '$.timestamp') AS INTEGER),
+                created_at
+            )
+            WHERE event_ts IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE episodic_traces
+            SET valid_from_iso = strftime('%Y-%m-%dT%H:%M:%SZ', COALESCE(event_ts, created_at), 'unixepoch')
+            WHERE valid_from_iso IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE temporal_triples
+            SET recorded_at_iso = created_at_iso
+            WHERE recorded_at_iso IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE temporal_triples
+            SET superseded_at_iso = COALESCE(valid_to_iso, last_verified_iso)
+            WHERE status = 'superseded' AND superseded_at_iso IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE semantic_nodes
+            SET recorded_at_iso = strftime('%Y-%m-%dT%H:%M:%SZ', updated_at, 'unixepoch')
+            WHERE recorded_at_iso IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE semantic_nodes
+            SET valid_from_iso = recorded_at_iso
+            WHERE valid_from_iso IS NULL AND recorded_at_iso IS NOT NULL
+            """
+        )
+
+        SQLiteWALManager._rebuild_ca3_weights_for_scope(conn)
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ep_event_ts ON episodic_traces(event_ts);")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ep_scope_status ON episodic_traces(tenant_id, project_id, status, created_at DESC);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tt_scope_status ON temporal_triples(tenant_id, project_id, status, valid_from_iso);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sem_node_scope ON semantic_nodes(tenant_id, project_id, label);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sem_edge_scope ON semantic_edges(tenant_id, project_id, source_node_id);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proc_scope ON procedural_policies(tenant_id, project_id, q_value DESC);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_scope_acls_lookup ON scope_acls(tenant_id, project_id, agent_id);"
+        )
 
     def initialize(self) -> None:
         with self._write_lock:
@@ -412,6 +613,27 @@ class SQLiteWALManager:
                     """,
                     [(*row, now) for row in DEFAULT_AGENT_POLICIES],
                 )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO scope_acls (
+                        acl_id, tenant_id, project_id, agent_id,
+                        can_read, can_write, can_read_users, can_cross_project,
+                        max_trust_bucket, updated_at
+                    )
+                    SELECT
+                        'acl_default_' || agent_id,
+                        'default',
+                        'default',
+                        agent_id,
+                        1,
+                        can_write,
+                        '["*"]',
+                        0,
+                        max_trust_bucket,
+                        updated_at
+                    FROM agent_policies
+                    """
+                )
                 conn.execute("COMMIT")
             except BaseException:
                 if conn.in_transaction:
@@ -433,6 +655,7 @@ class SQLiteWALManager:
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA temp_store = MEMORY")
         if is_writer:
+            conn.execute("PRAGMA secure_delete = ON")
             mode_row = conn.execute("PRAGMA journal_mode = WAL").fetchone()
             if mode_row is None or str(mode_row[0]).lower() != "wal":
                 raise RuntimeError(f"Konnte WAL-Modus nicht aktivieren, erhalten: {mode_row}")
@@ -547,6 +770,32 @@ class SQLiteWALManager:
             row = self._writer_conn.execute(f"PRAGMA wal_checkpoint({mode_upper})").fetchone()
             assert row is not None
             return int(row[0]), int(row[1]), int(row[2])
+
+    def checkpoint_before_migration(self, mode: str = "TRUNCATE") -> tuple[int, int, int]:
+        """Führt vor einer Schema-Migration/Sicherung einen WAL-Checkpoint durch (auch vor initialize())."""
+        allowed = {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}
+        mode_upper = mode.upper()
+        if mode_upper not in allowed:
+            raise ValueError(f"Ungültiger Checkpoint-Modus: {mode!r}")
+        with self._write_lock:
+            if self._writer_conn is not None and not self._closed:
+                row = self._writer_conn.execute(f"PRAGMA wal_checkpoint({mode_upper})").fetchone()
+                assert row is not None
+                return int(row[0]), int(row[1]), int(row[2])
+            if not self.db_path.is_file() or self.db_path.stat().st_size == 0:
+                return (0, 0, 0)
+            conn = sqlite3.connect(
+                str(self.db_path),
+                timeout=self.config.busy_timeout_ms / 1000.0,
+                isolation_level=None,
+            )
+            try:
+                conn.execute(f"PRAGMA busy_timeout = {self.config.busy_timeout_ms}")
+                row = conn.execute(f"PRAGMA wal_checkpoint({mode_upper})").fetchone()
+                assert row is not None
+                return int(row[0]), int(row[1]), int(row[2])
+            finally:
+                conn.close()
 
     @staticmethod
     def append_audit_log(

@@ -5,17 +5,25 @@ import json
 import os
 import signal
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from synapse_cls.bridges import (
+    BridgeDirection,
+    BridgeStateSummary,
+    BridgeSyncResult,
+    list_bridge_states,
+    sync_coding_agent_markdown,
+)
 from synapse_cls.core.engine import (
+    DuplicateEpisodeError,
     EpisodeNotFoundError,
     GovernanceDeniedError,
     RateLimitExceededError,
@@ -30,12 +38,17 @@ from synapse_cls.core.extensions import (
     resolve_conflict,
 )
 from synapse_cls.core.formatter import format_memory_output
+from synapse_cls.core.scope import ScopeACL, ScopeContext
+from synapse_cls.core.sleep_pipeline import create_sleep_llm_from_env
 from synapse_cls.core.temporal_models import (
     AgentRolePreset,
     MemoryPresetConfig,
     TemporalSemanticTriple,
 )
+from synapse_cls.eval.runner import run_eval_suite
 from synapse_cls.models import (
+    ActionOutcomeResult,
+    ActionSuggestionResult,
     AgentPolicy,
     AuditOperation,
     ConflictLink,
@@ -54,12 +67,28 @@ from synapse_cls.models import (
     TemporalEventRecord,
     TrustBucket,
     UnlearnResult,
+    canonical_json,
 )
-from synapse_cls.ops import sync_obsidian_vault
+from synapse_cls.ops import (
+    CURRENT_SCHEMA_VERSION,
+    resolve_allowed_bridge_dirs,
+    resolve_allowed_vault_dirs,
+    sync_obsidian_vault,
+)
+
+_DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
 
 
 class RememberRequest(BaseModel):
     agent_id: str
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
     text: str | None = None
     symbols: list[str] | dict[str, Any] | None = None
     triples: list[SemanticTriple] | None = None
@@ -73,6 +102,9 @@ class RememberRequest(BaseModel):
     auto_extract: bool = True
     ttl_seconds: float | None = Field(default=None, gt=0.0)
     role_preset: AgentRolePreset | str | None = None
+    valid_from_iso: str | None = None
+    valid_to_iso: str | None = None
+    redact_pii: bool | None = None
 
 
 class RecallRequest(BaseModel):
@@ -84,6 +116,12 @@ class RecallRequest(BaseModel):
     include_history: bool = False
     output_format: Literal["auto", "markdown", "yaml", "json", "toon"] | None = None
     format_purpose: str = "rules_or_briefing"
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+    agent_id: str | None = None
+    as_of_event_iso: str | None = None
+    as_of_write_iso: str | None = None
 
 
 class ReconsolidateRequest(BaseModel):
@@ -100,22 +138,27 @@ class UnlearnRequest(BaseModel):
     agent_id: str
     tag: str = Field(min_length=1)
     checkpoint_wal: bool = True
+    tenant_id: str = "default"
+    project_id: str = "default"
 
 
 class SleepRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
     batch_size: int = Field(default=50, ge=1, le=1000)
     consolidation_step: float = Field(default=0.5, gt=0.0, le=1.0)
     cycles: int = Field(default=1, ge=1, le=20)
+    tenant_id: str = "default"
+    project_id: str = "default"
 
 
 class PruneRequest(BaseModel):
-    agent_id: str = "system_admin"
+    agent_id: str = Field(min_length=1)
     retention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     compress_only: bool = False
 
 
 class AgentPolicyUpdateRequest(BaseModel):
-    admin_agent_id: str = "system_admin"
+    admin_agent_id: str = Field(min_length=1)
     max_trust_bucket: TrustBucket | None = None
     can_write: bool | None = None
     can_reconsolidate: bool | None = None
@@ -132,23 +175,27 @@ class MultiHopReasonRequest(BaseModel):
     max_paths: int = Field(default=10, ge=1, le=50)
     use_quantum_walk: bool | None = None
     evolution_time: float = Field(default=1.5, gt=0.0, le=50.0)
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+    agent_id: str | None = None
 
 
 class QuantumConfigUpdateRequest(BaseModel):
-    agent_id: str = "system_admin"
+    agent_id: str = Field(min_length=1)
     semantic_backend: Literal["auto", "onnx", "ngram"] | None = None
     semantic_model_name: str | None = None
     semantic_local_files_only: bool | None = None
     use_low_rank_projection: bool | None = None
     low_rank_bond_dim: int | None = Field(default=None, ge=4, le=128)
     use_phasor_binding: bool | None = None
-    phasor_dim: int | None = Field(default=None, ge=64, le=4096)
+    phasor_dim: int | None = Field(default=None, ge=8, le=8192)
     use_qubo_replay: bool | None = None
     qubo_redundancy_weight: float | None = Field(default=None, ge=0.0, le=2.0)
     use_quantum_walk_reasoning: bool | None = None
     quantum_walk_max_subgraph: int | None = Field(default=None, ge=8, le=128)
     use_sdr_margin_guard: bool | None = None
-    margin_guard_threshold: float | None = None
+    margin_guard_threshold: float | None = Field(default=None, ge=-10.0, le=10.0)
     hash_algorithm: Literal["sha256", "sha3_256", "blake2b"] | None = None
 
 
@@ -164,6 +211,7 @@ class ConflictResolveRequest(BaseModel):
 
 
 class PresetUpdateRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
     preset_name: Literal["synapse_cls", "mem0_add_update", "graphiti_bitemporal", "letta_sleep"]
     auto_supersede_functional: bool | None = None
     keep_invalidated_history: bool | None = None
@@ -184,6 +232,75 @@ class PolicySelectRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     goal: str = ""
     top_k: int = Field(default=1, ge=1, le=20)
+
+
+class ScopeACLUpdateRequest(BaseModel):
+    admin_agent_id: str = Field(min_length=1)
+    tenant_id: str = Field(min_length=1)
+    project_id: str = Field(default="default", min_length=1)
+    target_agent_id: str = Field(min_length=1)
+    can_read: bool = True
+    can_write: bool = False
+    can_read_users: list[str] = Field(default_factory=lambda: ["self"])
+    can_cross_project: bool = False
+    max_trust_bucket: TrustBucket | None = None
+
+
+class ObsidianSyncRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
+    vault_dir: str | None = None
+    bidirectional: bool = False
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+    redact_pii: bool | None = None
+
+
+class AgentMarkdownSyncRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
+    file_path: str = Field(min_length=1)
+    direction: BridgeDirection = "both"
+    max_chars: int = Field(default=3200, ge=256, le=32000)
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+    redact_pii: bool | None = None
+    tags: list[str] | None = None
+
+
+class ActionOutcomeRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
+    condition_text: str | None = None
+    condition_symbols: list[str] | dict[str, Any] | None = None
+    context: ContextMetadata | None = None
+    action_name: str = Field(min_length=1)
+    succeeded: bool
+    tool_name: str | None = None
+    parameters: dict[str, Any] | None = None
+    outcome_summary: str | None = None
+    reward: float | None = Field(default=None, ge=-1.0, le=1.0)
+    source_episode_id: str | None = None
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+
+
+class ActionSuggestRequest(BaseModel):
+    condition_text: str | None = None
+    condition_symbols: list[str] | dict[str, Any] | None = None
+    context: ContextMetadata | None = None
+    min_overlap: int = Field(default=3, ge=1, le=32)
+    top_k: int = Field(default=5, ge=1, le=20)
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
+    agent_id: str | None = None
+
+
+class EvalRunRequest(BaseModel):
+    agent_id: str = Field(min_length=1)
+    suite: Literal["core_ablation", "bitemporal", "isolation", "all"] = "bitemporal"
+    seed: int = Field(default=42, ge=0, le=1_000_000)
 
 
 def _build_quantum_status_payload(engine: SynapseEngine) -> dict[str, Any]:
@@ -219,12 +336,31 @@ def _extract_bearer_token(auth_header: str | None) -> str | None:
     return token or None
 
 
+def _parse_cors_origins() -> list[str]:
+    raw = os.environ.get("SYNAPSE_CORS_ORIGINS", "").strip()
+    if not raw:
+        return list(_DEFAULT_CORS_ORIGINS)
+    origins = [item.strip() for item in raw.split(",") if item.strip()]
+    return origins or list(_DEFAULT_CORS_ORIGINS)
+
+
+def get_synced_engine(request: Request) -> SynapseEngine:
+    eng: SynapseEngine = request.app.state.synapse_engine
+    eng.ensure_ready()
+    return eng
+
+
+SyncedEngine = Annotated[SynapseEngine, Depends(get_synced_engine)]
+
+
 def create_app(
     engine: SynapseEngine,
     *,
     api_token: str | None = None,
     require_auth: bool = False,
     vault_dir: Path | str | None = None,
+    workspace_dir: Path | str | None = None,
+    shutdown_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -238,26 +374,27 @@ def create_app(
         if vault_dir is not None
         else (Path(env_vault).expanduser().resolve() if env_vault else None)
     )
+    env_workspace = os.environ.get("SYNAPSE_WORKSPACE_DIR", "").strip()
+    configured_workspace: Path | None = (
+        Path(workspace_dir).expanduser().resolve()
+        if workspace_dir is not None
+        else (Path(env_workspace).expanduser().resolve() if env_workspace else None)
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        if not engine._initialized:
-            engine.initialize(hydrate=True)
+        engine.ensure_ready()
         engine.start_sleep_scheduler(poll_interval_seconds=1.0)
         try:
             yield
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="5.0.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version="6.0.0", lifespan=lifespan)
+    app.state.synapse_engine = engine
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-        ],
+        allow_origins=_parse_cors_origins(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -286,7 +423,7 @@ def create_app(
             return await call_next(request)
 
     @app.get("/health")
-    def health(request: Request) -> dict[str, Any]:
+    def health(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
         if auth_enabled:
             provided = _extract_bearer_token(request.headers.get("authorization"))
             is_authed = (
@@ -298,121 +435,76 @@ def create_app(
                 )
             )
             if not is_authed:
-                return {"status": "ok"}
+                return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "5.0.0",
+            "version": "6.0.0",
             "auth_enabled": auth_enabled,
-            "preset": engine.config.preset.name,
-            "semantic_backend": engine.encoder.semantic_encoder.backend_name,
-            "sleep_scheduler_running": bool(
-                engine._sleep_scheduler is not None and engine._sleep_scheduler.is_running
-            ),
-            "indexed_entries": len(engine.index),
-            "working_memory_slots": len(engine.working_memory),
-            "ca3_active_episodes": engine.hippocampus.active_episode_count(),
-            "ca3_pairs": engine.hippocampus.ca3_pair_count(),
-            "semantic_nodes": len(engine.semantic_memory.list_nodes()),
-            "procedural_policies": len(engine.procedural_memory),
+            "auth_required": auth_enabled,
+            "preset": synced_engine.config.preset.name,
+            "semantic_backend": synced_engine.encoder.semantic_encoder.backend_name,
+            "sleep_scheduler_running": synced_engine.is_sleep_scheduler_running,
+            "indexed_entries": len(synced_engine.index),
+            "working_memory_slots": len(synced_engine.working_memory),
+            "ca3_active_episodes": synced_engine.hippocampus.active_episode_count(),
+            "ca3_pairs": synced_engine.hippocampus.ca3_pair_count(),
+            "semantic_nodes": len(synced_engine.semantic_memory.list_nodes()),
+            "procedural_policies": len(synced_engine.procedural_memory),
+        }
+
+    @app.get("/api/auth/check")
+    def api_auth_check() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "auth_enabled": auth_enabled,
+            "authenticated": True,
         }
 
     @app.get("/api/state")
-    def api_state() -> dict[str, Any]:
-        open_conflicts = engine.list_conflicts(state=ConflictResolutionState.OPEN, limit=500)
-        scheduler = engine._sleep_scheduler
-        scheduler_running = bool(scheduler is not None and scheduler.is_running)
-        next_sleep_in_sec: int | None = None
-        if scheduler_running:
-            next_sleep_in_sec = int(engine.config.preset.sleep_idle_seconds)
+    def api_state(synced_engine: SyncedEngine) -> dict[str, Any]:
+        open_conflicts = synced_engine.list_conflicts(
+            state=ConflictResolutionState.OPEN, limit=500
+        )
+        scheduler_running = synced_engine.is_sleep_scheduler_running
+        next_sleep_in_sec = (
+            int(synced_engine.config.preset.sleep_idle_seconds) if scheduler_running else None
+        )
         return {
-            "semantic_backend": engine.encoder.semantic_encoder.backend_name,
-            "hms_trace_count": engine.hippocampus.active_episode_count(),
-            "ca3_pair_refcount_size": engine.hippocampus.ca3_pair_count(),
-            "nsm_node_count": len(engine.semantic_memory.list_nodes()),
-            "nsm_edge_count": len(engine.semantic_memory.list_edges()),
-            "bgpm_policy_count": len(engine.procedural_memory),
-            "wm_slot_count": len(engine.working_memory),
+            "semantic_backend": synced_engine.encoder.semantic_encoder.backend_name,
+            "hms_trace_count": synced_engine.hippocampus.active_episode_count(),
+            "ca3_pair_refcount_size": synced_engine.hippocampus.ca3_pair_count(),
+            "nsm_node_count": len(synced_engine.semantic_memory.list_nodes()),
+            "nsm_edge_count": len(synced_engine.semantic_memory.list_edges()),
+            "bgpm_policy_count": len(synced_engine.procedural_memory),
+            "wm_slot_count": len(synced_engine.working_memory),
             "conflict_trace_count": len(open_conflicts),
-            "indexed_entries": len(engine.index),
-            "preset": engine.config.preset.name,
+            "indexed_entries": len(synced_engine.index),
+            "preset": synced_engine.config.preset.name,
             "sleep_scheduler_running": scheduler_running,
             "next_sleep_in_sec": next_sleep_in_sec,
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "active_partition_count": synced_engine.partitions.get_stats()["active_partition_count"],
+            "bridge_count": len(list_bridge_states(synced_engine)),
         }
 
     @app.get("/api/episodes/recent")
-    def api_recent_episodes(limit: int = Query(default=20, ge=1, le=200)) -> dict[str, Any]:
-        if not engine._initialized:
-            engine.initialize(hydrate=True)
-        now_iso = engine._now_iso()
-        open_conflicts = engine.list_conflicts(state=ConflictResolutionState.OPEN, limit=500)
-        open_conflict_map: dict[str, list[str]] = {}
-        for c in open_conflicts:
-            open_conflict_map.setdefault(c.new_episode_id, []).append(c.conflict_id)
-            open_conflict_map.setdefault(c.existing_target_id, []).append(c.conflict_id)
-        open_conflict_targets = {c.new_episode_id for c in open_conflicts}
-        episodes: list[dict[str, Any]] = []
-        with engine.storage.read_connection(consistent_snapshot=True) as rconn:
-            rows = rconn.execute(
-                """
-                SELECT e.episode_id, e.agent_id, e.created_at, e.trust_bucket, e.status,
-                       e.raw_summary_ref, e.canonical_triples, e.tags_json,
-                       COALESCE(h.replay_priority, 0.5) AS replay_priority, e.consolidation_stage
-                FROM episodic_traces e
-                LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
-                WHERE e.soft_deleted_at_iso IS NULL
-                  AND (e.expires_at_iso IS NULL OR e.expires_at_iso > ?)
-                ORDER BY e.created_at DESC
-                LIMIT ?
-                """,
-                (now_iso, limit),
-            ).fetchall()
-            for r in rows:
-                ep_id = str(r["episode_id"])
-                ep_status = str(r["status"])
-                if ep_status in ("QUARANTINED", "CORRUPTED"):
-                    ver_status = "QUARANTINED"
-                elif ep_id in open_conflict_targets:
-                    ver_status = "CONFLICTING"
-                else:
-                    tb = TrustBucket(str(r["trust_bucket"]))
-                    ver_status = "VERIFIED" if tb.rank >= TrustBucket.VERIFIED_AGENT.rank else "UNVERIFIED"
-                triples_raw = json.loads(r["canonical_triples"]) if r["canonical_triples"] else []
-                tags_raw = json.loads(r["tags_json"]) if r["tags_json"] else []
-                created_sec = int(r["created_at"])
-                episodes.append(
-                    {
-                        "trace_id": ep_id,
-                        "created_at_ms": created_sec * 1000 if created_sec < 10_000_000_000 else created_sec,
-                        "source_origin": str(r["agent_id"]),
-                        "verification_status": ver_status,
-                        "source_trust_tier": TrustBucket(str(r["trust_bucket"])).default_ca3_weight,
-                        "summary": str(r["raw_summary_ref"] or ""),
-                        "triples": [
-                            {
-                                "subject": str(t.get("subject", "")),
-                                "predicate": str(t.get("predicate", "")),
-                                "object": str(t.get("object", "")),
-                                "source_trace_id": ep_id,
-                            }
-                            for t in triples_raw
-                            if isinstance(t, dict)
-                        ],
-                        "tags": [str(tag) for tag in tags_raw],
-                        "conflict_links": open_conflict_map.get(ep_id, []),
-                        "salience": float(r["replay_priority"]),
-                        "consolidated": float(r["consolidation_stage"]) > 0.0,
-                    }
-                )
-        return {"episodes": episodes}
+    def api_recent_episodes(
+        synced_engine: SyncedEngine,
+        limit: int = Query(default=20, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return {"episodes": synced_engine.list_recent_episodes(limit=limit)}
 
     @app.post("/api/policy/select")
-    def api_select_policy(req: PolicySelectRequest) -> dict[str, Any]:
+    def api_select_policy(
+        req: PolicySelectRequest,
+        synced_engine: SyncedEngine,
+    ) -> dict[str, Any]:
         cues = [*req.context_cues, *req.tags]
         query_text = req.goal.strip() or (" ".join(cues) if cues else None)
         if not query_text and not cues:
             return {"policy": None}
-        sdr = engine.encoder.encode(text=query_text, symbols=cues or None)
-        matches = engine.procedural_memory.match_policies(
+        sdr = synced_engine.encoder.encode(text=query_text, symbols=cues or None)
+        matches = synced_engine.procedural_memory.match_policies(
             sdr.active_bits,
             min_overlap=1,
             top_k=req.top_k,
@@ -435,9 +527,15 @@ def create_app(
         }
 
     @app.post("/remember", response_model=RememberResult)
-    def remember(req: RememberRequest) -> RememberResult:
+    def remember(req: RememberRequest, synced_engine: SyncedEngine) -> RememberResult:
         try:
-            return engine.encode_episode(
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return synced_engine.encode_episode(
                 agent_id=req.agent_id,
                 text=req.text,
                 symbols=req.symbols,
@@ -452,31 +550,54 @@ def create_app(
                 auto_extract=req.auto_extract,
                 ttl_seconds=req.ttl_seconds,
                 role_preset=req.role_preset,
+                scope=scope,
+                valid_from_iso=req.valid_from_iso,
+                valid_to_iso=req.valid_to_iso,
+                redact_pii=req.redact_pii,
             )
         except RateLimitExceededError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except DuplicateEpisodeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/recall", response_model=RecallResult)
-    def recall(req: RecallRequest) -> RecallResult:
-        return engine.retrieve_and_reconstruct(
-            query_text=req.query_text,
-            symbols=req.symbols,
-            triples=req.triples,
-            context=req.context,
-            top_k=req.top_k,
-            include_history=req.include_history,
-            output_format=req.output_format,
-            format_purpose=req.format_purpose,
-        )
+    def recall(req: RecallRequest, synced_engine: SyncedEngine) -> RecallResult:
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return synced_engine.retrieve_and_reconstruct(
+                query_text=req.query_text,
+                symbols=req.symbols,
+                triples=req.triples,
+                context=req.context,
+                top_k=req.top_k,
+                include_history=req.include_history,
+                output_format=req.output_format,
+                format_purpose=req.format_purpose,
+                scope=scope,
+                as_of_event_iso=req.as_of_event_iso,
+                as_of_write_iso=req.as_of_write_iso,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/reconsolidate", response_model=ReconsolidateResult)
-    def reconsolidate(req: ReconsolidateRequest) -> ReconsolidateResult:
+    def reconsolidate(
+        req: ReconsolidateRequest,
+        synced_engine: SyncedEngine,
+    ) -> ReconsolidateResult:
         try:
-            return engine.reconsolidate(
+            return synced_engine.reconsolidate(
                 agent_id=req.agent_id,
                 target_episode_id=req.target_episode_id,
                 new_triples=req.new_triples,
@@ -489,36 +610,94 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/unlearn", response_model=UnlearnResult)
-    def unlearn(req: UnlearnRequest) -> UnlearnResult:
+    def unlearn(req: UnlearnRequest, synced_engine: SyncedEngine) -> UnlearnResult:
         try:
-            res = engine.unlearn_tag(
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                agent_id=req.agent_id,
+            )
+            res = synced_engine.unlearn_tag(
                 agent_id=req.agent_id,
                 tag=req.tag,
                 checkpoint_wal=req.checkpoint_wal,
+                scope=scope,
             )
             if configured_vault is not None:
-                sync_obsidian_vault(engine, configured_vault)
+                sync_obsidian_vault(synced_engine, configured_vault)
             return res
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/sleep", response_model=ConsolidationResult)
-    def sleep(req: SleepRequest) -> ConsolidationResult:
-        res = engine.consolidate_and_replay(
-            batch_size=req.batch_size,
-            consolidation_step=req.consolidation_step,
-            cycles=req.cycles,
-        )
-        if configured_vault is not None:
-            sync_obsidian_vault(engine, configured_vault)
-        return res
+    def sleep(req: SleepRequest, synced_engine: SyncedEngine) -> ConsolidationResult:
+        try:
+            synced_engine.require_writer_agent(req.agent_id, "SLEEP")
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                agent_id=req.agent_id,
+            )
+            sleep_llm = create_sleep_llm_from_env(synced_engine.config)
+            res = synced_engine.consolidate_and_replay(
+                batch_size=req.batch_size,
+                consolidation_step=req.consolidation_step,
+                cycles=req.cycles,
+                sleep_llm=sleep_llm,
+                scope=scope,
+            )
+            if configured_vault is not None:
+                sync_obsidian_vault(synced_engine, configured_vault)
+            return res
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/scopes/acls", response_model=list[ScopeACL])
+    def list_scopes_acls(
+        synced_engine: SyncedEngine,
+        tenant_id: str | None = Query(default=None),
+        project_id: str | None = Query(default=None),
+    ) -> list[ScopeACL]:
+        return synced_engine.list_scope_acls(tenant_id=tenant_id, project_id=project_id)
+
+    @app.put("/api/scopes/acls", response_model=ScopeACL)
+    def upsert_scope_acl(
+        req: ScopeACLUpdateRequest,
+        synced_engine: SyncedEngine,
+    ) -> ScopeACL:
+        try:
+            return synced_engine.set_scope_acl(
+                admin_agent_id=req.admin_agent_id,
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                target_agent_id=req.target_agent_id,
+                can_read=req.can_read,
+                can_write=req.can_write,
+                can_read_users=tuple(req.can_read_users),
+                can_cross_project=req.can_cross_project,
+                max_trust_bucket=req.max_trust_bucket,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/partitions/stats")
+    def partition_stats(synced_engine: SyncedEngine) -> dict[str, Any]:
+        return synced_engine.partitions.get_stats()
 
     @app.post("/prune", response_model=PruningResult)
-    def prune(req: PruneRequest) -> PruningResult:
+    def prune(req: PruneRequest, synced_engine: SyncedEngine) -> PruningResult:
         try:
-            return engine.execute_pruning_cycle(
+            return synced_engine.execute_pruning_cycle(
                 agent_id=req.agent_id,
                 retention_threshold=req.retention_threshold,
                 compress_only=req.compress_only,
@@ -528,37 +707,101 @@ def create_app(
 
     @app.get("/conflicts", response_model=list[ConflictLink])
     def conflicts(
+        synced_engine: SyncedEngine,
         state: Annotated[ConflictResolutionState | None, Query()] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> list[ConflictLink]:
-        return engine.list_conflicts(state=state, limit=limit)
+        return synced_engine.list_conflicts(state=state, limit=limit)
 
     @app.get("/audit")
     def audit(
+        synced_engine: SyncedEngine,
         operation: Annotated[AuditOperation | None, Query()] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> list[dict[str, Any]]:
-        return engine.list_audit_log(limit=limit, operation=operation)
+        return synced_engine.list_audit_log(limit=limit, operation=operation)
 
     @app.get("/policies/procedural", response_model=list[ProceduralPolicySummary])
-    def procedural_policies() -> list[ProceduralPolicySummary]:
-        return [p.to_summary() for p in engine.procedural_memory.list_policies()]
+    def procedural_policies(synced_engine: SyncedEngine) -> list[ProceduralPolicySummary]:
+        return [p.to_summary() for p in synced_engine.procedural_memory.list_policies()]
+
+    @app.post("/api/procedural/outcome", response_model=ActionOutcomeResult)
+    def record_action_outcome_endpoint(
+        req: ActionOutcomeRequest,
+        synced_engine: SyncedEngine,
+    ) -> ActionOutcomeResult:
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return synced_engine.record_action_outcome(
+                req.agent_id,
+                condition_text=req.condition_text,
+                condition_symbols=req.condition_symbols,
+                context=req.context,
+                action_name=req.action_name,
+                succeeded=req.succeeded,
+                tool_name=req.tool_name,
+                parameters=req.parameters,
+                outcome_summary=req.outcome_summary,
+                reward=req.reward,
+                source_episode_id=req.source_episode_id,
+                scope=scope,
+            )
+        except EpisodeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/procedural/suggest", response_model=ActionSuggestionResult)
+    def suggest_action_policies_endpoint(
+        req: ActionSuggestRequest,
+        synced_engine: SyncedEngine,
+    ) -> ActionSuggestionResult:
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return synced_engine.suggest_action_policies(
+                condition_text=req.condition_text,
+                condition_symbols=req.condition_symbols,
+                context=req.context,
+                min_overlap=req.min_overlap,
+                top_k=req.top_k,
+                scope=scope,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/agents", response_model=list[AgentPolicy])
-    def list_agents() -> list[AgentPolicy]:
-        return engine.list_agent_policies()
+    def list_agents(synced_engine: SyncedEngine) -> list[AgentPolicy]:
+        return synced_engine.list_agent_policies()
 
     @app.get("/agents/{agent_id}/policy", response_model=AgentPolicy)
-    def get_policy(agent_id: str) -> AgentPolicy:
-        pol = engine.get_agent_policy(agent_id)
+    def get_policy(agent_id: str, synced_engine: SyncedEngine) -> AgentPolicy:
+        pol = synced_engine.get_agent_policy(agent_id)
         if pol is None:
             raise HTTPException(status_code=404, detail=f"Agent {agent_id!r} nicht gefunden.")
         return pol
 
     @app.put("/agents/{agent_id}/policy", response_model=AgentPolicy)
-    def put_policy(agent_id: str, req: AgentPolicyUpdateRequest) -> AgentPolicy:
+    def put_policy(
+        agent_id: str,
+        req: AgentPolicyUpdateRequest,
+        synced_engine: SyncedEngine,
+    ) -> AgentPolicy:
         try:
-            return engine.update_agent_policy(
+            return synced_engine.update_agent_policy(
                 admin_agent_id=req.admin_agent_id,
                 target_agent_id=agent_id,
                 max_trust_bucket=req.max_trust_bucket,
@@ -572,78 +815,114 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     # ------------------------------------------------------------------
-    # v4.0 Kognitive Erweiterungen & Adaptiver Formatter
+    # v4.0 / v5.0 Kognitive Erweiterungen & Adaptiver Formatter
     # ------------------------------------------------------------------
 
     @app.get("/api/timeline", response_model=list[TemporalEventRecord])
     def timeline(
+        synced_engine: SyncedEngine,
         start_ts: int = Query(...),
         end_ts: int = Query(...),
         location: str | None = Query(default=None),
         include_quarantined: bool = Query(default=False),
         limit: int = Query(default=25, ge=1, le=250),
+        as_of_event_iso: str | None = Query(default=None),
+        as_of_write_iso: str | None = Query(default=None),
+        include_history: bool = Query(default=False),
+        tenant_id: str = Query(default="default"),
+        project_id: str = Query(default="default"),
+        user_id: str = Query(default="default"),
+        agent_id: str | None = Query(default=None),
     ) -> list[TemporalEventRecord]:
-        return recall_temporal_window(
-            engine,
-            start_ts=start_ts,
-            end_ts=end_ts,
-            location=location,
-            include_quarantined=include_quarantined,
-            limit=limit,
-        )
-
-    @app.post("/api/reason", response_model=MultiHopReasoningResult)
-    def reason(req: MultiHopReasonRequest) -> MultiHopReasoningResult:
-        return multi_hop_reason(
-            engine,
-            query_text=req.query_text,
-            symbols=req.symbols,
-            max_hops=req.max_hops,
-            min_edge_weight=req.min_edge_weight,
-            max_paths=req.max_paths,
-            use_quantum_walk=req.use_quantum_walk,
-            evolution_time=req.evolution_time,
-        )
-
-    @app.get("/api/quantum/status")
-    def get_quantum_status() -> dict[str, Any]:
-        return _build_quantum_status_payload(engine)
-
-    @app.post("/api/quantum/config")
-    def update_quantum_config(req: QuantumConfigUpdateRequest) -> dict[str, Any]:
-        policy = engine.get_agent_policy(req.agent_id)
-        if (
-            policy is None
-            or policy.is_quarantined
-            or policy.max_trust_bucket.rank < TrustBucket.SYSTEM_UI.rank
-        ):
-            engine._log_governance_denial(
-                req.agent_id,
-                "QUANTUM_CONFIG_UPDATE",
-                "INSUFFICIENT_PRIVILEGES",
-            )
-            raise HTTPException(
-                status_code=403,
-                detail=f"{req.agent_id!r} besitzt keine Berechtigung zur Änderung der Quantum-Konfiguration.",
-            )
-        updates = req.model_dump(exclude={"agent_id"}, exclude_none=True)
         try:
-            engine.set_quantum_config(updates)
+            scope = ScopeContext(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                user_id=user_id,
+                agent_id=agent_id,
+            )
+            return recall_temporal_window(
+                synced_engine,
+                start_ts=start_ts,
+                end_ts=end_ts,
+                location=location,
+                include_quarantined=include_quarantined,
+                limit=limit,
+                scope=scope,
+                as_of_event_iso=as_of_event_iso,
+                as_of_write_iso=as_of_write_iso,
+                include_history=include_history,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return _build_quantum_status_payload(engine)
+
+    @app.post("/api/reason", response_model=MultiHopReasoningResult)
+    def reason(
+        req: MultiHopReasonRequest,
+        synced_engine: SyncedEngine,
+    ) -> MultiHopReasoningResult:
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return multi_hop_reason(
+                synced_engine,
+                query_text=req.query_text,
+                symbols=req.symbols,
+                max_hops=req.max_hops,
+                min_edge_weight=req.min_edge_weight,
+                max_paths=req.max_paths,
+                use_quantum_walk=req.use_quantum_walk,
+                evolution_time=req.evolution_time,
+                scope=scope,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/quantum/status")
+    def get_quantum_status(synced_engine: SyncedEngine) -> dict[str, Any]:
+        return _build_quantum_status_payload(synced_engine)
+
+    @app.post("/api/quantum/config")
+    def update_quantum_config(
+        req: QuantumConfigUpdateRequest,
+        synced_engine: SyncedEngine,
+    ) -> dict[str, Any]:
+        try:
+            synced_engine.require_privileged_agent(req.agent_id, "QUANTUM_CONFIG_UPDATE")
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        updates = req.model_dump(exclude={"agent_id"}, exclude_none=True)
+        try:
+            if updates:
+                synced_engine.set_quantum_config(updates)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _build_quantum_status_payload(synced_engine)
 
     @app.get("/api/conflicts/detailed", response_model=list[OpenConflictDetail])
     def conflicts_detailed(
+        synced_engine: SyncedEngine,
         limit: int = Query(default=50, ge=1, le=500),
     ) -> list[OpenConflictDetail]:
-        return list_open_conflicts_detailed(engine, limit=limit)
+        return list_open_conflicts_detailed(synced_engine, limit=limit)
 
     @app.post("/api/conflicts/resolve", response_model=ConflictResolutionResult)
-    def resolve_memory_conflict(req: ConflictResolveRequest) -> ConflictResolutionResult:
+    def resolve_memory_conflict(
+        req: ConflictResolveRequest,
+        synced_engine: SyncedEngine,
+    ) -> ConflictResolutionResult:
         try:
             return resolve_conflict(
-                engine,
+                synced_engine,
                 agent_id=req.agent_id,
                 conflict_id=req.conflict_id,
                 decision=req.decision,
@@ -657,12 +936,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/briefing", response_class=PlainTextResponse)
-    def briefing(max_chars: int = Query(default=2400, ge=64, le=32000)) -> PlainTextResponse:
-        return PlainTextResponse(build_agent_briefing(engine, max_chars=max_chars))
+    def briefing(
+        synced_engine: SyncedEngine,
+        max_chars: int = Query(default=2400, ge=64, le=32000),
+    ) -> PlainTextResponse:
+        return PlainTextResponse(build_agent_briefing(synced_engine, max_chars=max_chars))
 
     @app.get("/api/export/markdown")
-    def export_markdown() -> Response:
-        md = export_knowledge_markdown(engine)
+    def export_markdown(synced_engine: SyncedEngine) -> Response:
+        md = export_knowledge_markdown(synced_engine)
         return Response(
             content=md,
             media_type="text/markdown; charset=utf-8",
@@ -670,13 +952,17 @@ def create_app(
         )
 
     @app.get("/preset", response_model=MemoryPresetConfig)
-    def get_preset() -> MemoryPresetConfig:
-        return engine.config.preset
+    def get_preset(synced_engine: SyncedEngine) -> MemoryPresetConfig:
+        return synced_engine.config.preset
 
     @app.post("/preset", response_model=MemoryPresetConfig)
-    def set_preset(req: PresetUpdateRequest) -> MemoryPresetConfig:
+    def set_preset(
+        req: PresetUpdateRequest,
+        synced_engine: SyncedEngine,
+    ) -> MemoryPresetConfig:
         try:
-            return engine.set_memory_preset(
+            synced_engine.require_privileged_agent(req.agent_id, "MEMORY_PRESET_UPDATE")
+            return synced_engine.set_memory_preset(
                 req.preset_name,
                 auto_supersede_functional=req.auto_supersede_functional,
                 keep_invalidated_history=req.keep_invalidated_history,
@@ -686,20 +972,27 @@ def create_app(
                 soft_delete_grace_hours=req.soft_delete_grace_hours,
                 output_format=req.output_format,
             )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/hypotheses", response_model=list[TemporalSemanticTriple])
     def list_hypotheses(
+        synced_engine: SyncedEngine,
         status: str | None = Query(default="hypothesis"),
         limit: int = Query(default=100, ge=1, le=500),
     ) -> list[TemporalSemanticTriple]:
-        return engine.list_hypotheses(status=status, limit=limit)
+        return synced_engine.list_hypotheses(status=status, limit=limit)
 
     @app.post("/api/hypotheses/{triple_id}/review", response_model=TemporalSemanticTriple)
-    def review_hypothesis(triple_id: str, req: HypothesisReviewRequest) -> TemporalSemanticTriple:
+    def review_hypothesis(
+        triple_id: str,
+        req: HypothesisReviewRequest,
+        synced_engine: SyncedEngine,
+    ) -> TemporalSemanticTriple:
         try:
-            return engine.approve_hypothesis(
+            return synced_engine.approve_hypothesis(
                 agent_id=req.agent_id,
                 triple_id=triple_id,
                 approve=req.approve,
@@ -711,72 +1004,158 @@ def create_app(
 
     @app.get("/api/formatted-export")
     def formatted_export(
+        synced_engine: SyncedEngine,
         format: Literal["auto", "markdown", "yaml", "json", "toon"] = Query(default="auto"),
         purpose: str = Query(default="rules_or_briefing"),
         limit: int = Query(default=100, ge=1, le=500),
     ) -> dict[str, Any]:
-        if not engine._initialized:
-            engine.initialize(hydrate=True)
-        now_iso = engine._now_iso()
-        triples: list[TemporalSemanticTriple] = []
-        with engine.storage.read_connection(consistent_snapshot=True) as rconn:
-            rows = rconn.execute(
-                """
-                SELECT triple_id, subject, predicate, object, tags_json, functional, negated,
-                       created_at_iso, last_verified_iso, valid_from_iso, valid_to_iso,
-                       expires_at_iso, soft_deleted_at_iso, trust_tier, provenance,
-                       source_episode_id, superseded_by_id, status
-                FROM temporal_triples
-                WHERE status = 'active'
-                  AND soft_deleted_at_iso IS NULL
-                  AND (expires_at_iso IS NULL OR expires_at_iso > ?)
-                ORDER BY valid_from_iso DESC
-                LIMIT ?
-                """,
-                (now_iso, limit),
-            ).fetchall()
-            for r in rows:
-                triples.append(
-                    TemporalSemanticTriple(
-                        triple_id=str(r["triple_id"]),
-                        subject=str(r["subject"]),
-                        predicate=str(r["predicate"]),
-                        obj=str(r["object"]),
-                        tags=tuple(str(x) for x in json.loads(r["tags_json"])),
-                        functional=bool(r["functional"]),
-                        negated=bool(r["negated"]),
-                        created_at_iso=str(r["created_at_iso"]),
-                        last_verified_iso=str(r["last_verified_iso"]),
-                        valid_from_iso=str(r["valid_from_iso"]),
-                        valid_to_iso=r["valid_to_iso"],
-                        expires_at_iso=r["expires_at_iso"],
-                        soft_deleted_at_iso=r["soft_deleted_at_iso"],
-                        trust_tier=float(r["trust_tier"]),
-                        provenance=str(r["provenance"]),
-                        source_trace_id=str(r["source_episode_id"]),
-                        superseded_by_id=r["superseded_by_id"],
-                        status=str(r["status"]),  # type: ignore[arg-type]
-                    )
-                )
+        triples = synced_engine.list_active_temporal_triples(limit=limit)
         if not triples:
             fallback: list[SemanticTriple] = []
-            for node in engine.semantic_memory.list_nodes():
+            for node in synced_engine.semantic_memory.list_nodes():
                 fallback.extend(node.canonical_triples)
             return format_memory_output(fallback[:limit], mode=format, purpose=purpose)
         return format_memory_output(triples, mode=format, purpose=purpose)
 
     @app.post("/api/obsidian/sync")
-    def obsidian_sync() -> dict[str, Any]:
-        if configured_vault is None:
+    def obsidian_sync(
+        req: ObsidianSyncRequest,
+        synced_engine: SyncedEngine,
+    ) -> dict[str, Any]:
+        try:
+            synced_engine.require_writer_agent(req.agent_id, "SYNC_OBSIDIAN_VAULT")
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        if configured_vault is None and not (req.vault_dir and req.vault_dir.strip()):
             raise HTTPException(
                 status_code=400,
                 detail="Kein Obsidian-Vault konfiguriert (SYNAPSE_VAULT_DIR setzen).",
             )
-        summary = sync_obsidian_vault(engine, configured_vault)
+        allowed_roots = resolve_allowed_vault_dirs(configured_vault)
+        target: Path | str = (
+            req.vault_dir.strip()
+            if req.vault_dir and req.vault_dir.strip()
+            else (configured_vault if configured_vault is not None else allowed_roots[0])
+        )
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            summary = sync_obsidian_vault(
+                synced_engine,
+                target,
+                allowed_roots=allowed_roots,
+                bidirectional=req.bidirectional,
+                agent_id=req.agent_id,
+                scope=scope,
+                redact_pii=req.redact_pii,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"status": "ok", **summary}
 
+    @app.post("/api/bridges/agent-md/sync", response_model=BridgeSyncResult)
+    def bridge_agent_md_sync(
+        req: AgentMarkdownSyncRequest,
+        synced_engine: SyncedEngine,
+    ) -> BridgeSyncResult:
+        allowed_roots = resolve_allowed_bridge_dirs(configured_workspace)
+        try:
+            scope = ScopeContext(
+                tenant_id=req.tenant_id,
+                project_id=req.project_id,
+                user_id=req.user_id,
+                agent_id=req.agent_id,
+            )
+            return sync_coding_agent_markdown(
+                synced_engine,
+                req.file_path,
+                agent_id=req.agent_id,
+                direction=req.direction,
+                max_chars=req.max_chars,
+                scope=scope,
+                allowed_roots=allowed_roots,
+                redact_pii=req.redact_pii,
+                tags=req.tags,
+            )
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/bridges/status", response_model=list[BridgeStateSummary])
+    def bridge_status(
+        synced_engine: SyncedEngine,
+        bridge_name: str | None = Query(default=None),
+        tenant_id: str | None = Query(default=None),
+        project_id: str | None = Query(default=None),
+    ) -> list[BridgeStateSummary]:
+        return list_bridge_states(
+            synced_engine,
+            bridge_name=bridge_name,
+            tenant_id=tenant_id,
+            project_id=project_id,
+        )
+
+    @app.get("/api/eval/latest")
+    def eval_latest(synced_engine: SyncedEngine) -> dict[str, Any]:
+        with synced_engine.storage.read_connection(consistent_snapshot=False) as rconn:
+            row = rconn.execute(
+                "SELECT value_json, updated_at FROM system_kv_state WHERE key = 'eval_latest_report'"
+            ).fetchone()
+        if row is None:
+            return {"available": False, "updated_at": None, "report": None}
+        try:
+            parsed = json.loads(str(row["value_json"]))
+        except (TypeError, ValueError):
+            parsed = None
+        if not isinstance(parsed, dict):
+            return {"available": False, "updated_at": None, "report": None}
+        return {
+            "available": True,
+            "updated_at": int(row["updated_at"]),
+            "report": parsed,
+        }
+
+    @app.post("/api/eval/run")
+    def eval_run(
+        req: EvalRunRequest,
+        synced_engine: SyncedEngine,
+    ) -> dict[str, Any]:
+        try:
+            synced_engine.require_writer_agent(req.agent_id, "EVAL_RUN")
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+        report = run_eval_suite(suite=req.suite, seed=req.seed)
+        report_dict = report.model_dump(mode="json")
+        now_ts = int(synced_engine.now_ts())
+        payload_json = canonical_json(report_dict)
+        with synced_engine.storage.write_transaction() as tx:
+            tx.conn.execute(
+                """
+                INSERT INTO system_kv_state (key, value_json, updated_at)
+                VALUES ('eval_latest_report', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_json = excluded.value_json,
+                    updated_at = excluded.updated_at
+                """,
+                (payload_json, now_ts),
+            )
+        return {
+            "available": True,
+            "updated_at": now_ts,
+            "report": report_dict,
+        }
+
     @app.post("/api/shutdown")
-    def api_shutdown(request: Request) -> dict[str, Any]:
+    def api_shutdown(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
         client_host = request.client.host if request.client else ""
         if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
             raise HTTPException(
@@ -784,13 +1163,18 @@ def create_app(
                 detail="Graceful Shutdown ist nur über Loopback (localhost) zulässig.",
             )
 
-        def _trigger_sigterm() -> None:
+        def _trigger_graceful_exit() -> None:
             try:
-                engine.stop_sleep_scheduler()
+                synced_engine.stop_sleep_scheduler()
             finally:
-                os.kill(os.getpid(), signal.SIGTERM)
+                if shutdown_callback is not None:
+                    shutdown_callback()
+                elif os.name == "nt":
+                    os.kill(os.getpid(), signal.SIGINT)
+                else:
+                    os.kill(os.getpid(), signal.SIGTERM)
 
-        timer = threading.Timer(0.15, _trigger_sigterm)
+        timer = threading.Timer(0.15, _trigger_graceful_exit)
         timer.daemon = True
         timer.start()
         return {"status": "shutting_down"}

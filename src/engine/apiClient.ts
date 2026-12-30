@@ -138,6 +138,7 @@ export async function probeBackendHealth(
   latencyMs: number;
   semanticBackend?: string;
   authEnabled?: boolean;
+  authRequired?: boolean;
   sleepSchedulerRunning?: boolean;
 }> {
   const t0 = performance.now();
@@ -150,14 +151,24 @@ export async function probeBackendHealth(
   const data = (await res.json().catch(() => ({}))) as {
     semantic_backend?: string;
     auth_enabled?: boolean;
+    auth_required?: boolean;
     sleep_scheduler_running?: boolean;
   };
+  if (data.auth_required === true) {
+    await requestBackend(
+      apiBase,
+      '/api/auth/check',
+      { headers: buildAuthHeaders(undefined, tokenOverride) },
+      timeoutMs
+    );
+  }
   const latencyMs = Math.max(1, Math.round(performance.now() - t0));
   return {
     ok: true,
     latencyMs,
     semanticBackend: data.semantic_backend,
     authEnabled: data.auth_enabled,
+    authRequired: data.auth_required,
     sleepSchedulerRunning: data.sleep_scheduler_running,
   };
 }

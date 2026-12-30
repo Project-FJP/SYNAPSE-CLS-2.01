@@ -5,42 +5,59 @@ import {
   Clock,
   Download,
   FileText,
+  Gauge,
   GitBranch,
+  Lock,
   RefreshCw,
   Scale,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   UploadCloud,
+  Workflow,
   XCircle,
 } from 'lucide-react';
 import {
   getBackendJson,
   getBackendText,
   postBackendJson,
+  putBackendJson,
   type BackendConnectionStatus,
 } from '../engine/apiClient';
 import type { SynapseObservatoryState } from '../engine/synapseEngine';
 import type {
   AuditLogEntryRecord,
+  BridgeDirection,
+  BridgeStateSummaryRecord,
+  BridgeSyncResultRecord,
   ConflictResolutionDecision,
   ConflictResolutionResult,
+  EvalLatestResponse,
+  EvalSuiteName,
   FormattedMemoryExport,
   MemoryPresetConfig,
   MemoryPresetName,
   MultiHopReasoningResult,
   OpenConflictDetail,
   OutputFormatMode,
+  PartitionStatsRecord,
+  ProceduralPolicySummaryRecord,
   QuantumStatusPayload,
+  ScopeACLRecord,
   TemporalEventRecord,
   TemporalSemanticTripleRecord,
   TrustBucketName,
 } from '../types/synapse';
 import {
+  buildLocalBridgeStatuses,
   buildLocalBriefingText,
+  buildLocalEvalReport,
   buildLocalHypotheses,
   buildLocalMarkdownExport,
   buildLocalOpenConflicts,
+  buildLocalPartitionStats,
+  buildLocalProceduralPolicies,
+  buildLocalScopeAcls,
   buildLocalTimelineEvents,
   DEFAULT_LOCAL_QUANTUM_STATUS,
   formatTriplesLocally,
@@ -49,8 +66,21 @@ import {
 } from '../utils/cognitiveSeed';
 import { downloadBlob } from '../utils/download';
 import { TermHint } from './TermHint';
+import {
+  BridgesProceduralPanel,
+  EvalMetricsPanel,
+  ScopesPartitionsPanel,
+} from './V6ObservabilityPanels';
 
-type CognitiveTab = 'timeline' | 'reason' | 'conflicts' | 'hypotheses' | 'audit';
+type CognitiveTab =
+  | 'timeline'
+  | 'reason'
+  | 'conflicts'
+  | 'hypotheses'
+  | 'scopes'
+  | 'bridges'
+  | 'eval'
+  | 'audit';
 
 function epochSecToLocalInput(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '';
@@ -63,6 +93,13 @@ function localInputToEpochSec(raw: string): number {
   if (!raw) return 0;
   const ms = Date.parse(raw);
   return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+}
+
+function localInputToIsoUtc(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
 
 interface CognitiveObservatoryPanelProps {
@@ -104,11 +141,16 @@ export function CognitiveObservatoryPanel({
   const [briefingText, setBriefingText] = useState<string | null>(null);
   const [formattedExport, setFormattedExport] = useState<FormattedMemoryExport | null>(null);
 
-  // Tab 1: Timeline
+  // Tab 1: Timeline (+ Bi-Temporal Time-Travel & Scope Filter)
   const nowSec = Math.floor(Date.now() / 1000);
   const [startTsInput, setStartTsInput] = useState<number>(0);
   const [endTsInput, setEndTsInput] = useState<number>(nowSec + 86400);
   const [locationFilter, setLocationFilter] = useState<string>('');
+  const [asOfEventInput, setAsOfEventInput] = useState<string>('');
+  const [asOfWriteInput, setAsOfWriteInput] = useState<string>('');
+  const [includeHistory, setIncludeHistory] = useState<boolean>(false);
+  const [timelineTenant, setTimelineTenant] = useState<string>('default');
+  const [timelineProject, setTimelineProject] = useState<string>('default');
   const [timelineEvents, setTimelineEvents] = useState<TemporalEventRecord[]>(() =>
     buildLocalTimelineEvents(state, 0, nowSec + 86400)
   );
@@ -136,8 +178,25 @@ export function CognitiveObservatoryPanel({
     isLive ? [] : buildLocalHypotheses()
   );
 
-  // Tab 5: Live Audit Log
+  // Tab 5: Live Audit Log & v6.0 Observability (Scopes, Partitions, Bridges, Procedural, Eval)
   const [auditEntries, setAuditEntries] = useState<AuditLogEntryRecord[]>([]);
+  const [scopeAcls, setScopeAcls] = useState<ScopeACLRecord[]>(() =>
+    isLive ? [] : buildLocalScopeAcls()
+  );
+  const [partitionStats, setPartitionStats] = useState<PartitionStatsRecord | null>(() =>
+    isLive ? null : buildLocalPartitionStats(state)
+  );
+  const [bridgeStatuses, setBridgeStatuses] = useState<BridgeStateSummaryRecord[]>(() =>
+    isLive ? [] : buildLocalBridgeStatuses()
+  );
+  const [proceduralPolicies, setProceduralPolicies] = useState<ProceduralPolicySummaryRecord[]>(() =>
+    isLive ? [] : buildLocalProceduralPolicies(state)
+  );
+  const [evalState, setEvalState] = useState<EvalLatestResponse | null>(() =>
+    isLive ? null : buildLocalEvalReport('all', 42)
+  );
+  const [obsidianBidirectional, setObsidianBidirectional] = useState(false);
+  const [lastAgentMdSync, setLastAgentMdSync] = useState<BridgeSyncResultRecord | null>(null);
 
   const allLocalTriples = useMemo(
     () =>
@@ -152,33 +211,35 @@ export function CognitiveObservatoryPanel({
     [state.episodes]
   );
 
-  const loadPresetAndQueues = useCallback(async () => {
+  const loadLiveQueues = useCallback(async () => {
     if (!isLive) {
-      setTimelineEvents(buildLocalTimelineEvents(state, startTsInput, endTsInput, locationFilter));
-      setConflicts(buildLocalOpenConflicts(state));
-      setHypotheses(buildLocalHypotheses());
-      setQuantumStatus(DEFAULT_LOCAL_QUANTUM_STATUS);
-      setAuditEntries(
-        state.unlearnCertificates.map((c, idx) => ({
-          id: idx + 1,
-          operation: 'UNLEARN',
-          agent_id: 'system_admin',
-          target_id: c.tag,
-          details: `purged=${c.purgedCount}, residual=${c.residualReconstructability}`,
-          timestamp: c.timestampUtc,
-        }))
-      );
       return;
     }
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [pRes, cRes, hRes, qRes, aRes] = await Promise.allSettled([
+      const [
+        pRes,
+        cRes,
+        hRes,
+        qRes,
+        aRes,
+        aclRes,
+        partRes,
+        brRes,
+        polRes,
+        evalRes,
+      ] = await Promise.allSettled([
         getBackendJson<MemoryPresetConfig>(apiBase, '/preset'),
         getBackendJson<OpenConflictDetail[]>(apiBase, '/api/conflicts/detailed'),
         getBackendJson<TemporalSemanticTripleRecord[]>(apiBase, '/api/hypotheses?status=hypothesis'),
         getBackendJson<QuantumStatusPayload>(apiBase, '/api/quantum/status'),
         getBackendJson<AuditLogEntryRecord[]>(apiBase, '/audit?limit=50'),
+        getBackendJson<ScopeACLRecord[]>(apiBase, '/api/scopes/acls'),
+        getBackendJson<PartitionStatsRecord>(apiBase, '/api/partitions/stats'),
+        getBackendJson<BridgeStateSummaryRecord[]>(apiBase, '/api/bridges/status'),
+        getBackendJson<ProceduralPolicySummaryRecord[]>(apiBase, '/policies/procedural'),
+        getBackendJson<EvalLatestResponse>(apiBase, '/api/eval/latest'),
       ]);
 
       const errors: string[] = [];
@@ -203,28 +264,77 @@ export function CognitiveObservatoryPanel({
       if (aRes.status === 'fulfilled') setAuditEntries(aRes.value);
       else setAuditEntries([]);
 
+      if (aclRes.status === 'fulfilled') setScopeAcls(aclRes.value);
+      if (partRes.status === 'fulfilled') setPartitionStats(partRes.value);
+      if (brRes.status === 'fulfilled') setBridgeStatuses(brRes.value);
+      if (polRes.status === 'fulfilled') setProceduralPolicies(polRes.value);
+      if (evalRes.status === 'fulfilled') setEvalState(evalRes.value);
+
       if (errors.length > 0) {
         setErrorMsg(errors.join(' · '));
       }
     } finally {
       setLoading(false);
     }
-  }, [apiBase, endTsInput, isLive, locationFilter, startTsInput, state]);
+  }, [apiBase, isLive]);
+
+  const syncLocalDemoState = useCallback(() => {
+    setTimelineEvents(
+      buildLocalTimelineEvents(state, startTsInput, endTsInput, locationFilter, {
+        asOfEventIso: localInputToIsoUtc(asOfEventInput),
+        asOfWriteIso: localInputToIsoUtc(asOfWriteInput),
+        includeHistory,
+      })
+    );
+    setConflicts(buildLocalOpenConflicts(state));
+    setHypotheses(buildLocalHypotheses());
+    setQuantumStatus(DEFAULT_LOCAL_QUANTUM_STATUS);
+    setScopeAcls(buildLocalScopeAcls());
+    setPartitionStats(buildLocalPartitionStats(state));
+    setBridgeStatuses(buildLocalBridgeStatuses());
+    setProceduralPolicies(buildLocalProceduralPolicies(state));
+    setEvalState((prev) => prev ?? buildLocalEvalReport('all', 42));
+    setAuditEntries(
+      state.unlearnCertificates.map((c, idx) => ({
+        id: idx + 1,
+        operation: 'UNLEARN',
+        agent_id: 'system_admin',
+        target_id: c.tag,
+        details: `purged=${c.purgedCount}, residual=${c.residualReconstructability}`,
+        timestamp: c.timestampUtc,
+      }))
+    );
+  }, [asOfEventInput, asOfWriteInput, endTsInput, includeHistory, locationFilter, startTsInput, state]);
+
+  const handleRefreshQueues = useCallback(async () => {
+    if (isLive) {
+      await loadLiveQueues();
+      return;
+    }
+    setErrorMsg(null);
+    syncLocalDemoState();
+    onNotify('Demo / Mock-Daten aktualisiert');
+  }, [isLive, loadLiveQueues, onNotify, syncLocalDemoState]);
 
   useEffect(() => {
-    void loadPresetAndQueues();
-  }, [loadPresetAndQueues]);
+    if (isLive) {
+      void loadLiveQueues();
+      return;
+    }
+    syncLocalDemoState();
+  }, [isLive, loadLiveQueues, syncLocalDemoState]);
 
   async function handleChangePreset(nextName: MemoryPresetName) {
     setErrorMsg(null);
     if (!isLive) {
       setPreset(PRESET_CONFIGS[nextName]);
-      onNotify(`Preset auf ${nextName} (Demo) umgestellt`);
+      onNotify(`Preset auf ${nextName} (Demo / Mock-Modus) umgestellt`);
       return;
     }
     setLoading(true);
     try {
       const updated = await postBackendJson<MemoryPresetConfig>(apiBase, '/preset', {
+        agent_id: actorAgentId.trim() || 'system_admin',
         preset_name: nextName,
       });
       setPreset(updated);
@@ -351,11 +461,24 @@ export function CognitiveObservatoryPanel({
       const res = await postBackendJson<{
         memory_dir?: string;
         notes_written?: number;
+        notes_unchanged?: number;
         concepts_written?: number;
+        imported_notes?: number;
+        blocked_secrets?: number;
         stale_concepts_removed?: number;
-      }>(apiBase, '/api/obsidian/sync', {});
+      }>(apiBase, '/api/obsidian/sync', {
+        agent_id: actorAgentId.trim() || 'system_admin',
+        bidirectional: obsidianBidirectional,
+        tenant_id: timelineTenant.trim() || 'default',
+        project_id: timelineProject.trim() || 'default',
+      });
+      const updatedStatuses = await getBackendJson<BridgeStateSummaryRecord[]>(
+        apiBase,
+        '/api/bridges/status'
+      ).catch(() => null);
+      if (updatedStatuses) setBridgeStatuses(updatedStatuses);
       onNotify(
-        `Obsidian-Vault synchronisiert (${res.notes_written ?? 0} Notizen, ${res.concepts_written ?? 0} Konzepte)`
+        `Obsidian-Vault synchronisiert (${res.notes_written ?? 0} geschrieben, ${res.notes_unchanged ?? 0} unverändert, ${res.imported_notes ?? 0} importiert)`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Obsidian-Vault-Sync fehlgeschlagen');
@@ -364,10 +487,126 @@ export function CognitiveObservatoryPanel({
     }
   }
 
-  async function handleQueryTimeline() {
+  async function handleUpsertScopeAcl(params: {
+    tenantId: string;
+    projectId: string;
+    targetAgentId: string;
+    canRead: boolean;
+    canWrite: boolean;
+    canReadUsers: string[];
+    canCrossProject: boolean;
+    maxTrustBucket: TrustBucketName;
+  }) {
     setErrorMsg(null);
     if (!isLive) {
-      const items = buildLocalTimelineEvents(state, startTsInput, endTsInput, locationFilter);
+      setErrorMsg('Scope-ACL-Änderungen sind nur im verbundenen Live-Modus verfügbar.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await putBackendJson<ScopeACLRecord>(apiBase, '/api/scopes/acls', {
+        admin_agent_id: actorAgentId.trim() || 'system_admin',
+        tenant_id: params.tenantId,
+        project_id: params.projectId,
+        target_agent_id: params.targetAgentId,
+        can_read: params.canRead,
+        can_write: params.canWrite,
+        can_read_users: params.canReadUsers,
+        can_cross_project: params.canCrossProject,
+        max_trust_bucket: params.maxTrustBucket,
+      });
+      const updatedAcls = await getBackendJson<ScopeACLRecord[]>(apiBase, '/api/scopes/acls');
+      setScopeAcls(updatedAcls);
+      onNotify(`ScopeACL für ${params.targetAgentId} (${params.tenantId}/${params.projectId}) gespeichert`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'ScopeACL-Speicherung fehlgeschlagen');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSyncAgentMarkdown(params: {
+    filePath: string;
+    direction: BridgeDirection;
+    maxChars: number;
+    tenantId: string;
+    projectId: string;
+  }) {
+    setErrorMsg(null);
+    if (!isLive) {
+      setErrorMsg('Serverseitiger Agent-Markdown-Sync ist nur im verbundenen Live-Modus verfügbar.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await postBackendJson<BridgeSyncResultRecord>(
+        apiBase,
+        '/api/bridges/agent-md/sync',
+        {
+          agent_id: actorAgentId.trim() || 'system_admin',
+          file_path: params.filePath,
+          direction: params.direction,
+          max_chars: params.maxChars,
+          tenant_id: params.tenantId,
+          project_id: params.projectId,
+        }
+      );
+      setLastAgentMdSync(res);
+      const [brRes, polRes] = await Promise.allSettled([
+        getBackendJson<BridgeStateSummaryRecord[]>(apiBase, '/api/bridges/status'),
+        getBackendJson<ProceduralPolicySummaryRecord[]>(apiBase, '/policies/procedural'),
+      ]);
+      if (brRes.status === 'fulfilled') setBridgeStatuses(brRes.value);
+      if (polRes.status === 'fulfilled') setProceduralPolicies(polRes.value);
+      onNotify(
+        `Agent-MD gesynct (+${res.imported_count} Import, +${res.exported_count} Export, ${res.blocked_secrets} Secrets blockiert)`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Agent-Markdown-Sync fehlgeschlagen');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRunEval(suite: EvalSuiteName, seed: number) {
+    setErrorMsg(null);
+    if (!isLive) {
+      const demoEval = buildLocalEvalReport(suite, seed);
+      setEvalState(demoEval);
+      onNotify(`Eval-Report (${suite}, seed=${seed}) im Demo-Modus angezeigt`);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await postBackendJson<EvalLatestResponse>(
+        apiBase,
+        '/api/eval/run',
+        {
+          agent_id: actorAgentId.trim() || 'system_admin',
+          suite,
+          seed,
+        },
+        30_000
+      );
+      setEvalState(res);
+      onNotify(`Eval (${suite}): ${res.report?.passed ? 'PASSED' : 'FAILED'}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Eval-Lauf fehlgeschlagen');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleQueryTimeline() {
+    setErrorMsg(null);
+    const asOfEventIso = localInputToIsoUtc(asOfEventInput);
+    const asOfWriteIso = localInputToIsoUtc(asOfWriteInput);
+    if (!isLive) {
+      const items = buildLocalTimelineEvents(state, startTsInput, endTsInput, locationFilter, {
+        asOfEventIso,
+        asOfWriteIso,
+        includeHistory,
+      });
       setTimelineEvents(items);
       onNotify(`Timeline: ${items.length} Episoden im Zeitfenster (Demo)`);
       return;
@@ -381,6 +620,27 @@ export function CognitiveObservatoryPanel({
       });
       if (locationFilter.trim()) {
         params.set('location', locationFilter.trim());
+      }
+      if (asOfEventIso) {
+        params.set('as_of_event_iso', asOfEventIso);
+      }
+      if (asOfWriteIso) {
+        params.set('as_of_write_iso', asOfWriteIso);
+      }
+      if (includeHistory) {
+        params.set('include_history', 'true');
+      }
+      if (timelineTenant.trim() && timelineTenant.trim() !== 'default') {
+        params.set('tenant_id', timelineTenant.trim());
+      }
+      if (timelineProject.trim() && timelineProject.trim() !== 'default') {
+        params.set('project_id', timelineProject.trim());
+      }
+      if (
+        (timelineTenant.trim() && timelineTenant.trim() !== 'default') ||
+        (timelineProject.trim() && timelineProject.trim() !== 'default')
+      ) {
+        params.set('agent_id', actorAgentId.trim() || 'system_admin');
       }
       const items = await getBackendJson<TemporalEventRecord[]>(
         apiBase,
@@ -484,6 +744,14 @@ export function CognitiveObservatoryPanel({
 
   return (
     <div className="flex flex-col gap-4" data-testid="cognitive-observatory-panel">
+      {!isLive && (
+        <div
+          role="status"
+          className="px-3 py-2 rounded-[6px] bg-probable-container/30 border border-probable text-[11px] font-mono text-probable"
+        >
+          Demo / Mock-Modus: Angezeigte Kognitions-, Konflikt- und Quantum-Telemetrie stammt aus dem isolierten Browser-Mock-Adapter (keine Persistenz in SQLite).
+        </div>
+      )}
       {/* 1. Header: Briefing, Preset & Export */}
       <section
         aria-label="Kognitive Steuerung, Preset und Export"
@@ -736,6 +1004,9 @@ export function CognitiveObservatoryPanel({
             { id: 'reason' as CognitiveTab, label: 'Graph-Herleitung', icon: GitBranch, badge: reasonResult.paths.length },
             { id: 'conflicts' as CognitiveTab, label: 'Konfliktlöser', icon: Scale, badge: conflicts.length },
             { id: 'hypotheses' as CognitiveTab, label: 'Schlaf-Hypothesen', icon: Sparkles, badge: hypotheses.length },
+            { id: 'scopes' as CognitiveTab, label: 'Scopes & Partitionen', icon: Lock, badge: scopeAcls.length },
+            { id: 'bridges' as CognitiveTab, label: 'Bridges & Routinen', icon: Workflow, badge: bridgeStatuses.length + proceduralPolicies.length },
+            { id: 'eval' as CognitiveTab, label: 'Eval & Gates', icon: Gauge, badge: evalState?.report?.passed ? 1 : 0 },
             { id: 'audit' as CognitiveTab, label: 'Audit-Log', icon: ShieldCheck, badge: auditEntries.length },
           ] as const
         ).map((tab, idx, arr) => {
@@ -860,6 +1131,78 @@ export function CognitiveObservatoryPanel({
             </button>
           </div>
 
+          <div className="flex flex-wrap items-end gap-2.5 pt-1 border-t border-outline-variant/60">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="tl-as-of-event" className="text-[11px] text-on-surface-variant">
+                Event-Time (as_of_event_iso)
+              </label>
+              <input
+                id="tl-as-of-event"
+                type="datetime-local"
+                value={asOfEventInput}
+                onChange={(e) => setAsOfEventInput(e.target.value)}
+                className="bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="tl-as-of-write" className="text-[11px] text-on-surface-variant">
+                Write-Time (as_of_write_iso)
+              </label>
+              <input
+                id="tl-as-of-write"
+                type="datetime-local"
+                value={asOfWriteInput}
+                onChange={(e) => setAsOfWriteInput(e.target.value)}
+                className="bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface"
+              />
+            </div>
+            <div className="flex flex-col gap-1 w-28">
+              <label htmlFor="tl-tenant" className="text-[11px] text-on-surface-variant">
+                tenant_id
+              </label>
+              <input
+                id="tl-tenant"
+                type="text"
+                value={timelineTenant}
+                onChange={(e) => setTimelineTenant(e.target.value)}
+                className="bg-surface border border-outline-variant rounded-[5px] px-2 py-1 font-mono text-[11px] text-on-surface"
+              />
+            </div>
+            <div className="flex flex-col gap-1 w-28">
+              <label htmlFor="tl-project" className="text-[11px] text-on-surface-variant">
+                project_id
+              </label>
+              <input
+                id="tl-project"
+                type="text"
+                value={timelineProject}
+                onChange={(e) => setTimelineProject(e.target.value)}
+                className="bg-surface border border-outline-variant rounded-[5px] px-2 py-1 font-mono text-[11px] text-on-surface"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[5px] bg-surface border border-outline-variant text-[11px] font-mono text-on-surface cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeHistory}
+                onChange={(e) => setIncludeHistory(e.target.checked)}
+                className="accent-primary"
+              />
+              <span>Historie (superseded)</span>
+            </label>
+            {(asOfEventInput || asOfWriteInput) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAsOfEventInput('');
+                  setAsOfWriteInput('');
+                }}
+                className="px-2 py-1 rounded-[4px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                Time-Travel zurücksetzen
+              </button>
+            )}
+          </div>
+
           {timelineEvents.length === 0 ? (
             <p className="text-[12px] text-on-surface-variant py-6 text-center bg-surface rounded-[6px] border border-outline-variant">
               Keine aktiven Episoden im ausgewählten Zeitfenster gefunden.
@@ -900,6 +1243,24 @@ export function CognitiveObservatoryPanel({
                           className="font-mono text-[10px] px-1.5 py-0.5 rounded-[4px] bg-surface-container-low border border-outline-variant text-on-surface-variant"
                         >
                           {t.subject} · {t.predicate} → {t.object}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {(ev.temporal_triples?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {ev.temporal_triples?.map((tt) => (
+                        <span
+                          key={tt.triple_id}
+                          className={`font-mono text-[10px] px-1.5 py-0.5 rounded-[4px] border tabular-nums ${
+                            tt.status === 'active'
+                              ? 'bg-verified-container/40 border-verified/60 text-on-verified-container'
+                              : 'bg-probable-container/40 border-probable/60 text-on-probable-container'
+                          }`}
+                        >
+                          [{tt.status}] {tt.valid_from_iso.slice(0, 19)} →{' '}
+                          {tt.valid_to_iso ? tt.valid_to_iso.slice(0, 19) : 'jetzt'}
+                          {tt.superseded_at_iso ? ` (ersetzt ${tt.superseded_at_iso.slice(0, 10)})` : ''}
                         </span>
                       ))}
                     </div>
@@ -1068,7 +1429,7 @@ export function CognitiveObservatoryPanel({
             </div>
             <button
               type="button"
-              onClick={() => void loadPresetAndQueues()}
+              onClick={() => void handleRefreshQueues()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
             >
               <RefreshCw className="w-3 h-3 text-primary" aria-hidden="true" />
@@ -1209,7 +1570,7 @@ export function CognitiveObservatoryPanel({
             </span>
             <button
               type="button"
-              onClick={() => void loadPresetAndQueues()}
+              onClick={() => void handleRefreshQueues()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
             >
               <RefreshCw className="w-3 h-3 text-primary" aria-hidden="true" />
@@ -1269,6 +1630,47 @@ export function CognitiveObservatoryPanel({
         </section>
       )}
 
+      {/* 5b. Scopes & Partitions Tab */}
+      {activeTab === 'scopes' && (
+        <ScopesPartitionsPanel
+          isLive={isLive}
+          loading={loading}
+          actorAgentId={actorAgentId}
+          scopeAcls={scopeAcls}
+          partitionStats={partitionStats}
+          onUpsertScopeAcl={handleUpsertScopeAcl}
+          onRefresh={() => void handleRefreshQueues()}
+        />
+      )}
+
+      {/* 5c. Bridges & Procedural Tab */}
+      {activeTab === 'bridges' && (
+        <BridgesProceduralPanel
+          isLive={isLive}
+          loading={loading}
+          actorAgentId={actorAgentId}
+          bridgeStatuses={bridgeStatuses}
+          proceduralPolicies={proceduralPolicies}
+          lastAgentMdSync={lastAgentMdSync}
+          obsidianBidirectional={obsidianBidirectional}
+          onChangeObsidianBidirectional={setObsidianBidirectional}
+          onSyncObsidian={() => void handleSyncObsidianVault()}
+          onSyncAgentMarkdown={handleSyncAgentMarkdown}
+          onRefresh={() => void handleRefreshQueues()}
+        />
+      )}
+
+      {/* 5d. Eval & Evidence-Gating Tab */}
+      {activeTab === 'eval' && (
+        <EvalMetricsPanel
+          isLive={isLive}
+          loading={loading}
+          evalState={evalState}
+          onRunEval={handleRunEval}
+          onRefresh={() => void handleRefreshQueues()}
+        />
+      )}
+
       {/* 6. Live Audit Log Tab */}
       {activeTab === 'audit' && (
         <section
@@ -1286,7 +1688,7 @@ export function CognitiveObservatoryPanel({
             </span>
             <button
               type="button"
-              onClick={() => void loadPresetAndQueues()}
+              onClick={() => void handleRefreshQueues()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
             >
               <RefreshCw className="w-3 h-3 text-primary" aria-hidden="true" />

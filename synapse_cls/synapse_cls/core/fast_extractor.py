@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from synapse_cls.core.temporal_models import (
     TemporalSemanticTriple,
-    iso_after_seconds,
     is_functional_predicate,
+    iso_after_seconds,
     utc_now_iso,
 )
 

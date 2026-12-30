@@ -16,6 +16,22 @@ const PROCESS_RESTART_TIMEOUT_MS = 8_000;
 const DIAGNOSTICS_TIMEOUT_MS = 10_000;
 const MAX_OS_TIMEOUT_MS = 60_000; // BOUND: caps local OS-bridge requests against hung child processes
 
+let osBridgeTokenOverride: string | undefined;
+
+export function setOsBridgeToken(token: string | undefined): void {
+  osBridgeTokenOverride = token?.trim() || undefined;
+}
+
+export function getOsBridgeToken(): string | undefined {
+  if (osBridgeTokenOverride) return osBridgeTokenOverride;
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector('meta[name="synapse-os-token"]');
+    const content = meta?.getAttribute('content')?.trim();
+    if (content) return content;
+  }
+  return undefined;
+}
+
 async function requestJson<T>(
   url: string,
   init?: RequestInit,
@@ -26,8 +42,14 @@ async function requestJson<T>(
       `timeoutMs muss in (0, ${MAX_OS_TIMEOUT_MS}] liegen, erhalten: ${timeoutMs}`
     );
   }
+  const headers = new Headers(init?.headers ?? {});
+  const osToken = getOsBridgeToken();
+  if (osToken && !headers.has('X-Synapse-OS-Token')) {
+    headers.set('X-Synapse-OS-Token', osToken);
+  }
   const res = await fetch(url, {
     ...init,
+    headers,
     signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();

@@ -14,10 +14,12 @@ def test_nested_write_transaction_fails_fast(tmp_path: Path) -> None:
     engine = SynapseEngine(tmp_path / "synapse.db")
     engine.initialize(hydrate=True)
     try:
-        with engine.storage.write_transaction():
-            with pytest.raises(RuntimeError, match="savepoint"):
-                with engine.storage.write_transaction():
-                    pass
+        with (
+            engine.storage.write_transaction(),
+            pytest.raises(RuntimeError, match="savepoint"),
+            engine.storage.write_transaction(),
+        ):
+            pass
     finally:
         engine.close()
 
@@ -32,10 +34,12 @@ def test_before_write_hook_failure_rolls_back_cleanly(tmp_path: Path) -> None:
 
     try:
         engine.storage.set_before_write_hook(_boom)  # type: ignore[arg-type]
-        with pytest.raises(RuntimeError, match="synthetic hook failure"):
-            with engine.storage.write_transaction() as tx:
-                callback_called = True
-                tx.after_commit(lambda: None)
+        with (
+            pytest.raises(RuntimeError, match="synthetic hook failure"),
+            engine.storage.write_transaction() as tx,
+        ):
+            callback_called = True
+            tx.after_commit(lambda: None)
         assert callback_called is False
         assert engine.storage._writer_conn is not None
         assert engine.storage._writer_conn.in_transaction is False

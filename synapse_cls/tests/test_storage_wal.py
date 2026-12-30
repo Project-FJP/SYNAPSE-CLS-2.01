@@ -109,23 +109,21 @@ def test_foreign_key_cascade_and_check_constraints(tmp_path: Path) -> None:
             assert rconn.execute("SELECT COUNT(*) FROM hippocampal_indices").fetchone()[0] == 0
             assert rconn.execute("SELECT COUNT(*) FROM conflict_links").fetchone()[0] == 0
 
-        with pytest.raises(sqlite3.IntegrityError):
-            with mgr.write_transaction() as tx:
-                tx.conn.execute(
-                    """
+        with pytest.raises(sqlite3.IntegrityError), mgr.write_transaction() as tx:
+            tx.conn.execute(
+                """
                     INSERT INTO episodic_traces (
                         episode_id, agent_id, sdr_blob, active_bits_json, context_meta_json,
                         canonical_triples, trust_bucket, content_hash, created_at, updated_at
                     ) VALUES ('bad', 'hermes', X'00', '[]', '{}', '[]', 'TRUSTED_INTERNAL',
                               '0000000000000000000000000000000000000000000000000000000000000000', 1, 1)
                     """
-                )
+            )
 
-        with pytest.raises(sqlite3.IntegrityError):
-            with mgr.write_transaction() as tx:
-                tx.conn.execute(
-                    "INSERT INTO ca3_weights (bit_low, bit_high, weight_sum, ref_count) VALUES (10, 5, 1.0, 1)"
-                )
+        with pytest.raises(sqlite3.IntegrityError), mgr.write_transaction() as tx:
+            tx.conn.execute(
+                "INSERT INTO ca3_weights (bit_low, bit_high, weight_sum, ref_count) VALUES (10, 5, 1.0, 1)"
+            )
     finally:
         mgr.close()
 
@@ -135,11 +133,10 @@ def test_write_through_consistency_and_savepoint_rollback(tmp_path: Path) -> Non
     mgr.initialize()
     ram_events: list[str] = []
     try:
-        with pytest.raises(RuntimeError):
-            with mgr.write_transaction() as tx:
-                _insert_dummy_episode(tx.conn, "ep_rollback")
-                tx.after_commit(lambda: ram_events.append("ep_rollback"))
-                raise RuntimeError("Simulierter Fehler vor Commit")
+        with pytest.raises(RuntimeError), mgr.write_transaction() as tx:
+            _insert_dummy_episode(tx.conn, "ep_rollback")
+            tx.after_commit(lambda: ram_events.append("ep_rollback"))
+            raise RuntimeError("Simulierter Fehler vor Commit")
 
         assert ram_events == []
         with mgr.read_connection() as rconn:
@@ -149,11 +146,10 @@ def test_write_through_consistency_and_savepoint_rollback(tmp_path: Path) -> Non
             _insert_dummy_episode(tx.conn, "ep_outer")
             tx.after_commit(lambda: ram_events.append("ep_outer"))
 
-            with pytest.raises(ValueError):
-                with tx.savepoint("pre_prune_check"):
-                    _insert_dummy_episode(tx.conn, "ep_inner_aborted")
-                    tx.after_commit(lambda: ram_events.append("ep_inner_aborted"))
-                    raise ValueError("Schutzschalter ausgelöst")
+            with pytest.raises(ValueError), tx.savepoint("pre_prune_check"):
+                _insert_dummy_episode(tx.conn, "ep_inner_aborted")
+                tx.after_commit(lambda: ram_events.append("ep_inner_aborted"))
+                raise ValueError("Schutzschalter ausgelöst")
 
             mgr.append_audit_log(
                 tx.conn,

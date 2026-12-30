@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         EpisodeNotFoundError,
         GovernanceDeniedError,
         RateLimitExceededError,
+        SecretDetectedError,
         SynapseEngine,
     )
     from synapse_cls.core.extensions import (
@@ -46,14 +47,6 @@ if TYPE_CHECKING:
         BasalGangliaProceduralMemory,
         ProceduralPolicyRecord,
     )
-    from synapse_cls.core.quantum_math import (
-        LowRankTensorProjector,
-        OnlineSDRMarginGuard,
-        QuantumWalkGraphReasoner,
-        QuantumWalkResult,
-        UnitaryPhasorSpace,
-        qubo_select_diverse_replay_batch,
-    )
     from synapse_cls.core.sdr import (
         FeatureVectorizer,
         FlyHash,
@@ -63,11 +56,6 @@ if TYPE_CHECKING:
         sdr_jaccard_overlap,
         sdr_recall_overlap,
         unpack_bits,
-    )
-    from synapse_cls.core.security import (
-        AgentSignatureProvider,
-        HMACSHA256SignatureProvider,
-        NullSignatureProvider,
     )
     from synapse_cls.core.semantic import (
         NeocorticalSemanticMemory,
@@ -106,12 +94,21 @@ if TYPE_CHECKING:
         utc_now_ms,
     )
     from synapse_cls.core.working_memory import WorkingMemoryBuffer, WorkingMemorySlot
+    from synapse_cls.experimental.quantum_math import (
+        LowRankTensorProjector,
+        OnlineSDRMarginGuard,
+        QuantumWalkGraphReasoner,
+        QuantumWalkResult,
+        UnitaryPhasorSpace,
+        qubo_select_diverse_replay_batch,
+    )
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "BackgroundSleepScheduler": ("synapse_cls.core.engine", "BackgroundSleepScheduler"),
     "EpisodeNotFoundError": ("synapse_cls.core.engine", "EpisodeNotFoundError"),
     "GovernanceDeniedError": ("synapse_cls.core.engine", "GovernanceDeniedError"),
     "RateLimitExceededError": ("synapse_cls.core.engine", "RateLimitExceededError"),
+    "SecretDetectedError": ("synapse_cls.core.engine", "SecretDetectedError"),
     "SynapseEngine": ("synapse_cls.core.engine", "SynapseEngine"),
     "build_agent_briefing": ("synapse_cls.core.extensions", "build_agent_briefing"),
     "export_knowledge_markdown": ("synapse_cls.core.extensions", "export_knowledge_markdown"),
@@ -139,13 +136,13 @@ _EXPORTS: dict[str, tuple[str, str]] = {
         "BasalGangliaProceduralMemory",
     ),
     "ProceduralPolicyRecord": ("synapse_cls.core.procedural", "ProceduralPolicyRecord"),
-    "LowRankTensorProjector": ("synapse_cls.core.quantum_math", "LowRankTensorProjector"),
-    "OnlineSDRMarginGuard": ("synapse_cls.core.quantum_math", "OnlineSDRMarginGuard"),
-    "QuantumWalkGraphReasoner": ("synapse_cls.core.quantum_math", "QuantumWalkGraphReasoner"),
-    "QuantumWalkResult": ("synapse_cls.core.quantum_math", "QuantumWalkResult"),
-    "UnitaryPhasorSpace": ("synapse_cls.core.quantum_math", "UnitaryPhasorSpace"),
+    "LowRankTensorProjector": ("synapse_cls.experimental.quantum_math", "LowRankTensorProjector"),
+    "OnlineSDRMarginGuard": ("synapse_cls.experimental.quantum_math", "OnlineSDRMarginGuard"),
+    "QuantumWalkGraphReasoner": ("synapse_cls.experimental.quantum_math", "QuantumWalkGraphReasoner"),
+    "QuantumWalkResult": ("synapse_cls.experimental.quantum_math", "QuantumWalkResult"),
+    "UnitaryPhasorSpace": ("synapse_cls.experimental.quantum_math", "UnitaryPhasorSpace"),
     "qubo_select_diverse_replay_batch": (
-        "synapse_cls.core.quantum_math",
+        "synapse_cls.experimental.quantum_math",
         "qubo_select_diverse_replay_batch",
     ),
     "FeatureVectorizer": ("synapse_cls.core.sdr", "FeatureVectorizer"),
@@ -159,12 +156,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "sdr_jaccard_overlap": ("synapse_cls.core.sdr", "sdr_jaccard_overlap"),
     "sdr_recall_overlap": ("synapse_cls.core.sdr", "sdr_recall_overlap"),
     "unpack_bits": ("synapse_cls.core.sdr", "unpack_bits"),
-    "AgentSignatureProvider": ("synapse_cls.core.security", "AgentSignatureProvider"),
-    "HMACSHA256SignatureProvider": (
-        "synapse_cls.core.security",
-        "HMACSHA256SignatureProvider",
-    ),
-    "NullSignatureProvider": ("synapse_cls.core.security", "NullSignatureProvider"),
     "NeocorticalSemanticMemory": ("synapse_cls.core.semantic", "NeocorticalSemanticMemory"),
     "SemanticEdgeRecord": ("synapse_cls.core.semantic", "SemanticEdgeRecord"),
     "SemanticNodeRecord": ("synapse_cls.core.semantic", "SemanticNodeRecord"),
@@ -227,7 +218,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 
 __all__ = [
     "AgentRolePreset",
-    "AgentSignatureProvider",
     "BackgroundSleepScheduler",
     "BasalGangliaProceduralMemory",
     "CANONICAL_PREDICATES",
@@ -241,14 +231,12 @@ __all__ = [
     "FlyHash",
     "FlyHashProjector",
     "GovernanceDeniedError",
-    "HMACSHA256SignatureProvider",
     "HippocampalMemorySystem",
     "HybridSemanticSDREncoder",
     "InvertedSDRIndex",
     "LowRankTensorProjector",
     "MemoryPresetConfig",
     "NeocorticalSemanticMemory",
-    "NullSignatureProvider",
     "OllamaSleepClient",
     "OnlineSDRMarginGuard",
     "OnnxMiniLMEmbedder",
@@ -258,6 +246,7 @@ __all__ = [
     "ROLE_DEFAULTS",
     "RateLimitExceededError",
     "SDREncoder",
+    "SecretDetectedError",
     "SLEEP_OUTPUT_SCHEMA",
     "SQLiteWALManager",
     "SafeMultiPhaseSleepPipeline",

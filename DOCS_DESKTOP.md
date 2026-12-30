@@ -60,13 +60,6 @@ Die Anwendung trennt strikt zwischen:
    ./installers/unix/start.sh
    ```
 
-### Optionaler nativer Electron-Desktop-Start
-Falls `electron` global oder lokal installiert ist:
-```bash
-npx electron electron/main.cjs
-```
-Registriert den konfliktfreien Shortcut `Alt + N` zum Herauslösen eigener Fenster (ideal für Hermes Desktop) und beendet unter Windows den kompletten Prozessbaum sauber per `taskkill /T /F`.
-
 ---
 
 ## 4. Integration in Hermes, Claude Desktop & Antigravity

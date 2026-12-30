@@ -36,6 +36,22 @@ export interface SemanticTripleRecord {
   confidence: number;
 }
 
+export interface TemporalTripleTimelineItem {
+  triple_id: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  functional?: boolean;
+  negated?: boolean;
+  valid_from_iso: string;
+  valid_to_iso: string | null;
+  recorded_at_iso?: string | null;
+  superseded_at_iso?: string | null;
+  trust_tier: number;
+  provenance: string;
+  status: string;
+}
+
 export interface TemporalEventRecord {
   episode_id: string;
   agent_id: string;
@@ -47,6 +63,7 @@ export interface TemporalEventRecord {
   trust_bucket: TrustBucketName;
   status: 'ACTIVE' | 'QUARANTINED' | 'CORRUPTED';
   triples: SemanticTripleRecord[];
+  temporal_triples?: TemporalTripleTimelineItem[];
   prev_episode_id: string | null;
   next_episode_id: string | null;
   sequence_chain: string[];
@@ -150,6 +167,7 @@ export interface ProceduralPolicySummaryRecord {
 
 export interface AuditLogEntryRecord {
   id?: number;
+  log_id?: number;
   timestamp?: number | string;
   created_at?: number | string;
   operation?: string;
@@ -187,7 +205,142 @@ export interface TemporalSemanticTripleRecord {
   provenance: string;
   source_trace_id: string;
   superseded_by_id: string | null;
-  status: 'active' | 'superseded' | 'hypothesis' | 'quarantined';
+  recorded_at_iso?: string | null;
+  superseded_at_iso?: string | null;
+  status: 'active' | 'superseded' | 'hypothesis' | 'quarantined' | 'rejected';
+}
+
+export interface ScopeACLRecord {
+  acl_id: string;
+  tenant_id: string;
+  project_id: string;
+  agent_id: string;
+  can_read: boolean;
+  can_write: boolean;
+  can_read_users: string[];
+  can_cross_project: boolean;
+  max_trust_bucket: TrustBucketName;
+  updated_at: number;
+}
+
+export interface PartitionEntryRecord {
+  tenant_id: string;
+  project_id: string;
+  indexed_entries: number;
+  ca3_pairs: number;
+  last_reload_ms: number;
+}
+
+export interface PartitionStatsRecord {
+  max_active_partitions: number;
+  active_partition_count: number;
+  cold_reload_count: number;
+  eviction_count: number;
+  max_reload_ms: number;
+  partitions: PartitionEntryRecord[];
+}
+
+export type BridgeDirection = 'pull' | 'push' | 'both';
+
+export interface BridgeStateSummaryRecord {
+  state_key: string;
+  bridge_name: string;
+  target_path: string;
+  tenant_id: string;
+  project_id: string;
+  updated_at: number;
+  last_sync_summary: Record<string, unknown>;
+}
+
+export interface BridgeSyncResultRecord {
+  bridge_name: string;
+  target_path: string;
+  direction: BridgeDirection;
+  tenant_id: string;
+  project_id: string;
+  imported_count: number;
+  exported_count: number;
+  skipped_unchanged: number;
+  removed_count: number;
+  conflicts_detected: number;
+  blocked_secrets: number;
+  content_sha256: string;
+  cursor_updated_at: number;
+  details: Record<string, unknown>;
+}
+
+export type EvalSuiteName = 'core_ablation' | 'bitemporal' | 'isolation' | 'all';
+
+export interface EvalVariantMetricsRecord {
+  variant_name: string;
+  hit_at_1: number;
+  hit_at_3: number;
+  mrr: number;
+  abstention_accuracy: number;
+  role_inversion_conflict_recall: number;
+  replay_topic_coverage: number;
+  multi_hop_hit_rate: number;
+  repeat_poison_quarantine_rate: number;
+  recall_p50_ms: number;
+  recall_p95_ms: number;
+  consolidate_ms: number;
+}
+
+export interface EvalEvidenceGateRecord {
+  feature: string;
+  target_metric: string;
+  baseline_value: number;
+  variant_value: number;
+  delta: number;
+  mrr_delta: number;
+  p95_overhead_ms: number;
+  p95_overhead_ratio: number;
+  decision: 'CORE_DEFAULT' | 'OPT_IN' | 'CANDIDATE_DEFER';
+  rationale: string;
+}
+
+export interface EvalBitemporalMetrics {
+  total_queries: number;
+  exact_matches: number;
+  temporal_exact_match: number;
+  event_time_accuracy: number;
+  write_time_accuracy: number;
+  boundary_accuracy: number;
+  abstention_accuracy: number;
+  p50_ms: number;
+  p95_ms: number;
+}
+
+export interface EvalIsolationMetrics {
+  total_probes: number;
+  leaks_detected: number;
+  isolation_leak_rate: number;
+  acl_denials_verified: number;
+  user_isolation_verified: boolean;
+  eviction_count: number;
+  cold_reload_count: number;
+  cold_reload_ms: number;
+  p95_ms: number;
+}
+
+export interface EvalReportRecord {
+  schema_version?: string;
+  seed: number;
+  suite: EvalSuiteName;
+  passed: boolean;
+  core_ablation?: {
+    baseline: EvalVariantMetricsRecord;
+    variants: EvalVariantMetricsRecord[];
+    evidence_gates: EvalEvidenceGateRecord[];
+  } | null;
+  bitemporal?: EvalBitemporalMetrics | null;
+  isolation?: EvalIsolationMetrics | null;
+}
+
+export interface EvalLatestResponse {
+  available: boolean;
+  updated_at: number | null;
+  report: EvalReportRecord | null;
 }
 
 export interface FormattedMemoryExport {

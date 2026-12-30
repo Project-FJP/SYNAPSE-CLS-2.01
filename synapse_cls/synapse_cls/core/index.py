@@ -168,6 +168,13 @@ class InvertedSDRIndex:
             self._free_slots.append(slot)
             return True
 
+    def replace_all(
+        self,
+        entries: Iterable[tuple[RecordType, str, Sequence[int] | np.ndarray]],
+    ) -> int:
+        """Atomarer Voll-Rebuild aller Buckets und Slots ohne Zwischenzustand."""
+        return self.bulk_load(entries, replace=True)
+
     def bulk_load(
         self,
         entries: Iterable[tuple[RecordType, str, Sequence[int] | np.ndarray]],
@@ -177,37 +184,28 @@ class InvertedSDRIndex:
             (rtype, rid, self._normalize_bits(bits)) for rtype, rid, bits in entries
         ]
 
-        with self._lock:
-            if replace:
-                for bucket in self._buckets:
-                    bucket.clear()
-                self._key_to_slot.clear()
-                self._slot_to_key.clear()
-                self._slot_bits.clear()
-                self._free_slots.clear()
-
-            if not normalized:
-                return 0
-
-            if not replace and self._key_to_slot:
-                for rtype, rid, bits in normalized:
-                    self.add(rtype, rid, bits)
-                return len(normalized)
-
+        if replace:
             n = len(normalized)
-            self._ensure_slot_capacity(n)
+            new_buckets: list[_SortedInt32Bucket] = [
+                _SortedInt32Bucket() for _ in range(self.config.total_bits)
+            ]
+            new_key_to_slot: dict[tuple[RecordType, str], int] = {}
+            new_slot_to_key: list[tuple[RecordType, str] | None] = []
+            new_slot_bits: list[np.ndarray | None] = []
+            cap = max(1024, 1 << (max(1, n) - 1).bit_length())
+            new_slot_type_codes = np.empty(cap, dtype=np.uint8)
 
             slot_ids_parts: list[np.ndarray] = []
             bit_parts: list[np.ndarray] = []
 
             for slot, (rtype, rid, bits) in enumerate(normalized):
                 key = (rtype, rid)
-                if key in self._key_to_slot:
+                if key in new_key_to_slot:
                     raise ValueError(f"Doppelter Schlüssel in bulk_load: {key}")
-                self._key_to_slot[key] = slot
-                self._slot_to_key.append(key)
-                self._slot_bits.append(bits)
-                self._slot_type_codes[slot] = self._type_to_code(rtype)
+                new_key_to_slot[key] = slot
+                new_slot_to_key.append(key)
+                new_slot_bits.append(bits)
+                new_slot_type_codes[slot] = self._type_to_code(rtype)
                 if bits.size > 0:
                     bit_parts.append(bits.astype(np.int32, copy=False))
                     slot_ids_parts.append(np.full(bits.size, slot, dtype=np.int32))
@@ -227,9 +225,23 @@ class InvertedSDRIndex:
                 for idx, b_val in enumerate(unique_bits):
                     s = int(split_starts[idx])
                     e = int(split_ends[idx])
-                    self._buckets[int(b_val)].set_sorted(sorted_slots[s:e])
+                    new_buckets[int(b_val)].set_sorted(sorted_slots[s:e])
 
+            with self._lock:
+                self._buckets = new_buckets
+                self._key_to_slot = new_key_to_slot
+                self._slot_to_key = new_slot_to_key
+                self._slot_bits = new_slot_bits
+                self._slot_type_codes = new_slot_type_codes
+                self._free_slots = []
             return n
+
+        with self._lock:
+            if not normalized:
+                return 0
+            for rtype, rid, bits in normalized:
+                self.add(rtype, rid, bits)
+            return len(normalized)
 
     def get_bucket(self, bit_index: int) -> tuple[tuple[RecordType, str], ...]:
         if bit_index < 0 or bit_index >= self.config.total_bits:

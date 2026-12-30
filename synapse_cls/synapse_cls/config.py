@@ -8,16 +8,16 @@ from synapse_cls.core.temporal_models import MemoryPresetConfig
 
 
 class QuantumMathConfig(BaseModel):
-    """Konfiguration für optionale quanten-inspirierte & hybride Semantik-Module (v5.0)."""
+    """Konfiguration für Evidence-Gating-geprüfte v6.0 Core-Defaults & opt-in Experimental-Module."""
 
     model_config = ConfigDict(frozen=True)
 
-    use_phasor_binding: bool = False
-    use_qubo_replay: bool = False
+    use_phasor_binding: bool = True
+    use_qubo_replay: bool = True
     qubo_redundancy_weight: float = Field(default=0.5, ge=0.0, le=2.0)
-    use_quantum_walk_reasoning: bool = False
+    use_quantum_walk_reasoning: bool = True
     quantum_walk_max_subgraph: int = Field(default=48, ge=8, le=128)
-    use_sdr_margin_guard: bool = False
+    use_sdr_margin_guard: bool = True
     phasor_dim: int = Field(default=512, ge=8, le=8192)
     semantic_backend: Literal["auto", "ngram", "onnx"] = "auto"
     semantic_model_name: str = "BAAI/bge-small-en-v1.5"
@@ -87,10 +87,13 @@ class SynapseConfig(BaseModel):
     working_memory_capacity: int = Field(default=16, ge=1, le=128)
     working_memory_ttl_seconds: int = Field(default=1800, ge=1)
 
-    # --- SQLite-WAL-Betriebsparameter ---
+    # --- SQLite-WAL-Betriebsparameter & Partition-Cache ---
     busy_timeout_ms: int = Field(default=5000, ge=100)
     wal_autocheckpoint: int = Field(default=1000, ge=1)
     reader_pool_size: int = Field(default=4, ge=1, le=64)
+    max_active_partitions: int = Field(default=32, ge=1, le=512)
+    block_secrets_on_write: bool = True
+    redact_pii_on_write: bool = False
 
     # --- v4.0 Bi-Temporale & Adaptive Preset-Parameter ---
     preset: MemoryPresetConfig = Field(default_factory=MemoryPresetConfig)

@@ -86,19 +86,40 @@ class NeocorticalSemanticMemory:
         self._lock = threading.RLock()
         self._nodes: dict[str, SemanticNodeRecord] = {}
         self._edges: dict[str, SemanticEdgeRecord] = {}
+        self._out_edges: dict[str, set[str]] = {}
+        self._in_edges: dict[str, set[str]] = {}
 
-    def hydrate_from_db(
+    @staticmethod
+    def _build_adjacency(
+        edges: dict[str, SemanticEdgeRecord],
+    ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+        out_adj: dict[str, set[str]] = {}
+        in_adj: dict[str, set[str]] = {}
+        for eid, edge in edges.items():
+            out_adj.setdefault(edge.source_node_id, set()).add(eid)
+            in_adj.setdefault(edge.target_node_id, set()).add(eid)
+        return out_adj, in_adj
+
+    def load_snapshot(
         self,
         conn: sqlite3.Connection,
-        index: InvertedSDRIndex | None = None,
-    ) -> int:
+        *,
+        tenant_id: str = "default",
+        project_id: str = "default",
+    ) -> tuple[
+        dict[str, SemanticNodeRecord],
+        dict[str, SemanticEdgeRecord],
+        list[tuple[RecordType, str, tuple[int, ...]]],
+    ]:
         node_rows = conn.execute(
             """
             SELECT node_id, label, prototype_sdr_blob, canonical_triples,
                    trust_bucket, support_count, support_episode_ids,
                    is_protected, retention_score, updated_at
             FROM semantic_nodes
-            """
+            WHERE tenant_id = ? AND project_id = ?
+            """,
+            (tenant_id, project_id),
         ).fetchall()
 
         edge_rows = conn.execute(
@@ -106,7 +127,9 @@ class NeocorticalSemanticMemory:
             SELECT edge_id, source_node_id, target_node_id, relation_type,
                    weight, trust_bucket, support_episode_ids, retention_score, is_protected
             FROM semantic_edges
-            """
+            WHERE tenant_id = ? AND project_id = ?
+            """,
+            (tenant_id, project_id),
         ).fetchall()
 
         loaded_nodes: dict[str, SemanticNodeRecord] = {}
@@ -150,14 +173,36 @@ class NeocorticalSemanticMemory:
             )
             loaded_edges[edge.edge_id] = edge
 
-        with self._lock:
-            self._nodes = loaded_nodes
-            self._edges = loaded_edges
+        return loaded_nodes, loaded_edges, index_entries
 
+    def apply_snapshot(
+        self,
+        nodes: dict[str, SemanticNodeRecord],
+        edges: dict[str, SemanticEdgeRecord],
+    ) -> int:
+        out_adj, in_adj = self._build_adjacency(edges)
+        with self._lock:
+            self._nodes = nodes
+            self._edges = edges
+            self._out_edges = out_adj
+            self._in_edges = in_adj
+            return len(self._nodes)
+
+    def hydrate_from_db(
+        self,
+        conn: sqlite3.Connection,
+        index: InvertedSDRIndex | None = None,
+        *,
+        tenant_id: str = "default",
+        project_id: str = "default",
+    ) -> int:
+        loaded_nodes, loaded_edges, index_entries = self.load_snapshot(
+            conn, tenant_id=tenant_id, project_id=project_id
+        )
+        count = self.apply_snapshot(loaded_nodes, loaded_edges)
         if index is not None and index_entries:
             index.bulk_load(index_entries, replace=False)
-
-        return len(loaded_nodes)
+        return count
 
     def upsert_node(self, node: SemanticNodeRecord) -> None:
         with self._lock:
@@ -166,13 +211,24 @@ class NeocorticalSemanticMemory:
     def remove_node(self, node_id: str) -> bool:
         with self._lock:
             removed = self._nodes.pop(node_id, None) is not None
-            dead_edges = [
-                eid
-                for eid, e in self._edges.items()
-                if e.source_node_id == node_id or e.target_node_id == node_id
-            ]
+            dead_edges = set(self._out_edges.get(node_id, ())) | set(
+                self._in_edges.get(node_id, ())
+            )
             for eid in dead_edges:
-                del self._edges[eid]
+                edge = self._edges.pop(eid, None)
+                if edge is not None:
+                    out_set = self._out_edges.get(edge.source_node_id)
+                    if out_set is not None:
+                        out_set.discard(eid)
+                        if not out_set:
+                            self._out_edges.pop(edge.source_node_id, None)
+                    in_set = self._in_edges.get(edge.target_node_id)
+                    if in_set is not None:
+                        in_set.discard(eid)
+                        if not in_set:
+                            self._in_edges.pop(edge.target_node_id, None)
+            self._out_edges.pop(node_id, None)
+            self._in_edges.pop(node_id, None)
             return removed
 
     def get_node(self, node_id: str) -> SemanticNodeRecord | None:
@@ -189,11 +245,34 @@ class NeocorticalSemanticMemory:
 
     def upsert_edge(self, edge: SemanticEdgeRecord) -> None:
         with self._lock:
+            prev = self._edges.get(edge.edge_id)
+            if prev is not None:
+                old_out = self._out_edges.get(prev.source_node_id)
+                if old_out is not None:
+                    old_out.discard(edge.edge_id)
+                old_in = self._in_edges.get(prev.target_node_id)
+                if old_in is not None:
+                    old_in.discard(edge.edge_id)
             self._edges[edge.edge_id] = edge
+            self._out_edges.setdefault(edge.source_node_id, set()).add(edge.edge_id)
+            self._in_edges.setdefault(edge.target_node_id, set()).add(edge.edge_id)
 
     def remove_edge(self, edge_id: str) -> bool:
         with self._lock:
-            return self._edges.pop(edge_id, None) is not None
+            edge = self._edges.pop(edge_id, None)
+            if edge is None:
+                return False
+            out_set = self._out_edges.get(edge.source_node_id)
+            if out_set is not None:
+                out_set.discard(edge_id)
+                if not out_set:
+                    self._out_edges.pop(edge.source_node_id, None)
+            in_set = self._in_edges.get(edge.target_node_id)
+            if in_set is not None:
+                in_set.discard(edge_id)
+                if not in_set:
+                    self._in_edges.pop(edge.target_node_id, None)
+            return True
 
     def get_edge(self, edge_id: str) -> SemanticEdgeRecord | None:
         with self._lock:
@@ -201,15 +280,13 @@ class NeocorticalSemanticMemory:
 
     def get_edges_for_node(self, node_id: str) -> list[SemanticEdgeRecord]:
         with self._lock:
-            return [
-                e
-                for e in self._edges.values()
-                if e.source_node_id == node_id or e.target_node_id == node_id
-            ]
+            eids = set(self._out_edges.get(node_id, ())) | set(self._in_edges.get(node_id, ()))
+            return [self._edges[eid] for eid in eids if eid in self._edges]
 
     def get_outgoing_edges(self, node_id: str) -> list[SemanticEdgeRecord]:
         with self._lock:
-            return [e for e in self._edges.values() if e.source_node_id == node_id]
+            eids = self._out_edges.get(node_id, ())
+            return [self._edges[eid] for eid in eids if eid in self._edges]
 
     def compute_prediction_error(
         self,

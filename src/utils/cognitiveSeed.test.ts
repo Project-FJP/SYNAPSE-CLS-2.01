@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialObservatoryState } from '../engine/synapseEngine';
 import {
+  buildLocalBridgeStatuses,
+  buildLocalEvalReport,
   buildLocalOpenConflicts,
+  buildLocalPartitionStats,
+  buildLocalProceduralPolicies,
+  buildLocalScopeAcls,
   buildLocalTimelineEvents,
   formatTriplesLocally,
   runLocalMultiHopReason,
@@ -53,4 +58,35 @@ test('runLocalMultiHopReason with useQuantumWalk computes normalized hub probabi
   assert.ok(hits.every((h) => !h.is_seed && h.label !== 'Forum-Gerücht'));
   const totalProb = hits.reduce((sum, h) => sum + h.probability, 0);
   assert.ok(Math.abs(totalProb - 1.0) < 0.01);
+});
+
+test('v6.0 local demo builders produce consistent ACLs, partitions, bridges, procedural policies, eval report, and bi-temporal timeline', () => {
+  const state = createInitialObservatoryState();
+  const acls = buildLocalScopeAcls();
+  assert.ok(acls.length >= 2);
+  const parts = buildLocalPartitionStats(state);
+  assert.equal(parts.active_partition_count, 1);
+  assert.ok(parts.partitions.length === 1);
+  const bridges = buildLocalBridgeStatuses();
+  assert.ok(bridges.some((b) => b.bridge_name === 'coding_agent_md'));
+  assert.ok(bridges.some((b) => b.bridge_name === 'obsidian_delta'));
+  const policies = buildLocalProceduralPolicies(state);
+  assert.equal(policies.length, state.policies.length);
+
+  const evalRes = buildLocalEvalReport('all', 42);
+  assert.equal(evalRes.available, true);
+  assert.equal(evalRes.report?.passed, true);
+  assert.equal(evalRes.report?.bitemporal?.exact_matches, 42);
+  assert.equal(evalRes.report?.isolation?.leaks_detected, 0);
+
+  const allEvents = buildLocalTimelineEvents(state, 0, Math.floor(Date.now() / 1000) + 86400);
+  assert.ok(allEvents.length > 0 && (allEvents[0]?.temporal_triples?.length ?? 0) >= 0);
+  const filteredFuture = buildLocalTimelineEvents(
+    state,
+    0,
+    Math.floor(Date.now() / 1000) + 86400,
+    '',
+    { asOfEventIso: '2000-01-01T00:00:00Z', includeHistory: true }
+  );
+  assert.equal(filteredFuture.length, 0);
 });

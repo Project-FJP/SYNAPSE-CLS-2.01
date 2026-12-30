@@ -1,17 +1,24 @@
 import type { SynapseObservatoryState } from '../engine/synapseEngine';
 import type {
+  BridgeStateSummaryRecord,
+  EvalLatestResponse,
+  EvalSuiteName,
   FormattedMemoryExport,
   MemoryPresetConfig,
   MemoryPresetName,
   MultiHopReasoningResult,
   OpenConflictDetail,
   OutputFormatMode,
+  PartitionStatsRecord,
+  ProceduralPolicySummaryRecord,
   QuantumStatusPayload,
   QuantumWalkHit,
   ReasoningPathRecord,
+  ScopeACLRecord,
   SemanticTripleRecord,
   TemporalEventRecord,
   TemporalSemanticTripleRecord,
+  TemporalTripleTimelineItem,
   TrustBucketName,
 } from '../types/synapse';
 
@@ -20,10 +27,10 @@ export const DEFAULT_LOCAL_QUANTUM_STATUS: QuantumStatusPayload = {
   low_rank_enabled: false,
   low_rank_compression_ratio: 1.0,
   embedding_cache_size: 0,
-  phasor_active: false,
+  phasor_active: true,
   phasor_dim: 512,
   margin_guard: {
-    enabled: false,
+    enabled: true,
     ready: false,
     pos_updates: 0,
     neg_updates: 0,
@@ -31,10 +38,10 @@ export const DEFAULT_LOCAL_QUANTUM_STATUS: QuantumStatusPayload = {
   config: {
     semantic_backend: 'ngram',
     use_low_rank_projection: false,
-    use_phasor_binding: false,
-    use_qubo_replay: false,
-    use_quantum_walk_reasoning: false,
-    use_sdr_margin_guard: false,
+    use_phasor_binding: true,
+    use_qubo_replay: true,
+    use_quantum_walk_reasoning: true,
+    use_sdr_margin_guard: true,
     hash_algorithm: 'sha256',
   },
 };
@@ -180,9 +187,18 @@ export function buildLocalTimelineEvents(
   state: SynapseObservatoryState,
   startTs: number,
   endTs: number,
-  locationFilter?: string
+  locationFilter?: string,
+  options?: {
+    asOfEventIso?: string;
+    asOfWriteIso?: string;
+    includeHistory?: boolean;
+  }
 ): TemporalEventRecord[] {
   const normLoc = locationFilter?.trim().toLowerCase() || '';
+  const asOfEventMs = options?.asOfEventIso?.trim() ? Date.parse(options.asOfEventIso.trim()) : Number.NaN;
+  const asOfWriteMs = options?.asOfWriteIso?.trim() ? Date.parse(options.asOfWriteIso.trim()) : Number.NaN;
+  const includeHistory = Boolean(options?.includeHistory);
+
   return state.episodes
     .map((ep, idx) => {
       const eventTs =
@@ -192,6 +208,22 @@ export function buildLocalTimelineEvents(
       const tb = mapTierToTrustBucket(ep.sourceTrustTier, ep.sourceOrigin);
       const prevEp = idx > 0 ? state.episodes[idx - 1].traceId : null;
       const nextEp = idx < state.episodes.length - 1 ? state.episodes[idx + 1].traceId : null;
+      const validFromIso = new Date(eventTs * 1000).toISOString();
+      const temporalTriples: TemporalTripleTimelineItem[] = ep.triples.map((t, ti) => ({
+        triple_id: `tt_local_${ep.traceId}_${ti}`,
+        subject: t.subject,
+        predicate: t.predicate,
+        object: t.object,
+        functional: true,
+        negated: false,
+        valid_from_iso: validFromIso,
+        valid_to_iso: null,
+        recorded_at_iso: validFromIso,
+        superseded_at_iso: null,
+        trust_tier: ep.sourceTrustTier,
+        provenance: `local:${ep.sourceOrigin}`,
+        status: 'active',
+      }));
       return {
         episode_id: ep.traceId,
         agent_id: ep.sourceOrigin,
@@ -212,6 +244,7 @@ export function buildLocalTimelineEvents(
           source_episode_ids: [ep.traceId],
           confidence: ep.sourceTrustTier,
         })),
+        temporal_triples: temporalTriples,
         prev_episode_id: prevEp,
         next_episode_id: nextEp,
         sequence_chain: [prevEp, ep.traceId, nextEp].filter(Boolean) as string[],
@@ -220,6 +253,16 @@ export function buildLocalTimelineEvents(
     .filter((ev) => ev.status === 'ACTIVE')
     .filter((ev) => ev.event_timestamp >= startTs && ev.event_timestamp <= endTs)
     .filter((ev) => !normLoc || (ev.location ?? '').toLowerCase() === normLoc)
+    .filter((ev) => {
+      const evMs = ev.event_timestamp * 1000;
+      if (Number.isFinite(asOfEventMs) && evMs > asOfEventMs) return false;
+      if (Number.isFinite(asOfWriteMs) && ev.created_at * 1000 > asOfWriteMs) return false;
+      if (!includeHistory) {
+        const hasActive = (ev.temporal_triples ?? []).some((t) => t.status === 'active');
+        if ((ev.temporal_triples?.length ?? 0) > 0 && !hasActive) return false;
+      }
+      return true;
+    })
     .sort((a, b) => a.event_timestamp - b.event_timestamp);
 }
 
@@ -495,4 +538,238 @@ export function buildLocalMarkdownExport(state: SynapseObservatoryState): string
   }
   lines.push('', '## Kausale Relationen', '- [[Firmware-Update]] --[causes (0.92)]--> [[Druckabfall]]');
   return lines.join('\n') + '\n';
+}
+
+export function buildLocalScopeAcls(): ScopeACLRecord[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return [
+    {
+      acl_id: 'acl_default_hermes',
+      tenant_id: 'default',
+      project_id: 'default',
+      agent_id: 'hermes',
+      can_read: true,
+      can_write: true,
+      can_read_users: ['self', 'default'],
+      can_cross_project: false,
+      max_trust_bucket: 'TRUSTED_INTERNAL',
+      updated_at: nowSec,
+    },
+    {
+      acl_id: 'acl_demo_claude',
+      tenant_id: 'demo_org',
+      project_id: 'core_app',
+      agent_id: 'claude',
+      can_read: true,
+      can_write: false,
+      can_read_users: ['self'],
+      can_cross_project: false,
+      max_trust_bucket: 'VERIFIED_AGENT',
+      updated_at: nowSec,
+    },
+  ];
+}
+
+export function buildLocalPartitionStats(state: SynapseObservatoryState): PartitionStatsRecord {
+  return {
+    max_active_partitions: 8,
+    active_partition_count: 1,
+    cold_reload_count: 0,
+    eviction_count: 0,
+    max_reload_ms: 0,
+    partitions: [
+      {
+        tenant_id: 'default',
+        project_id: 'default',
+        indexed_entries: state.episodes.length + state.nsmNodeCount,
+        ca3_pairs: state.ca3PairRefcountSize,
+        last_reload_ms: 0,
+      },
+    ],
+  };
+}
+
+export function buildLocalBridgeStatuses(): BridgeStateSummaryRecord[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return [
+    {
+      state_key: 'bridge_state:coding_agent_md:default:default:demo_claude',
+      bridge_name: 'coding_agent_md',
+      target_path: 'CLAUDE.md (Demo)',
+      tenant_id: 'default',
+      project_id: 'default',
+      updated_at: nowSec - 120,
+      last_sync_summary: {
+        direction: 'both',
+        imported_count: 2,
+        exported_count: 4,
+        skipped_unchanged: 1,
+        blocked_secrets: 0,
+      },
+    },
+    {
+      state_key: 'bridge_state:obsidian_delta:default:default:demo_vault',
+      bridge_name: 'obsidian_delta',
+      target_path: 'vault/00_Synapse_Memory (Demo)',
+      tenant_id: 'default',
+      project_id: 'default',
+      updated_at: nowSec - 60,
+      last_sync_summary: {
+        bidirectional: true,
+        notes_written: 3,
+        notes_unchanged: 0,
+        imported_notes: 1,
+        blocked_secrets: 0,
+      },
+    },
+  ];
+}
+
+export function buildLocalProceduralPolicies(
+  state: SynapseObservatoryState
+): ProceduralPolicySummaryRecord[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return state.policies.map((pol, idx) => ({
+    policy_id: pol.policyId,
+    action_plan: [
+      {
+        action: pol.actionSequence[0] ?? pol.policyId,
+        outcome_summary: pol.actionSequence.join(' -> '),
+      },
+    ],
+    q_value: pol.qValueEstimate,
+    success_rate: pol.qValueEstimate >= 0 ? Math.min(1, 0.55 + pol.qValueEstimate * 0.4) : 0.2,
+    execution_count: 2 + idx,
+    stiffness: 0.35,
+    source_episode_ids: pol.triggerTags,
+    updated_at: nowSec,
+  }));
+}
+
+export function buildLocalEvalReport(
+  suite: EvalSuiteName = 'all',
+  seed = 42
+): EvalLatestResponse {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const includeCore = suite === 'core_ablation' || suite === 'all';
+  const includeBitemporal = suite === 'bitemporal' || suite === 'all';
+  const includeIsolation = suite === 'isolation' || suite === 'all';
+  const baseline = {
+    variant_name: 'baseline_core',
+    hit_at_1: 1.0,
+    hit_at_3: 1.0,
+    mrr: 1.0,
+    abstention_accuracy: 1.0,
+    role_inversion_conflict_recall: 0.0,
+    replay_topic_coverage: 0.0,
+    multi_hop_hit_rate: 0.75,
+    repeat_poison_quarantine_rate: 0.0,
+    recall_p50_ms: 4.0,
+    recall_p95_ms: 4.5,
+    consolidate_ms: 8.4,
+  };
+  return {
+    available: true,
+    updated_at: nowSec,
+    report: {
+      schema_version: '1.0',
+      seed,
+      suite,
+      passed: true,
+      core_ablation: includeCore
+        ? {
+            baseline,
+            variants: [baseline],
+            evidence_gates: [
+              {
+                feature: 'use_low_rank_projection',
+                target_metric: 'mrr',
+                baseline_value: 1.0,
+                variant_value: 0.97,
+                delta: -0.03,
+                mrr_delta: -0.03,
+                p95_overhead_ms: -0.27,
+                p95_overhead_ratio: -0.06,
+                decision: 'CANDIDATE_DEFER',
+                rationale: 'Demo-Baseline aus M2-Eval',
+              },
+              {
+                feature: 'use_phasor_binding',
+                target_metric: 'role_inversion_conflict_recall',
+                baseline_value: 0.0,
+                variant_value: 1.0,
+                delta: 1.0,
+                mrr_delta: 0.0,
+                p95_overhead_ms: 0.27,
+                p95_overhead_ratio: 0.06,
+                decision: 'CORE_DEFAULT',
+                rationale: 'Demo-Baseline aus M2-Eval',
+              },
+              {
+                feature: 'use_qubo_replay',
+                target_metric: 'replay_topic_coverage',
+                baseline_value: 0.0,
+                variant_value: 1.0,
+                delta: 1.0,
+                mrr_delta: 0.0,
+                p95_overhead_ms: 1.8,
+                p95_overhead_ratio: 0.4,
+                decision: 'CORE_DEFAULT',
+                rationale: 'Demo-Baseline aus M2-Eval',
+              },
+              {
+                feature: 'use_quantum_walk_reasoning',
+                target_metric: 'multi_hop_hit_rate',
+                baseline_value: 0.75,
+                variant_value: 1.0,
+                delta: 0.25,
+                mrr_delta: 0.0,
+                p95_overhead_ms: 1.2,
+                p95_overhead_ratio: 0.27,
+                decision: 'CORE_DEFAULT',
+                rationale: 'Demo-Baseline aus M2-Eval',
+              },
+              {
+                feature: 'use_sdr_margin_guard',
+                target_metric: 'repeat_poison_quarantine_rate',
+                baseline_value: 0.0,
+                variant_value: 1.0,
+                delta: 1.0,
+                mrr_delta: 0.0,
+                p95_overhead_ms: 0.5,
+                p95_overhead_ratio: 0.11,
+                decision: 'CORE_DEFAULT',
+                rationale: 'Demo-Baseline aus M2-Eval',
+              },
+            ],
+          }
+        : null,
+      bitemporal: includeBitemporal
+        ? {
+            total_queries: 42,
+            exact_matches: 42,
+            temporal_exact_match: 1.0,
+            event_time_accuracy: 1.0,
+            write_time_accuracy: 1.0,
+            boundary_accuracy: 1.0,
+            abstention_accuracy: 1.0,
+            p50_ms: 1.3,
+            p95_ms: 2.3,
+          }
+        : null,
+      isolation: includeIsolation
+        ? {
+            total_probes: 14,
+            leaks_detected: 0,
+            isolation_leak_rate: 0.0,
+            acl_denials_verified: 3,
+            user_isolation_verified: true,
+            eviction_count: 11,
+            cold_reload_count: 12,
+            cold_reload_ms: 94.3,
+            p95_ms: 111.2,
+          }
+        : null,
+    },
+  };
 }

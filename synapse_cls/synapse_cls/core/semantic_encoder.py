@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from synapse_cls.core.fast_extractor import expand_aliases
-from synapse_cls.core.quantum_math import LowRankTensorProjector
+from synapse_cls.experimental.quantum_math import LowRankTensorProjector
 
 logger = logging.getLogger(__name__)
 _WORD_RE = re.compile(r"[a-z0-9äöüß_]+", re.IGNORECASE)

@@ -43,11 +43,10 @@ def test_intra_transaction_ca3_ref_count_consistency(tmp_path: Path) -> None:
             engine.hippocampus.remove_episode_weights(tx, "ep_a", shared_bits, 1.0)
             engine.hippocampus.remove_episode_weights(tx, "ep_b", shared_bits + [50], 0.75)
 
-            with pytest.raises(RuntimeError):
-                with tx.savepoint("revert_add"):
-                    engine.hippocampus.record_episode_weights(tx, "ep_temp", [10, 20], 1.0)
-                    assert tx.ca3_staged_pairs[(10, 20)] == (1.0, 1)
-                    raise RuntimeError("abort inner")
+            with pytest.raises(RuntimeError), tx.savepoint("revert_add"):
+                engine.hippocampus.record_episode_weights(tx, "ep_temp", [10, 20], 1.0)
+                assert tx.ca3_staged_pairs[("default", "default", 10, 20)] == (1.0, 1)
+                raise RuntimeError("abort inner")
 
         assert engine.hippocampus.ca3_pair_count() == 0
         with engine.storage.read_connection() as rconn:

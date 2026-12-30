@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "synapse-cls"
-version = "5.0.0"
-description = "Two-tier cognitive hybrid memory system (RAM compute kernel + SQLite WAL persistence) with v5.0 quantum-inspired algebra & offline semantic SDRs"
+version = "6.0.0"
+description = "Local-first cognitive hybrid memory system (RAM compute kernel + SQLite WAL) with bi-temporal time-travel, tenant/ACL isolation, verified unlearning, procedural action-outcomes, and local bridges"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.26,<3.0",
@@ -57,3 +57,11 @@ addopts = "-q"
 markers = [
     "benchmark: Performance and latency benchmark suite",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "UP", "I", "SIM"]
+ignore = ["E501", "UP017", "SIM105", "SIM108"]

@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import struct
-from enum import Enum
-from typing import Any
+from enum import StrEnum
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 
-
-class TrustBucket(str, Enum):
+class TrustBucket(StrEnum):
     """Monotone Vertrauenshierarchie für Akteure, Knoten und Rekonsolidierung."""
 
     UNVERIFIED_CHAT = "UNVERIFIED_CHAT"
@@ -45,30 +45,30 @@ _TRUST_CA3_WEIGHT: dict[TrustBucket, float] = {
 }
 
 
-class EpisodeStatus(str, Enum):
+class EpisodeStatus(StrEnum):
     ACTIVE = "ACTIVE"
     QUARANTINED = "QUARANTINED"
     CORRUPTED = "CORRUPTED"
 
 
-class ConflictResolutionState(str, Enum):
+class ConflictResolutionState(StrEnum):
     OPEN = "OPEN"
     RECONSOLIDATED = "RECONSOLIDATED"
     REJECTED = "REJECTED"
 
 
-class ConfidenceVerdict(str, Enum):
+class ConfidenceVerdict(StrEnum):
     GESICHERT = "gesichert"
     WAHRSCHEINLICH = "wahrscheinlich"
     REKONSTRUIERT_UNSICHER = "rekonstruiert/unsicher"
 
 
-class RecordType(str, Enum):
+class RecordType(StrEnum):
     EPISODIC = "episodic"
     SEMANTIC = "semantic"
 
 
-class AuditOperation(str, Enum):
+class AuditOperation(StrEnum):
     REMEMBER = "REMEMBER"
     RECALL = "RECALL"
     SLEEP = "SLEEP"
@@ -79,6 +79,8 @@ class AuditOperation(str, Enum):
     CORRUPTION_DETECTED = "CORRUPTION_DETECTED"
     GOVERNANCE_DENIED = "GOVERNANCE_DENIED"
     POLICY_UPDATED = "POLICY_UPDATED"
+    ACTION_OUTCOME = "ACTION_OUTCOME"
+    BRIDGE_SYNC = "BRIDGE_SYNC"
 
 
 class SemanticTriple(BaseModel):
@@ -188,6 +190,8 @@ class RecallResult(BaseModel):
     completed_bits: tuple[int, ...] = Field(default_factory=tuple)
     corrupted_ids_detected: tuple[str, ...] = Field(default_factory=tuple)
     latency_ms: float = Field(ge=0.0)
+    as_of_event_iso: str | None = None
+    as_of_write_iso: str | None = None
     formatted_output: dict[str, Any] | None = None
 
 
@@ -228,6 +232,30 @@ class PruningResult(BaseModel):
     post_prune_error_rate: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class DeletionCertificate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    certificate_id: str
+    tenant_id: str
+    project_id: str
+    tag_sha256: str
+    executed_by_agent_id: str
+    executed_at_iso: str
+    secure_delete_enabled: bool
+    wal_checkpoint_mode: str
+    wal_checkpoint_pages: tuple[int, int, int]
+    deleted_episodes: int = Field(ge=0)
+    deleted_temporal_triples: int = Field(ge=0)
+    deleted_semantic_nodes: int = Field(ge=0)
+    cleaned_mixed_nodes: int = Field(ge=0)
+    deleted_semantic_edges: int = Field(ge=0)
+    cleaned_procedural_policies: int = Field(ge=0)
+    residual_episode_count: int = Field(ge=0)
+    residual_temporal_triple_count: int = Field(ge=0)
+    verified_clean: bool
+    certificate_sha256: str
+
+
 class UnlearnResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -238,6 +266,7 @@ class UnlearnResult(BaseModel):
     deleted_semantic_edges: int = Field(ge=0)
     cleaned_procedural_policies: int = Field(ge=0)
     wal_checkpoint_pages: tuple[int, int, int] = (0, 0, 0)
+    certificate: DeletionCertificate | None = None
 
 
 class ProceduralPolicySummary(BaseModel):
@@ -251,6 +280,47 @@ class ProceduralPolicySummary(BaseModel):
     stiffness: float
     source_episode_ids: tuple[str, ...]
     updated_at: int
+
+
+class ActionOutcomeResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    policy_id: str
+    merged: bool
+    action_name: str
+    tool_name: str | None = None
+    q_value: float
+    success_rate: float = Field(ge=0.0, le=1.0)
+    execution_count: int = Field(ge=1)
+    stiffness: float = Field(ge=0.0, le=1.0)
+    recommendation: Literal["PREFERRED", "NEUTRAL", "AVOID"]
+    updated_at: int
+
+
+class ActionPolicySuggestion(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    policy_id: str
+    action_name: str
+    tool_name: str | None = None
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    outcome_summary: str | None = None
+    q_value: float
+    success_rate: float = Field(ge=0.0, le=1.0)
+    execution_count: int = Field(ge=1)
+    overlap_bits: int = Field(ge=0)
+    score: float
+    recommendation: Literal["PREFERRED", "NEUTRAL", "AVOID"]
+    source_episode_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class ActionSuggestionResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    recommended: tuple[ActionPolicySuggestion, ...] = Field(default_factory=tuple)
+    avoid_warnings: tuple[ActionPolicySuggestion, ...] = Field(default_factory=tuple)
+    neutral: tuple[ActionPolicySuggestion, ...] = Field(default_factory=tuple)
+    latency_ms: float = Field(ge=0.0)
 
 
 class TemporalEventRecord(BaseModel):
@@ -348,6 +418,18 @@ class ConflictResolutionResult(BaseModel):
 def canonical_json(data: Any) -> str:
     """Deterministische JSON-Serialisierung ohne Whitespace- oder Key-Order-Varianz."""
     return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def compute_deletion_certificate_hash(payload: dict[str, Any]) -> str:
+    """Berechnet den kanonischen SHA-256-Signaturhash für ein DeletionCertificate."""
+    clean_payload = {k: v for k, v in payload.items() if k != "certificate_sha256"}
+    return hashlib.sha256(canonical_json(clean_payload).encode("utf-8")).hexdigest()
+
+
+def verify_deletion_certificate(cert: DeletionCertificate) -> bool:
+    """Prüft die kryptografische Integrität eines ausgestellten DeletionCertificate."""
+    expected = compute_deletion_certificate_hash(cert.model_dump(mode="json"))
+    return hmac.compare_digest(expected, cert.certificate_sha256)
 
 
 def compute_episode_content_hash(

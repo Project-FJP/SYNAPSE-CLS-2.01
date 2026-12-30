@@ -29,7 +29,7 @@ export const HOST_ADAPTERS: Record<HostAdapterMode, HostPlatformAdapter> = {
     supportsMultiWindowPopout: true,
     supportsSessionDetach: true,
     newWindowShortcut: 'Alt + N',
-    transportProtocol: 'Local Express OS-Bridge + Web/Electron Window Manager',
+    transportProtocol: 'Local Express OS-Bridge + Web Window Manager',
     detectHostEnvironment: () =>
       typeof navigator !== 'undefined' ? navigator.platform || 'Desktop Browser' : 'Node Runtime',
     buildPopoutUrl: (windowId, sessionId) => {

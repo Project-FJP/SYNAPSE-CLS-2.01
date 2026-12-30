@@ -67,6 +67,7 @@ import {
   setBackendApiToken,
   type BackendConnectionStatus,
 } from './engine/apiClient';
+import { createObservatoryDataSource } from './engine/observatoryDataSource';
 import type { AgentPolicyRecord, ProceduralPolicySummaryRecord } from './types/synapse';
 import { osClient } from './engine/osClient';
 import {
@@ -74,8 +75,6 @@ import {
   createInitialObservatoryState,
   executeSafePruning,
   reconsolidateEpisode,
-  rememberTextEpisode,
-  runSleepReplay,
   toggleAchMode,
   type ConnectedAgent,
   type EpisodicRecord,
@@ -201,6 +200,20 @@ export default function App() {
     apiBase: settings.backendUrl,
     latencyMs: null,
   });
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const dataSource = useMemo(
+    () =>
+      createObservatoryDataSource({
+        connected: backend.mode === 'connected',
+        apiBase: backend.apiBase,
+        getState: () => stateRef.current,
+        setState,
+      }),
+    [backend.apiBase, backend.mode]
+  );
 
   const toastTimerRef = useRef<number | null>(null);
   const windowSaveTimerRef = useRef<number | null>(null);
@@ -561,7 +574,10 @@ export default function App() {
       );
       return res.windows;
     });
-    void osClient.appendLog('INFO', 'window-manager', `Neues Hermes-Fenster geöffnet (${targetId})`).then(() => refreshOsData());
+    void osClient
+      .appendLog('INFO', 'window-manager', `Neues Hermes-Fenster geöffnet (${targetId})`)
+      .then(() => refreshOsData())
+      .catch(() => undefined);
     showToast('Neues Hermes-Fenster geöffnet', 'success');
   }, [refreshOsData, showToast, state.agents, updateWindows, viewport]);
 
@@ -677,7 +693,10 @@ export default function App() {
   function handleChangeAdapter(mode: HostAdapterMode) {
     const next = { ...settings, adapterMode: mode };
     void handleSaveSettings(next);
-    void osClient.appendLog('INFO', 'adapter', `Host-Adapter gewechselt auf: ${HOST_ADAPTERS[mode].label}`).then(() => refreshOsData());
+    void osClient
+      .appendLog('INFO', 'adapter', `Host-Adapter gewechselt auf: ${HOST_ADAPTERS[mode].label}`)
+      .then(() => refreshOsData())
+      .catch(() => undefined);
   }
 
   async function handleProcessAction(id: string, action: 'start' | 'stop' | 'restart' | 'ping') {
@@ -794,13 +813,9 @@ export default function App() {
   async function handleRunSleepReplay() {
     if (backend.mode === 'connected') {
       try {
-        const res = await postBackendJson<{ episodes_replayed?: number }>(backend.apiBase, '/sleep', {
-          batch_size: 50,
-          consolidation_step: 0.5,
-          cycles: 1,
-        });
+        const res = await dataSource.triggerSleep('system_admin');
         await syncFromBackend(backend.apiBase);
-        showToast(`Sleep Replay abgeschlossen · ${res.episodes_replayed ?? 0} replayed`, 'success');
+        showToast(`Sleep Replay abgeschlossen · ${res.episodesReplayed} replayed`, 'success');
       } catch (err) {
         showToast(
           `Sleep Replay fehlgeschlagen: ${err instanceof Error ? err.message : 'API-Fehler'}`,
@@ -809,12 +824,12 @@ export default function App() {
       }
       return;
     }
-    setState((prev) => {
-      const res = runSleepReplay(prev);
-      showToast(`Sleep Replay abgeschlossen · ${res.consolidatedCount} Trace(s) konsolidiert (Demo)`, 'success');
-      return res.nextState;
-    });
-    void osClient.appendLog('INFO', 'engine', 'Offline Sleep Replay Zyklus ausgeführt').then(() => refreshOsData());
+    const res = await dataSource.triggerSleep('system_admin');
+    showToast(`Sleep Replay abgeschlossen · ${res.episodesReplayed} Trace(s) konsolidiert (Demo)`, 'success');
+    void osClient
+      .appendLog('INFO', 'engine', 'Offline Sleep Replay Zyklus ausgeführt')
+      .then(() => refreshOsData())
+      .catch(() => undefined);
   }
 
   async function handleExecutePruning() {
@@ -855,7 +870,10 @@ export default function App() {
       showToast(`Safe Pruning abgeschlossen · ${res.prunedCount} bereinigt (Demo)`, 'success');
       return res.nextState;
     });
-    void osClient.appendLog('INFO', 'engine', 'Safe Pruning mit 4%-Circuit-Breaker ausgeführt').then(() => refreshOsData());
+    void osClient
+      .appendLog('INFO', 'engine', 'Safe Pruning mit 4%-Circuit-Breaker ausgeführt')
+      .then(() => refreshOsData())
+      .catch(() => undefined);
   }
 
   function handleToggleGuard(guardKey: keyof HardGuards) {
@@ -908,7 +926,10 @@ export default function App() {
           'error'
         );
       }
-      void osClient.appendLog('INFO', 'unlearn', `Live Cascade-Unlearning für Tag "${cleanTag}"`).then(() => refreshOsData());
+      void osClient
+        .appendLog('INFO', 'unlearn', `Live Cascade-Unlearning für Tag "${cleanTag}"`)
+        .then(() => refreshOsData())
+        .catch(() => undefined);
       return;
     }
     setState((prev) => {
@@ -916,7 +937,10 @@ export default function App() {
       showToast(`${res.purgedCount} Trace(s) für "${cleanTag}" gelöscht (Demo)`, 'success');
       return res.nextState;
     });
-    void osClient.appendLog('INFO', 'unlearn', `Offline Cascade-Unlearning für Tag "${cleanTag}"`).then(() => refreshOsData());
+    void osClient
+      .appendLog('INFO', 'unlearn', `Offline Cascade-Unlearning für Tag "${cleanTag}"`)
+      .then(() => refreshOsData())
+      .catch(() => undefined);
   }
 
   async function handleReconsolidate(params: {
@@ -972,44 +996,38 @@ export default function App() {
   }): Promise<{ traceId: string | null; tripleCount: number; dropped?: boolean; error?: string }> {
     if (backend.mode === 'connected') {
       try {
-        const res = await postBackendJson<{
-          accepted?: boolean;
-          episode_id?: string | null;
-          dropped_by_predictive_coding?: boolean;
-        }>(backend.apiBase, '/remember', {
-          agent_id: params.trustedInternal ? 'system_admin' : params.sourceOrigin || 'hermes',
+        const res = await dataSource.rememberText({
           text: params.text,
+          agentId: params.sourceOrigin,
+          trustTier: params.sourceTrustTier,
+          trustedInternal: params.trustedInternal,
           tags: [params.sourceOrigin],
-          requested_trust: params.trustedInternal
-            ? 'TRUSTED_INTERNAL'
-            : params.sourceTrustTier >= 0.7
-              ? 'VERIFIED_AGENT'
-              : 'UNVERIFIED_CHAT',
         });
         await syncFromBackend(backend.apiBase);
-        if (res.dropped_by_predictive_coding || !res.accepted) {
+        if (res.dropped) {
           showToast('Durch Predictive-Coding-Gate verworfen', 'warn');
           return { traceId: null, tripleCount: 0, dropped: true };
         }
-        const id = res.episode_id ?? null;
-        showToast(id ? `${id} live gespeichert` : 'Live gespeichert', 'success');
-        return { traceId: id, tripleCount: 1 };
+        showToast(res.traceId ? `${res.traceId} live gespeichert` : 'Live gespeichert', 'success');
+        return { traceId: res.traceId, tripleCount: res.tripleCount };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Speichern fehlgeschlagen';
         showToast(`POST /remember fehlgeschlagen: ${msg}`, 'error');
         return { traceId: null, tripleCount: 0, error: msg };
       }
     }
-    let traceId: string | null = null;
-    let tripleCount = 0;
-    setState((prev) => {
-      const res = rememberTextEpisode(prev, params);
-      traceId = res.createdEpisode?.traceId ?? null;
-      tripleCount = res.triples.length;
-      showToast(traceId ? `${traceId} kodiert (${tripleCount} Tripel, Demo)` : 'Keine gültigen Tripel extrahiert', traceId ? 'success' : 'warn');
-      return res.nextState;
+    const res = await dataSource.rememberText({
+      text: params.text,
+      agentId: params.sourceOrigin,
+      trustTier: params.sourceTrustTier,
+      trustedInternal: params.trustedInternal,
+      tags: [params.sourceOrigin],
     });
-    return { traceId, tripleCount };
+    showToast(
+      res.traceId ? `${res.traceId} kodiert (${res.tripleCount} Tripel, Demo)` : 'Keine gültigen Tripel extrahiert',
+      res.traceId ? 'success' : 'warn'
+    );
+    return { traceId: res.traceId, tripleCount: res.tripleCount };
   }
 
   const handleRecallText =
@@ -1025,7 +1043,7 @@ export default function App() {
                 agent_id?: string | null;
                 trust_bucket: string;
               }[];
-              formatted_output?: { formatted?: string } | null;
+              formatted_output?: { content?: string } | null;
             }>(backend.apiBase, '/recall', { query_text: query, top_k: 5 });
 
             const primaryProv = res.provenance?.[0];
@@ -1039,13 +1057,17 @@ export default function App() {
               confidence: Number(Math.max(0.1, 1 - (res.reconstructed_gap_ratio ?? 0.2)).toFixed(2)),
               verified: isVerified,
               gapRatioPct: Math.max(0, Math.min(100, Math.round((res.reconstructed_gap_ratio ?? 0.1) * 100))),
-              summary: res.formatted_output?.formatted || tripleSummary || 'Kein Treffer in CA3.',
+              summary: res.formatted_output?.content || tripleSummary || 'Kein Treffer in CA3.',
               sourceOrigin: primaryProv?.agent_id || primaryProv?.trust_bucket || 'semantic_prior',
               trustTier: res.verdict === 'gesichert' ? 0.94 : isVerified ? 0.78 : 0.45,
               sequenceEpoch: primaryProv ? `trace:${primaryProv.record_id}` : 'semantic_prior',
               semanticBackend: backend.semanticBackend,
             };
-          } catch {
+          } catch (err) {
+            showToast(
+              `Live-Abruf fehlgeschlagen: ${err instanceof Error ? err.message : 'API-Fehler'}`,
+              'error'
+            );
             return null;
           }
         }
@@ -1070,7 +1092,11 @@ export default function App() {
               actionSequence: res.policy.action_sequence,
               triggerTags: res.policy.trigger_tags,
             };
-          } catch {
+          } catch (err) {
+            showToast(
+              `Policy-Auswahl fehlgeschlagen: ${err instanceof Error ? err.message : 'API-Fehler'}`,
+              'error'
+            );
             return null;
           }
         }
@@ -1086,7 +1112,7 @@ export default function App() {
             : 'UNVERIFIED_CHAT';
       try {
         await putBackendJson(backend.apiBase, `/agents/${encodeURIComponent(agentId)}/policy`, {
-          admin_agent_id: 'dashboard_ui',
+          admin_agent_id: 'system_admin',
           max_trust_bucket: maxTrustBucket,
         });
         await syncFromBackend(backend.apiBase);
@@ -1111,7 +1137,7 @@ export default function App() {
     if (backend.mode === 'connected') {
       try {
         await putBackendJson(backend.apiBase, `/agents/${encodeURIComponent(agentId)}/policy`, {
-          admin_agent_id: 'dashboard_ui',
+          admin_agent_id: 'system_admin',
           is_quarantined: nextQ,
         });
         await syncFromBackend(backend.apiBase);
@@ -1153,7 +1179,7 @@ export default function App() {
             : 'UNVERIFIED_CHAT';
       try {
         await putBackendJson(backend.apiBase, `/agents/${encodeURIComponent(safeId)}/policy`, {
-          admin_agent_id: 'dashboard_ui',
+          admin_agent_id: 'system_admin',
           max_trust_bucket: maxTrustBucket,
           can_write: trust >= 0.5,
           is_quarantined: trust < 0.5,
@@ -1290,10 +1316,18 @@ export default function App() {
           logs={logs}
           onRefreshLogs={() => void refreshOsData()}
           onClearLogs={() =>
-            void osClient.clearLogs().then((res) => {
-              setLogs(Array.isArray(res?.logs) ? res.logs : []);
-              showToast('Log-Puffer geleert', 'info');
-            })
+            void osClient
+              .clearLogs()
+              .then((res) => {
+                setLogs(Array.isArray(res?.logs) ? res.logs : []);
+                showToast('Log-Puffer geleert', 'info');
+              })
+              .catch((err) => {
+                showToast(
+                  `Log-Puffer konnte nicht geleert werden: ${err instanceof Error ? err.message : 'OS-Bridge Fehler'}`,
+                  'error'
+                );
+              })
           }
           onExportLogs={(fmt) => void handleExportLogs(fmt)}
           onRunTerminalCommand={async (cmd) => {
@@ -1328,8 +1362,7 @@ export default function App() {
                 showToast('Systemdaten aktualisiert', 'info');
               })
               .catch((err) => {
-                const msg =
-                  err instanceof Error ? err.message : 'Systemdaten konnten nicht geladen werden';
+                const msg = `Systemdaten nicht abrufbar: ${err instanceof Error ? err.message : 'OS-Bridge Fehler'}`;
                 setDiagnosticsError(msg);
                 showToast(msg, 'error');
               })

@@ -116,7 +116,7 @@ def test_fastapi_endpoints_and_quarantine_governance(tmp_path: Path) -> None:
             health_res = client.get("/health")
             assert health_res.status_code == 200
             health_json = health_res.json()
-            assert health_json["version"] == "5.0.0"
+            assert health_json["version"] == "6.0.0"
             assert health_json["sleep_scheduler_running"] is True
 
             r_mem = client.post(
@@ -135,7 +135,11 @@ def test_fastapi_endpoints_and_quarantine_governance(tmp_path: Path) -> None:
 
             state_res = client.get("/api/state")
             assert state_res.status_code == 200
-            assert state_res.json()["hms_trace_count"] >= 1
+            state_json = state_res.json()
+            assert state_json["hms_trace_count"] >= 1
+            assert state_json["schema_version"] == 8
+            assert state_json["active_partition_count"] >= 1
+            assert state_json["bridge_count"] >= 0
 
             recent_res = client.get("/api/episodes/recent?limit=10")
             assert recent_res.status_code == 200
@@ -145,7 +149,7 @@ def test_fastapi_endpoints_and_quarantine_governance(tmp_path: Path) -> None:
             assert r_rec.status_code == 200
             assert r_rec.json()["verdict"] == "gesichert"
 
-            assert client.post("/sleep", json={"cycles": 1}).status_code == 200
+            assert client.post("/sleep", json={"agent_id": "system_admin", "cycles": 1}).status_code == 200
             pol_sel_res = client.post(
                 "/api/policy/select",
                 json={"context_cues": ["port:8443"], "goal": "Gateway"},
@@ -349,7 +353,7 @@ def test_fastapi_paket_b_agents_conflicts_and_health_auth(
             # Unauthenticated /health exposes only minimal liveness info
             h_min = client.get("/health")
             assert h_min.status_code == 200
-            assert h_min.json() == {"status": "ok"}
+            assert h_min.json() == {"status": "ok", "auth_required": True}
 
             # Protected endpoints reject missing Bearer token
             assert client.get("/agents").status_code == 401
@@ -487,3 +491,42 @@ def test_plugin_bundle_manifests_are_valid() -> None:
     assert "get_agent_briefing" in skill_md
     assert "unlearn_tag" in skill_md
     assert (plugin_dir / "scripts" / "install_plugin.mjs").is_file()
+
+
+def test_fastapi_eval_endpoints_and_persistence(tmp_path: Path) -> None:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from synapse_cls.api.app import create_app
+
+    engine = SynapseEngine(tmp_path / "synapse.db")
+    try:
+        with TestClient(create_app(engine)) as client:
+            empty = client.get("/api/eval/latest")
+            assert empty.status_code == 200
+            assert empty.json() == {"available": False, "updated_at": None, "report": None}
+
+            denied = client.post(
+                "/api/eval/run",
+                json={"agent_id": "dashboard_ui", "suite": "bitemporal", "seed": 42},
+            )
+            assert denied.status_code == 403
+
+            run_res = client.post(
+                "/api/eval/run",
+                json={"agent_id": "system_admin", "suite": "bitemporal", "seed": 42},
+            )
+            assert run_res.status_code == 200
+            payload = run_res.json()
+            assert payload["available"] is True
+            assert isinstance(payload["updated_at"], int)
+            assert payload["report"]["passed"] is True
+            assert payload["report"]["bitemporal"]["exact_matches"] == 42
+
+            latest = client.get("/api/eval/latest")
+            assert latest.status_code == 200
+            assert latest.json()["available"] is True
+            assert latest.json()["report"]["bitemporal"]["exact_matches"] == 42
+    finally:
+        engine.close()

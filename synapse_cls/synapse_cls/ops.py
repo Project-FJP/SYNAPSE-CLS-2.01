@@ -12,15 +12,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from synapse_cls.core.extensions import build_agent_briefing, export_knowledge_markdown
-
 if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
+    from synapse_cls.core.scope import ScopeContext
     from synapse_cls.core.storage import SQLiteWALManager
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 8
 OBSIDIAN_MEMORY_DIRNAME = "00_Synapse_Memory"
 MAX_BACKUP_COLLISION_ATTEMPTS = 1_000  # BOUND: prevents unbounded filename probing under same-second collisions
 BACKUP_SQLITE_TIMEOUT_SECONDS = 30.0
@@ -298,7 +297,7 @@ def run_schema_migrations(
             else (db_path.parent / "backups").resolve()
         )
         try:
-            storage.wal_checkpoint("TRUNCATE")
+            storage.checkpoint_before_migration("TRUNCATE")
         except (sqlite3.Error, RuntimeError) as exc:
             # RATIONALE: Uninitialized/busy WAL checkpoint should not block taking a consistent SQLite online backup.
             logger.warning("Pre-migration WAL checkpoint skipped: %s", exc)
@@ -308,6 +307,121 @@ def run_schema_migrations(
     final_version = max(current_version, int(target_version))
     _write_schema_version(db_path, final_version)
     return final_version
+
+
+def dry_run_schema_migration(
+    db_path: Path | str,
+    *,
+    target_version: int = CURRENT_SCHEMA_VERSION,
+) -> dict[str, Any]:
+    """Prüft eine Schema-Migration auf einer temporären SQLite-Kopie ohne Veränderung der Produktiv-DB."""
+    from synapse_cls.core.storage import SQLiteWALManager
+
+    source = Path(db_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"Datenbankdatei nicht gefunden: {source}")
+
+    pre_version = _read_schema_version(source)
+    tables = (
+        "episodic_traces",
+        "temporal_triples",
+        "ca3_weights",
+        "semantic_nodes",
+        "semantic_edges",
+        "procedural_policies",
+    )
+
+    with tempfile.TemporaryDirectory(prefix="synapse_dry_run_") as tmp_dir:
+        tmp_db = Path(tmp_dir) / "dry_run_copy.db"
+        ro_uri = f"{source.as_uri()}?mode=ro"
+        src_conn = sqlite3.connect(ro_uri, uri=True, timeout=BACKUP_SQLITE_TIMEOUT_SECONDS)
+        dst_conn = sqlite3.connect(str(tmp_db), timeout=BACKUP_SQLITE_TIMEOUT_SECONDS)
+        try:
+            src_conn.backup(dst_conn)
+            dst_conn.commit()
+            pre_counts = {
+                tbl: int(dst_conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                for tbl in tables
+                if dst_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
+                ).fetchone()
+                is not None
+            }
+            pre_policies = (
+                int(dst_conn.execute("SELECT COUNT(*) FROM agent_policies").fetchone()[0])
+                if dst_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_policies'"
+                ).fetchone()
+                is not None
+                else 0
+            )
+        finally:
+            dst_conn.close()
+            src_conn.close()
+
+        _write_schema_version(tmp_db, pre_version)
+        mgr = SQLiteWALManager(tmp_db)
+        try:
+            mgr.initialize()
+            final_version = max(pre_version, int(target_version))
+            _write_schema_version(tmp_db, final_version)
+            with mgr.read_connection(consistent_snapshot=False) as rconn:
+                post_counts = {
+                    tbl: int(rconn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                    for tbl in tables
+                    if rconn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
+                    ).fetchone()
+                    is not None
+                }
+                post_policies = (
+                    int(rconn.execute("SELECT COUNT(*) FROM agent_policies").fetchone()[0])
+                    if rconn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_policies'"
+                    ).fetchone()
+                    is not None
+                    else 0
+                )
+                ic_row = rconn.execute("PRAGMA integrity_check").fetchone()
+                integrity = str(ic_row[0]) if ic_row else "unknown"
+                fk_violations = len(rconn.execute("PRAGMA foreign_key_check").fetchall())
+                ca3_pk_cols = [
+                    str(r["name"])
+                    for r in sorted(
+                        rconn.execute("PRAGMA table_info(ca3_weights)").fetchall(),
+                        key=lambda x: int(x["pk"]),
+                    )
+                    if int(r["pk"]) > 0
+                ]
+                sd_row = (
+                    mgr._writer_conn.execute("PRAGMA secure_delete").fetchone()
+                    if mgr._writer_conn is not None
+                    else None
+                )
+                secure_delete = int(sd_row[0]) if sd_row else 0
+        finally:
+            mgr.close()
+
+    return {
+        "dry_run": True,
+        "source_db": str(source),
+        "pre_version": pre_version,
+        "target_version": final_version,
+        "integrity_check": integrity,
+        "foreign_key_violations": fk_violations,
+        "secure_delete": secure_delete,
+        "ca3_weights_pk": ca3_pk_cols,
+        "row_counts_before": pre_counts,
+        "row_counts_after": post_counts,
+        "agent_policies_before": pre_policies,
+        "agent_policies_after": post_policies,
+        "ok": (
+            integrity.lower() == "ok"
+            and fk_violations == 0
+            and pre_counts == post_counts
+            and post_policies >= pre_policies
+        ),
+    }
 
 
 def _safe_filename(label: str, fallback: str = "concept") -> str:
@@ -432,59 +546,53 @@ def validate_vault_path(
     )
 
 
+def resolve_allowed_bridge_dirs(
+    configured_workspace: Path | str | None = None,
+) -> tuple[Path, ...]:
+    """Löst explizit erlaubte Basisverzeichnisse für lokale Bridge-Dateien (Fail-Closed wenn leer)."""
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(raw: Path | str | None) -> None:
+        if raw is None:
+            return
+        text = str(raw).strip()
+        if not text:
+            return
+        resolved = Path(text).expanduser().resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    _add(configured_workspace)
+    _add(os.environ.get("SYNAPSE_WORKSPACE_DIR"))
+    extra_allow = os.environ.get("SYNAPSE_ALLOWED_BRIDGE_DIRS", "").strip()
+    if extra_allow:
+        for part in extra_allow.split(os.pathsep):
+            _add(part)
+
+    return tuple(candidates)
+
+
 def sync_obsidian_vault(
     engine: SynapseEngine,
     vault_root: Path | str,
     *,
     allowed_roots: Sequence[Path | str] | None = None,
+    bidirectional: bool = False,
+    agent_id: str = "system_admin",
+    scope: ScopeContext | None = None,
+    redact_pii: bool | None = None,
 ) -> dict[str, Any]:
-    """Synchronisiert Live-Briefing, Übersicht und Konzept-Notizen atomar in 00_Synapse_Memory/."""
-    if not engine._initialized:
-        engine.initialize(hydrate=True)
+    """Synchronisiert Live-Briefing, Übersicht und Konzept-Notizen (optional 2-Wege-Delta) in 00_Synapse_Memory/."""
+    from synapse_cls.bridges.obsidian_delta import sync_obsidian_delta
 
-    if allowed_roots is not None:
-        resolved_root = validate_vault_path(vault_root, allowed_roots)
-    else:
-        raw_root = str(vault_root)
-        if not raw_root or not raw_root.strip() or "\x00" in raw_root:
-            raise ValueError("VAULT_PATH_DENIED: Ungültiger oder leerer Vault-Pfad.")
-        resolved_root = Path(raw_root).expanduser().resolve(strict=False)
-
-    memory_dir = (resolved_root / OBSIDIAN_MEMORY_DIRNAME).resolve()
-    if not memory_dir.is_relative_to(resolved_root):
-        raise ValueError("VAULT_PATH_DENIED: Ungültiges Vault-Zielverzeichnis.")
-
-    concepts_dir = (memory_dir / "concepts").resolve()
-    if not concepts_dir.is_relative_to(memory_dir):
-        raise ValueError("VAULT_PATH_DENIED: Ungültiges Konzept-Zielverzeichnis.")
-    concepts_dir.mkdir(parents=True, exist_ok=True)
-
-    briefing_md = build_agent_briefing(engine, max_chars=4000)
-    overview_md = export_knowledge_markdown(engine)
-
-    _atomic_write_text(memory_dir / "00_Live_Briefing.md", briefing_md.rstrip() + "\n")
-    _atomic_write_text(memory_dir / "01_Knowledge_Overview.md", overview_md.rstrip() + "\n")
-
-    active_files: set[Path] = set()
-    nodes = engine.semantic_memory.list_nodes()
-    for node in nodes:
-        id_suffix = _safe_filename(node.node_id[-6:], fallback="node")
-        filename = f"{_safe_filename(node.label)}__{id_suffix}.md"
-        concept_path = (concepts_dir / filename).resolve()
-        if not concept_path.is_relative_to(concepts_dir):
-            raise ValueError(f"Ungültiger Konzept-Dateipfad: {filename}")
-        _atomic_write_text(concept_path, _render_concept_note(engine, node))
-        active_files.add(concept_path)
-
-    stale_removed = 0
-    for existing in concepts_dir.glob("*.md"):
-        if existing.resolve() not in active_files:
-            existing.unlink(missing_ok=True)
-            stale_removed += 1
-
-    return {
-        "memory_dir": str(memory_dir),
-        "notes_written": 2 + len(active_files),
-        "concepts_written": len(active_files),
-        "stale_concepts_removed": stale_removed,
-    }
+    return sync_obsidian_delta(
+        engine,
+        vault_root,
+        allowed_roots=allowed_roots,
+        bidirectional=bidirectional,
+        agent_id=agent_id,
+        scope=scope,
+        redact_pii=redact_pii,
+    )

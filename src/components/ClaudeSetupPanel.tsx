@@ -428,13 +428,13 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
               <li><code className="font-mono text-verified">skills/synapse-ops-and-vault</code> — Sleep, Audit, Vault &amp; <code className="font-mono text-on-surface">launch_mcp.mjs</code></li>
             </ul>
             <p className="text-[11px] text-on-surface-variant pt-2 border-t border-outline-variant">
-              19 MCP-Tools &amp; 3 Resources (<code className="font-mono text-on-surface">briefing</code>, <code className="font-mono text-on-surface">health</code>, <code className="font-mono text-on-surface">inspector.html</code>) bereit.
+              {CORE_MCP_TOOLS.length} MCP-Tools &amp; 3 Resources (<code className="font-mono text-on-surface">briefing</code>, <code className="font-mono text-on-surface">health</code>, <code className="font-mono text-on-surface">inspector.html</code>) bereit.
             </p>
           </div>
         </div>
       )}
 
-      {/* Tab 4: GitHub Release v5.0.0 */}
+      {/* Tab 4: GitHub Release v6.0.0 */}
       {activeTab === 'github' && (
         <div
           id="setup-panel-github"
@@ -490,7 +490,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
             </div>
           </div>
 
-          {/* Right: Topics & Release Notes v5.0.0 */}
+          {/* Right: Topics & Release Notes v6.0.0 */}
           <div className="xl:col-span-6 flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">

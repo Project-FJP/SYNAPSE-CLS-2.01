@@ -1,11 +1,3 @@
-numpy>=1.26,<3.0
-pydantic>=2.6,<3.0
-fastapi>=0.110
-uvicorn>=0.29
-mcp>=1.0
-httpx>=0.27
-psutil
+-e ./synapse_cls[api,mcp]
 # Optional local dense embeddings & LLM format helpers:
-# fastembed>=0.3.0
-# tiktoken>=0.7.0
-# pyyaml>=6.0
+# -e ./synapse_cls[all]

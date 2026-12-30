@@ -8,7 +8,6 @@ from typing import Any, Literal
 from synapse_cls.core.temporal_models import TemporalSemanticTriple
 from synapse_cls.models import SemanticTriple
 
-
 CHARS_PER_TOKEN_HEURISTIC = 3.6  # ASSUMPTION: average characters per token for DE/EN mixed text without tiktoken
 
 

@@ -275,6 +275,24 @@ class ClaudeHaikuSleepClient:
         return json.loads(_strip_json_fences(text_content))
 
 
+def create_sleep_llm_from_env(config: SynapseConfig) -> SleepLLMClient | None:
+    """Erstellt optional einen System-2 Sleep-LLM-Client nur bei explizitem Opt-in."""
+    if not getattr(config.preset, "enable_sleep_llm", False):
+        return None
+    provider = os.environ.get("SYNAPSE_SLEEP_LLM_PROVIDER", "").strip().lower()
+    if provider == "ollama":
+        base_url = os.environ.get("SYNAPSE_OLLAMA_URL", "http://127.0.0.1:11434").strip()
+        model = os.environ.get("SYNAPSE_OLLAMA_MODEL", "llama3.1:8b").strip()
+        return OllamaSleepClient(model=model, base_url=base_url)
+    if provider == "claude":
+        api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        if not api_key:
+            return None
+        model = os.environ.get("SYNAPSE_CLAUDE_MODEL", "claude-3-5-haiku-latest").strip()
+        return ClaudeHaikuSleepClient(model=model, api_key=api_key)
+    return None
+
+
 class SafeMultiPhaseSleepPipeline:
     """4-Phasen-Schlaf-Pipeline (NREM, Bi-Temporale Triage, REM-Hypothesen, Guarded Soft-Delete)."""
 
