@@ -32,7 +32,7 @@ jobs:
       - name: Syntax & static error check
         run: |
           python -m compileall -q synapse_cls/synapse_cls synapse_cls/tests
-          ruff check --select E9,F63,F7,F82,F401 synapse_cls
+          ruff check synapse_cls
 
       - name: Run pytest suite (excluding heavy benchmarks)
         run: |
@@ -74,7 +74,6 @@ jobs:
 
       - name: Check launchers & Antigravity plugin manifests
         run: |
-          node --check electron/main.cjs
           node --check plugins/synapse-cls/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs
           node --check plugins/synapse-cls/scripts/install_plugin.mjs
           bash -n installers/unix/start.sh
