@@ -2,13 +2,21 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.2.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.3.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.3.0`
+
+* **Search by meaning (optional):** A local language model (EmbeddingGemma 2, Apache 2.0, about 210 MB download, about 500 MB RAM per running process) finds notes that share no word with the question, also across German and English. Install it once with `synapse-ctl model install` or `synapse-cls.exe --mode install-model`; after that nothing leaves the machine. `SYNAPSE_MEANING_SEARCH=off` switches it off, `synapse-ctl model remove` deletes it.
+* **Measured in SYNAPSE:** 45 of 52 paraphrased questions had the right note in first place (2 of 52 without the model), 16 of 16 direct questions stayed correct. A recall takes about 30 ms instead of 3 ms, and about 0.1 s with 10,000 notes (4 cloud CPU cores, no GPU).
+* **Similar is not proven:** Closeness shows the same topic, not an answer. Such hits carry `similarity`, never raise the verdict, and stay `rekonstruiert/unsicher` until the words confirm them.
+
+Only the first 512 tokens of a note (roughly 350 words) count for meaning; keyword search still covers the whole text.
 
 ## What's New in `v6.2.0`
 
@@ -91,8 +99,8 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.2.0, Python >=3.12)
-│   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,semantic,llm,dev,all], CLI script
+├── synapse_cls/                         # Primary modular Python package (v6.3.0, Python >=3.12)
+│   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,meaning,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)
 │   │   ├── __main__.py                  # CLI entrypoint (--mode api|mcp|selftest, auth & migrations)
@@ -128,7 +136,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 │   │   │   └── quantum_math.py            # UnitaryPhasorSpace, OnlineSDRMarginGuard, QUBO & Quantum Walk math (opt-in)
 │   │   ├── api/app.py                     # FastAPI application factory (lifespan, Bearer auth, CORS, unified REST governance)
 │   │   └── mcp/server.py                # 23 MCP tools & briefing/health/inspector resources
-│   └── tests/                           # 26 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
+│   └── tests/                           # 27 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
 ├── scripts/                               # Operational scripts (install.sh, update.sh, uninstall.sh, package_synapse_cls.py) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token
 ├── .stignore.example                    # Syncthing ignore template for Obsidian vault sync
@@ -153,6 +161,13 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 python3 -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e "./synapse_cls[api,mcp,dev]"
+```
+
+Optional search by meaning (see *What's New in `v6.3.0`*):
+
+```bash
+pip install -e "./synapse_cls[meaning]"
+synapse-ctl model install
 ```
 
 Optional semantic/formatting extras (`fastembed`, `tiktoken`, `pyyaml`):

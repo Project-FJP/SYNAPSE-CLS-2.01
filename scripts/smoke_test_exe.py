@@ -32,6 +32,7 @@ def test_selftest(exe: str, env: dict[str, str]) -> None:
         [exe, "--mode", "selftest"], env=env, capture_output=True, timeout=TIMEOUT_S, check=False
     )
     check("selftest", out.returncode == 0 and b'"status": "ok"' in out.stdout, out.stderr[-2000:])
+    check("Laufzeit für das Sprachmodell", b'"meaning_runtime": true' in out.stdout, out.stdout[-2000:])
 
 
 def _request(url: str, body: dict[str, Any] | None = None, token: str = "") -> str:

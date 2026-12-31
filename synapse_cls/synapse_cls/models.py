@@ -166,6 +166,8 @@ class ProvenanceRecord(BaseModel):
     trust_bucket: TrustBucket
     conflict_ids: tuple[str, ...] = Field(default_factory=tuple)
     text: str | None = None
+    # Inhaltliche Nähe zur Frage (Kosinus); belegt nicht, dass der Eintrag die Frage beantwortet
+    similarity: float | None = None
 
 
 class RememberResult(BaseModel):

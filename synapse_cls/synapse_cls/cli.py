@@ -15,8 +15,18 @@ from synapse_cls.api_server import resolve_api_token, run_api_server
 from synapse_cls.bridges import sync_coding_agent_markdown
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
+from synapse_cls.core.meaning import (
+    MODEL_NAME,
+    is_installed,
+    is_switched_off,
+    model_dir,
+    remove_model,
+    runtime_available,
+    runtime_config,
+)
 from synapse_cls.core.scope import ScopeContext
 from synapse_cls.eval.runner import format_eval_report_markdown, run_eval_suite
+from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
     OBSIDIAN_MEMORY_DIRNAME,
@@ -115,7 +125,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     from synapse_cls.__main__ import _resolve_static_dir
 
-    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
     engine.initialize(hydrate=True)
     vault_target = paths.vault_dir if (args.vault_dir or os.environ.get("SYNAPSE_VAULT_DIR", "").strip()) else None
@@ -391,6 +401,30 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_model(args: argparse.Namespace) -> int:
+    paths = resolve_runtime_paths(db_path=args.db_path, config_dir=args.config_dir)
+    target = model_dir(paths.data_dir)
+    if args.action == "install":
+        ensure_runtime_directories(paths)
+        return install_meaning_model(paths)
+    if args.action == "remove":
+        remove_model(target)
+    print(
+        json.dumps(
+            {
+                "model": MODEL_NAME,
+                "directory": str(target),
+                "installed": is_installed(target),
+                "runtime_available": runtime_available(),
+                "switched_off": is_switched_off(),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     report = run_eval_suite(suite=args.suite, seed=int(args.seed))
     json_text = report.model_dump_json(indent=2)
@@ -466,6 +500,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_path_args(p_mig)
     p_mig.add_argument("--dry-run", action="store_true", help="Prüft Migration auf temporärer Kopie ohne Schreibzugriff.")
 
+    p_model = sub.add_parser(
+        "model", help="Lädt, zeigt oder entfernt das lokale Sprachmodell für die Suche nach Bedeutung."
+    )
+    p_model.add_argument("action", choices=["install", "status", "remove"])
+    p_model.add_argument("--db-path", default=None, help="Pfad zur SQLite-WAL-Datenbank.")
+    p_model.add_argument("--config-dir", default=None, help="Konfigurations- und Secrets-Verzeichnis.")
+
     p_eval = sub.add_parser("eval", help="Führt das deterministische Evaluations- & Evidence-Gating-Harness aus.")
     p_eval.add_argument(
         "--suite",
@@ -506,6 +547,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_doctor(args)
     if args.command == "migrate":
         return _cmd_migrate(args)
+    if args.command == "model":
+        return _cmd_model(args)
     if args.command == "eval":
         return _cmd_eval(args)
     parser.error(f"Unbekannter Befehl: {args.command}")

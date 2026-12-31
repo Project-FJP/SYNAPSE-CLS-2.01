@@ -101,6 +101,9 @@ class SynapseConfig(BaseModel):
     recency_half_life_hours: float = Field(default=168.0, gt=0.0)
     default_output_format: Literal["auto", "markdown", "yaml", "json", "toon"] = Field(default="auto")
 
+    # --- Optionale Suche nach Bedeutung (core/meaning.py); None = nur Stichwortsuche ---
+    meaning_model_dir: str | None = None
+
     # --- v5.0 Quanten-Mathe, Semantik-Upgrade & PQC-Vorbereitung ---
     quantum: QuantumMathConfig = Field(default_factory=QuantumMathConfig)
 

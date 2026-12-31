@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from synapse_cls.core.fast_extractor import expand_aliases
 from synapse_cls.core.formatter import format_memory_output
+from synapse_cls.core.meaning import SIMILARITY_FLOOR
 from synapse_cls.core.relevance import Relevance, assess_relevance, fulltext_query
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.sdr import unpack_bits
@@ -39,6 +40,10 @@ from synapse_cls.models import (
 if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
     from synapse_cls.core.partition_manager import ScopePartition
+
+
+# Kleiner Bonus, damit gemeinsame Wörter bei fast gleicher inhaltlicher Nähe entscheiden.
+_KEYWORD_BONUS = 0.03
 
 
 class RetrievalService:
@@ -192,6 +197,41 @@ class RetrievalService:
             return Relevance.FULL
         return text_level
 
+    @staticmethod
+    def _rank_by_meaning(
+        candidates: Sequence[tuple[tuple[RecordType, str], float]],
+        relevance: Mapping[tuple[RecordType, str], Relevance | None],
+        similarity: Mapping[str, float],
+        keyword_strength: Mapping[str, float],
+        episodes: Mapping[str, dict[str, Any]],
+        partition: ScopePartition,
+    ) -> list[tuple[tuple[RecordType, str], float]]:
+        """Ordnet nach inhaltlicher Nähe; leer, wenn kein Eintrag nah genug ist.
+
+        Einträge, deren Wörter die ganze Frage belegen, bleiben vorn. Alter und SDR-Punktzahl entscheiden hier
+        nicht: Eine ein Jahr alte Notiz beantwortet eine Frage nach ihr genauso gut wie eine neue.
+        """
+        ranked: list[tuple[tuple[RecordType, str], float]] = []
+        for key, _score in candidates:
+            rtype, rid = key
+            if rtype is RecordType.EPISODIC:
+                if episodes[rid]["is_stale"]:
+                    continue
+                sim = similarity.get(rid, 0.0)
+            else:
+                node = partition.semantic_memory.get_node(rid)
+                sources = node.support_episode_ids if node is not None else ()
+                sim = max((similarity.get(eid, 0.0) for eid in sources), default=0.0)
+            level = relevance.get(key) or Relevance.NONE
+            if sim >= SIMILARITY_FLOOR or level is not Relevance.NONE:
+                ranked.append((key, sim + _KEYWORD_BONUS * keyword_strength.get(rid, 0.0)))
+        if not any(sim >= SIMILARITY_FLOOR for sim in similarity.values()):
+            return []
+        ranked.sort(
+            key=lambda kv: (relevance.get(kv[0]) is not Relevance.FULL, -kv[1], kv[0][0].value, kv[0][1])
+        )
+        return ranked
+
     def retrieve_and_reconstruct(
         self,
         query_text: str | None = None,
@@ -314,6 +354,15 @@ class RetrievalService:
         ranked_keys = sorted(
             merged_scores.items(), key=lambda kv: (-kv[1], kv[0][0].value, kv[0][1])
         )[: max(top_k * 3, 15)]
+
+        # Bedeutungstreffer kommen immer in die engere Wahl, auch ohne gemeinsames Wort.
+        similarity = eng.meaning.similarities(query_text, eff_scope)
+        chosen = {key for key, _ in ranked_keys}
+        closest = sorted(similarity.items(), key=lambda kv: (-kv[1], kv[0]))[: max(top_k, 10)]
+        for ep_id, sim in closest:
+            key = (RecordType.EPISODIC, ep_id)
+            if sim >= SIMILARITY_FLOOR and key not in chosen:
+                ranked_keys.append((key, merged_scores.get(key, 0.0)))
 
         ep_ids = [rid for (rtype, rid), _ in ranked_keys if rtype is RecordType.EPISODIC]
         sem_ids = [rid for (rtype, rid), _ in ranked_keys if rtype is RecordType.SEMANTIC]
@@ -711,6 +760,10 @@ class RetrievalService:
             )
             if rtype is RecordType.EPISODIC and verified_episodes[rid]["is_stale"]:
                 relevance[(rtype, rid)] = Relevance.NONE
+        # Ausdrücklich genannte Symbole sind genauer als inhaltliche Nähe und behalten ihre Rangfolge.
+        by_meaning = [] if symbols else self._rank_by_meaning(
+            weighted_ranked, relevance, similarity, dict(fulltext_hits), verified_episodes, partition
+        )
         best_relevance = max((r for r in relevance.values() if r is not None), default=None)
         if best_relevance:
             weighted_ranked = [
@@ -719,6 +772,8 @@ class RetrievalService:
         weighted_ranked.sort(
             key=lambda kv: (-(relevance.get(kv[0]) or 0), -kv[1], kv[0][0].value, kv[0][1])
         )
+        if by_meaning:
+            weighted_ranked = by_meaning
 
         collected_triples: list[SemanticTriple] = []
         provenance_list: list[ProvenanceRecord] = []
@@ -748,6 +803,7 @@ class RetrievalService:
                         trust_bucket=tb,
                         conflict_ids=cids,
                         text=None if ep["is_stale"] else (ep["text"] or None),
+                        similarity=round(similarity[rid], 4) if rid in similarity else None,
                     )
                 )
                 for tr in ep["triples"]:
