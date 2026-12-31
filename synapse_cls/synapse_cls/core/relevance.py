@@ -24,7 +24,7 @@ class Relevance(IntEnum):
     FULL = 2
 
 
-_STOPWORDS: frozenset[str] = frozenset(
+STOPWORDS: frozenset[str] = frozenset(
     # Englisch: Artikel, Pronomen, Fragewörter, Hilfsverben, Präpositionen
     """
     a an the this that these those i you he she it we they me him her us them my your his its our their
@@ -71,7 +71,7 @@ def _words(text: str) -> list[str]:
 def _content_terms(text: str) -> list[tuple[str, ...]]:
     """Zerlegt Text in Begriffe; "PaymentService" und "unique_tok_0" bleiben je ein Begriff aus Teilen."""
     raw_tokens = re.findall(r"\w+", unicodedata.normalize("NFKC", text))
-    parts = (tuple(w for w in _words(tok) if w not in _STOPWORDS) for tok in raw_tokens)
+    parts = (tuple(w for w in _words(tok) if w not in STOPWORDS) for tok in raw_tokens)
     return list(dict.fromkeys(p for p in parts if p))
 
 

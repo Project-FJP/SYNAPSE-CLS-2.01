@@ -60,13 +60,17 @@ import {
 } from './core/windowManager';
 import {
   classifyBackendError,
+  getBackendApiToken,
   getBackendJson,
+  isLoopbackUrl,
   postBackendJson,
   probeBackendHealth,
   putBackendJson,
   setBackendApiToken,
   type BackendConnectionStatus,
 } from './engine/apiClient';
+import { redeemLaunchCode, takeLaunchCode } from './engine/launchCode';
+import { rememberToken, takeLaunchToken } from './engine/launchToken';
 import { createObservatoryDataSource } from './engine/observatoryDataSource';
 import type { AgentPolicyRecord, ProceduralPolicySummaryRecord } from './types/synapse';
 import { osClient } from './engine/osClient';
@@ -112,6 +116,11 @@ function buildInitialTimeSeries(state: SynapseObservatoryState): TimeSeriesPoint
     };
   });
 }
+
+// Vor dem ersten Rendern, damit die Eingabefelder das Token schon kennen.
+const launchToken = takeLaunchToken(window.location, window.history, window.sessionStorage);
+if (launchToken) setBackendApiToken(launchToken.token);
+const launchCode = takeLaunchCode(window.location, window.history);
 
 export default function App() {
   const [viewport, setViewport] = useState<ViewportBounds>(() => getViewportBounds());
@@ -391,7 +400,11 @@ export default function App() {
       setBackendApiToken(tokenOverride);
     }
     try {
-      const health = await probeBackendHealth(cleanBase, tokenOverride);
+      if (!getBackendApiToken() && isLoopbackUrl(cleanBase)) {
+        const issued = await osClient.getBackendToken().catch(() => null);
+        if (issued?.token) setBackendApiToken(issued.token);
+      }
+      const health = await probeBackendHealth(cleanBase);
       const [liveState, recentRes, agentsRes, policiesRes] = await Promise.allSettled([
         getBackendJson<{
           semantic_backend?: string;
@@ -524,9 +537,21 @@ export default function App() {
   const autoConnectTriggeredRef = useRef(false);
   useEffect(() => {
     if (autoConnectTriggeredRef.current) return;
-    if (!settings.autoConnectBackend) return;
+    if (!launchToken && !launchCode && !settings.autoConnectBackend) return;
     autoConnectTriggeredRef.current = true;
-    void syncFromBackend(settings.backendUrl);
+    if (launchCode) {
+      const origin = window.location.origin;
+      void redeemLaunchCode(origin, launchCode)
+        .then((token) => {
+          rememberToken(window.sessionStorage, token);
+          setBackendApiToken(token);
+        })
+        // Verbrauchter Link: Die Verbindung meldet unten selbst, dass die Anmeldung fehlt.
+        .catch(() => undefined)
+        .then(() => syncFromBackend(origin));
+      return;
+    }
+    void syncFromBackend(launchToken?.apiBase ?? settings.backendUrl);
   }, [settings.autoConnectBackend, settings.backendUrl, syncFromBackend]);
 
   const handleManualRefresh = useCallback(() => {
@@ -1341,6 +1366,7 @@ export default function App() {
       {win.kind === 'settings' && (
         <SettingsWindow
           settings={settings}
+          panelApiBase={backend.mode === 'connected' ? backend.apiBase : null}
           saving={savingSettings}
           onSaveSettings={handleSaveSettings}
           onReloadSettings={handleReloadSettings}

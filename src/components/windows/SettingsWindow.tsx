@@ -11,10 +11,13 @@ import {
   validateObservatorySettings,
 } from '../../core/settingsValidator';
 import type { HostAdapterMode, ObservatorySettings } from '../../core/types';
+import { MeaningSearchPanel } from '../MeaningSearchPanel';
+import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
 
 interface SettingsWindowProps {
   settings: ObservatorySettings;
+  panelApiBase: string | null;
   saving: boolean;
   onSaveSettings: (next: ObservatorySettings) => Promise<void>;
   onReloadSettings: () => Promise<void>;
@@ -22,6 +25,7 @@ interface SettingsWindowProps {
 
 export function SettingsWindow({
   settings,
+  panelApiBase,
   saving,
   onSaveSettings,
   onReloadSettings,
@@ -45,7 +49,7 @@ export function SettingsWindow({
     }
     setTestingConnection(true);
     try {
-      const probe = await probeBackendHealth(validation.normalized.backendUrl, apiTokenInput);
+      const probe = await probeBackendHealth(validation.normalized.backendUrl, apiTokenInput || undefined);
       const authNote = probe.authEnabled ? 'Bearer-Auth aktiv' : 'keine Auth erforderlich';
       setStatusBanner({
         text: `Verbunden (${probe.latencyMs} ms) · Backend: ${probe.semanticBackend ?? 'python'} · ${authNote}`,
@@ -106,6 +110,10 @@ export function SettingsWindow({
           {statusBanner.text}
         </div>
       )}
+
+      <MeaningSearchPanel apiBase={panelApiBase} />
+
+      <UpdatePanel apiBase={panelApiBase} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Adapter Mode */}
@@ -180,7 +188,7 @@ export function SettingsWindow({
             autoComplete="off"
             value={apiTokenInput}
             onChange={(e) => setApiTokenInput(e.target.value)}
-            placeholder="Optional – nur erforderlich, wenn die Python-API mit --require-auth läuft"
+            placeholder="Steht in ~/.config/synapse-cls/.env, wird lokal meist automatisch übernommen"
             className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">

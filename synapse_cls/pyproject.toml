@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "synapse-cls"
-version = "6.1.0"
+dynamic = ["version"]
 description = "Local-first cognitive hybrid memory system (RAM compute kernel + SQLite WAL) with bi-temporal time-travel, tenant/ACL isolation, verified unlearning, procedural action-outcomes, and local bridges"
 requires-python = ">=3.12"
 dependencies = [
@@ -19,11 +19,17 @@ api = [
     "uvicorn>=0.29",
     "httpx>=0.27",
 ]
+meaning = [
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20,<1",
+]
 mcp = [
     "mcp>=1.0",
 ]
 semantic = [
     "fastembed>=0.3.0",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20,<1",
 ]
 llm = [
     "tiktoken>=0.7.0",
@@ -40,6 +46,8 @@ all = [
     "httpx>=0.27",
     "mcp>=1.0",
     "fastembed>=0.3.0",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20,<1",
     "tiktoken>=0.7.0",
     "pyyaml>=6.0",
 ]
@@ -48,6 +56,9 @@ all = [
 synapse-cls = "synapse_cls.__main__:main"
 synapse-cls-mcp = "synapse_cls.mcp.server:main"
 synapse-ctl = "synapse_cls.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "synapse_cls.version.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["synapse_cls*"]

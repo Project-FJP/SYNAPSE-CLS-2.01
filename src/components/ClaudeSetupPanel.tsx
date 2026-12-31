@@ -177,7 +177,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
           {/* Local Repository Path Input */}
           <div className="lg:col-span-6 flex flex-col gap-1.5">
             <label htmlFor="claude-repo-path" className="text-[11px] font-medium text-on-surface-variant">
-              Lokaler Pfad zu SYNAPSE-CLS-2.01
+              Lokaler Pfad zum SYNAPSE-Quellcode
             </label>
             <input
               id="claude-repo-path"
@@ -434,7 +434,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
         </div>
       )}
 
-      {/* Tab 4: GitHub Release v6.1.0 */}
+      {/* Tab 4: GitHub Release */}
       {activeTab === 'github' && (
         <div
           id="setup-panel-github"
@@ -448,7 +448,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
               <div className="flex items-center gap-2">
                 <FolderGit2 className="w-4 h-4 text-primary" aria-hidden="true" />
                 <h3 className="text-[13px] font-semibold text-on-surface">
-                  Repository-Checkliste (SYNAPSE-CLS-2.01)
+                  Repository-Checkliste
                 </h3>
               </div>
               <span className="font-mono text-[11px] text-verified">
@@ -490,7 +490,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
             </div>
           </div>
 
-          {/* Right: Topics & Release Notes v6.1.0 */}
+          {/* Right: Topics & Release Notes */}
           <div className="xl:col-span-6 flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">

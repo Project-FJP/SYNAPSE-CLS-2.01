@@ -11,18 +11,29 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from synapse_cls.api_server import resolve_api_token, run_api_server
 from synapse_cls.bridges import sync_coding_agent_markdown
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
+from synapse_cls.core.meaning import (
+    MODEL_NAME,
+    is_enabled,
+    is_installed,
+    is_switched_off,
+    model_dir,
+    remove_model,
+    runtime_available,
+    runtime_config,
+)
 from synapse_cls.core.scope import ScopeContext
 from synapse_cls.eval.runner import format_eval_report_markdown, run_eval_suite
+from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
     OBSIDIAN_MEMORY_DIRNAME,
     create_online_backup,
     dry_run_schema_migration,
     ensure_runtime_directories,
-    is_loopback_host,
     load_user_env,
     resolve_runtime_paths,
     run_schema_migrations,
@@ -102,45 +113,32 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     )
     ensure_runtime_directories(paths)
 
-    non_loopback = not is_loopback_host(args.host)
-    require_auth = bool(args.require_auth or non_loopback)
-    if require_auth and not os.environ.get("SYNAPSE_API_TOKEN", "").strip():
-        print(
-            "Fehler: Nicht-Loopback-Host oder --require-auth erfordert gesetztes SYNAPSE_API_TOKEN.",
-            file=sys.stderr,
+    try:
+        api_token = resolve_api_token(
+            args.host,
+            require_auth=args.require_auth,
+            no_auth=args.no_auth,
+            config_dir=paths.config_dir,
         )
+    except ValueError as exc:
+        print(f"Fehler: {exc}", file=sys.stderr)
         return 2
 
-    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    from synapse_cls.__main__ import _resolve_static_dir
+
+    engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
     engine.initialize(hydrate=True)
-
-    import uvicorn
-    from fastapi.staticfiles import StaticFiles
-
-    from synapse_cls.__main__ import _resolve_static_dir
-    from synapse_cls.api.app import create_app
-
     vault_target = paths.vault_dir if (args.vault_dir or os.environ.get("SYNAPSE_VAULT_DIR", "").strip()) else None
-    server_holder: dict[str, uvicorn.Server] = {}
-    app = create_app(
+    run_api_server(
         engine,
-        require_auth=require_auth,
+        host=args.host,
+        port=args.port,
+        api_token=api_token,
+        config_dir=paths.config_dir,
         vault_dir=vault_target,
-        shutdown_callback=lambda: setattr(server_holder["srv"], "should_exit", True)
-        if "srv" in server_holder
-        else None,
+        static_dir=_resolve_static_dir(args.static_dir),
     )
-    static_dir = _resolve_static_dir(args.static_dir)
-    if static_dir is not None:
-        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
-
-    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port))
-    server_holder["srv"] = server
-    try:
-        server.run()
-    finally:
-        engine.close()
     return 0
 
 
@@ -404,6 +402,34 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_model(args: argparse.Namespace) -> int:
+    paths = resolve_runtime_paths(db_path=args.db_path, config_dir=args.config_dir)
+    target = model_dir(paths.data_dir)
+    if args.action == "install":
+        ensure_runtime_directories(paths)
+        return install_meaning_model(paths)
+    if args.action == "remove":
+        try:
+            remove_model(target)
+        except PermissionError:
+            print("Fehler: Das Modell ist noch in Benutzung. Bitte zuerst SYNAPSE beenden.", file=sys.stderr)
+            return 1
+    print(
+        json.dumps(
+            {
+                "model": MODEL_NAME,
+                "directory": str(target),
+                "installed": is_installed(target),
+                "runtime_available": runtime_available(),
+                "switched_off": is_switched_off() or not is_enabled(target),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     report = run_eval_suite(suite=args.suite, seed=int(args.seed))
     json_text = report.model_dump_json(indent=2)
@@ -437,6 +463,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default=os.environ.get("SYNAPSE_HOST", "127.0.0.1"))
     p_serve.add_argument("--port", type=int, default=int(os.environ.get("SYNAPSE_PORT", "8000")))
     p_serve.add_argument("--require-auth", action="store_true")
+    p_serve.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Schaltet das Token auf Loopback ab. Jedes lokale Programm hat dann vollen Zugriff.",
+    )
     p_serve.add_argument("--static-dir", default=None)
 
     p_backup = sub.add_parser("backup", help="Erstellt ein Online-Backup der aktiven SQLite-WAL-DB.")
@@ -474,10 +505,17 @@ def build_parser() -> argparse.ArgumentParser:
     _add_path_args(p_mig)
     p_mig.add_argument("--dry-run", action="store_true", help="Prüft Migration auf temporärer Kopie ohne Schreibzugriff.")
 
+    p_model = sub.add_parser(
+        "model", help="Lädt, zeigt oder entfernt das lokale Sprachmodell für die Suche nach Bedeutung."
+    )
+    p_model.add_argument("action", choices=["install", "status", "remove"])
+    p_model.add_argument("--db-path", default=None, help="Pfad zur SQLite-WAL-Datenbank.")
+    p_model.add_argument("--config-dir", default=None, help="Konfigurations- und Secrets-Verzeichnis.")
+
     p_eval = sub.add_parser("eval", help="Führt das deterministische Evaluations- & Evidence-Gating-Harness aus.")
     p_eval.add_argument(
         "--suite",
-        choices=["core_ablation", "bitemporal", "isolation", "all"],
+        choices=["core_ablation", "bitemporal", "isolation", "retrieval_baseline", "all"],
         default="all",
         help="Auszuführende Benchmark-Suite.",
     )
@@ -514,6 +552,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_doctor(args)
     if args.command == "migrate":
         return _cmd_migrate(args)
+    if args.command == "model":
+        return _cmd_model(args)
     if args.command == "eval":
         return _cmd_eval(args)
     parser.error(f"Unbekannter Befehl: {args.command}")

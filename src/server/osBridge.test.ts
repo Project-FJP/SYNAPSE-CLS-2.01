@@ -13,10 +13,10 @@ import {
   resolveUnifiedSynapseEnv,
 } from './osBridge.ts';
 
-async function startTestBridgeServer() {
+async function startTestBridgeServer(extra: { authToken?: string; allowNonLoopback?: boolean } = {}) {
   const tmpData = await fs.mkdtemp(path.join(os.tmpdir(), 'synapse-osbridge-test-'));
   const workspaceDir = path.resolve(process.cwd());
-  const bridge = createOsBridge({ workspaceDir, dataDir: tmpData });
+  const bridge = createOsBridge({ workspaceDir, dataDir: tmpData, ...extra });
   const app = express();
   app.use('/api/os', bridge.router);
 
@@ -331,5 +331,34 @@ test('OS Bridge security guards: token auth (401), invalid settings (400), symli
     await bridge.shutdownAll();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('OS Bridge hands the API token only to the authenticated local UI', async () => {
+  const configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'synapse-config-test-'));
+  const previous = { dir: process.env.SYNAPSE_CONFIG_DIR, token: process.env.SYNAPSE_API_TOKEN };
+  process.env.SYNAPSE_CONFIG_DIR = configDir;
+  delete process.env.SYNAPSE_API_TOKEN;
+  const ctx = await startTestBridgeServer({ authToken: 'bridge-token' });
+  const remote = await startTestBridgeServer({ authToken: 'bridge-token', allowNonLoopback: true });
+  const headers = { 'X-Synapse-OS-Token': 'bridge-token' };
+  try {
+    const before = await fetch(`${ctx.baseUrl}/backend-token`, { headers });
+    assert.deepEqual(await before.json(), { token: null });
+
+    // Der Python-Server legt die Datei erst beim Start an.
+    await fs.writeFile(path.join(configDir, '.env'), 'SYNAPSE_API_TOKEN=created-later\n');
+    const after = await fetch(`${ctx.baseUrl}/backend-token`, { headers });
+    assert.deepEqual(await after.json(), { token: 'created-later' });
+
+    assert.equal((await fetch(`${ctx.baseUrl}/backend-token`)).status, 401);
+    assert.equal((await fetch(`${remote.baseUrl}/backend-token`, { headers })).status, 403);
+  } finally {
+    await ctx.cleanup();
+    await remote.cleanup();
+    await fs.rm(configDir, { recursive: true, force: true });
+    if (previous.dir === undefined) delete process.env.SYNAPSE_CONFIG_DIR;
+    else process.env.SYNAPSE_CONFIG_DIR = previous.dir;
+    if (previous.token !== undefined) process.env.SYNAPSE_API_TOKEN = previous.token;
   }
 });

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import plugin from '../../plugins/synapse-cls/plugin.json' with { type: 'json' };
 import {
   buildAntigravityPluginConfig,
   buildClaudeCodeCommand,
@@ -11,25 +12,26 @@ import {
   GITHUB_TOPICS,
   normalizeRepoPath,
   RELEASE_VERSION,
+  REPOSITORY_URL,
 } from './setupGenerator.ts';
 
 test('normalizeRepoPath strips trailing separators and normalizes OS slashes', () => {
-  assert.equal(normalizeRepoPath('macos', '/Users/alice/SYNAPSE-CLS-2.01///'), '/Users/alice/SYNAPSE-CLS-2.01');
+  assert.equal(normalizeRepoPath('macos', '/Users/alice/SYNAPSE-CLS///'), '/Users/alice/SYNAPSE-CLS');
   assert.equal(
-    normalizeRepoPath('windows', 'C:/Users/alice/SYNAPSE-CLS-2.01/'),
-    'C:\\Users\\alice\\SYNAPSE-CLS-2.01'
+    normalizeRepoPath('windows', 'C:/Users/alice/SYNAPSE-CLS/'),
+    'C:\\Users\\alice\\SYNAPSE-CLS'
   );
-  assert.equal(normalizeRepoPath('linux', ''), '/home/dev/SYNAPSE-CLS-2.01');
+  assert.equal(normalizeRepoPath('linux', ''), '/home/dev/synapse-cls');
 });
 
 test('buildClaudeDesktopConfig emits valid JSON pointing to python -m synapse_cls with OS-aware SYNAPSE_DB_PATH', () => {
-  const winJson = buildClaudeDesktopConfig('windows', 'C:\\dev\\SYNAPSE-CLS-2.01\\', true);
+  const winJson = buildClaudeDesktopConfig('windows', 'C:\\dev\\SYNAPSE-CLS\\', true);
   const parsedWin = JSON.parse(winJson) as {
     mcpServers: {
       'synapse-cls': { command: string; args: string[]; env?: Record<string, string> };
     };
   };
-  assert.equal(parsedWin.mcpServers['synapse-cls'].command, 'C:\\dev\\SYNAPSE-CLS-2.01\\.venv\\Scripts\\python.exe');
+  assert.equal(parsedWin.mcpServers['synapse-cls'].command, 'C:\\dev\\SYNAPSE-CLS\\.venv\\Scripts\\python.exe');
   assert.deepEqual(parsedWin.mcpServers['synapse-cls'].args, [
     '-m',
     'synapse_cls',
@@ -44,11 +46,11 @@ test('buildClaudeDesktopConfig emits valid JSON pointing to python -m synapse_cl
   );
   assert.equal(parsedWin.mcpServers['synapse-cls'].env?.SYNAPSE_MCP_AGENT_ID, 'claude');
 
-  const macCustom = buildClaudeDesktopConfig('macos', '/Users/dev/SYNAPSE-CLS-2.01', false, '/data/custom/synapse.db');
+  const macCustom = buildClaudeDesktopConfig('macos', '/Users/dev/SYNAPSE-CLS', false, '/data/custom/synapse.db');
   const parsedMac = JSON.parse(macCustom) as {
     mcpServers: { 'synapse-cls': { command: string; args: string[]; env?: Record<string, string> } };
   };
-  assert.equal(parsedMac.mcpServers['synapse-cls'].command, '/Users/dev/SYNAPSE-CLS-2.01/.venv/bin/python');
+  assert.equal(parsedMac.mcpServers['synapse-cls'].command, '/Users/dev/SYNAPSE-CLS/.venv/bin/python');
   assert.deepEqual(parsedMac.mcpServers['synapse-cls'].args, [
     '-m',
     'synapse_cls',
@@ -60,13 +62,13 @@ test('buildClaudeDesktopConfig emits valid JSON pointing to python -m synapse_cl
 test('buildClaudeCodeCommand formats -m synapse_cls CLI command and quotes paths containing spaces', () => {
   const cmd = buildClaudeCodeCommand(
     'macos',
-    '/Users/My Name/SYNAPSE-CLS-2.01',
+    '/Users/My Name/SYNAPSE-CLS',
     true,
     '/Users/My Name/.local/share/synapse-cls/synapse.db'
   );
   assert.equal(
     cmd,
-    'claude mcp add synapse-cls -s user -- "/Users/My Name/SYNAPSE-CLS-2.01/.venv/bin/python" -m synapse_cls --mode mcp --db-path "/Users/My Name/.local/share/synapse-cls/synapse.db"'
+    'claude mcp add synapse-cls -s user -- "/Users/My Name/SYNAPSE-CLS/.venv/bin/python" -m synapse_cls --mode mcp --db-path "/Users/My Name/.local/share/synapse-cls/synapse.db"'
   );
 
   const cmdDefaultDb = buildClaudeCodeCommand('linux', '/opt/synapse', false);
@@ -76,8 +78,9 @@ test('buildClaudeCodeCommand formats -m synapse_cls CLI command and quotes paths
   );
 });
 
-test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP tool list reflect v6.1.0', () => {
-  assert.equal(RELEASE_VERSION, 'v6.1.0');
+test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP tool list reflect the release', () => {
+  assert.equal(RELEASE_VERSION, `v${plugin.version}`);
+  assert.equal(REPOSITORY_URL, plugin.repository);
   assert.equal(getClaudePaths('windows').configPath, '%APPDATA%\\Claude\\claude_desktop_config.json');
   assert.ok(GITHUB_TOPICS.includes('mcp-server'));
   assert.equal(CORE_MCP_TOOLS.length, 23);
@@ -118,6 +121,6 @@ test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP to
   assert.match(quickstart, /python -m synapse_cls --mode selftest/);
 
   const notes = buildGitHubReleaseNotes();
-  assert.match(notes, /SYNAPSE-CLS v6\.1\.0/);
+  assert.ok(notes.includes(`SYNAPSE-CLS ${RELEASE_VERSION}`));
   assert.match(notes, /23 documented MCP tools/);
 });

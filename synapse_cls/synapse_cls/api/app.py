@@ -9,11 +9,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.routing import Match, Mount
 
 from synapse_cls.bridges import (
     BridgeDirection,
@@ -45,7 +48,9 @@ from synapse_cls.core.temporal_models import (
     MemoryPresetConfig,
     TemporalSemanticTriple,
 )
+from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
+from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import (
     ActionOutcomeResult,
     ActionSuggestionResult,
@@ -71,10 +76,13 @@ from synapse_cls.models import (
 )
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
+    is_loopback_host,
     resolve_allowed_bridge_dirs,
     resolve_allowed_vault_dirs,
     sync_obsidian_vault,
 )
+from synapse_cls.updates import Updater
+from synapse_cls.version import __version__
 
 _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
@@ -299,7 +307,7 @@ class ActionSuggestRequest(BaseModel):
 
 class EvalRunRequest(BaseModel):
     agent_id: str = Field(min_length=1)
-    suite: Literal["core_ablation", "bitemporal", "isolation", "all"] = "bitemporal"
+    suite: Literal["core_ablation", "bitemporal", "isolation", "retrieval_baseline", "all"] = "bitemporal"
     seed: int = Field(default=42, ge=0, le=1_000_000)
 
 
@@ -326,6 +334,22 @@ def _build_quantum_status_payload(engine: SynapseEngine) -> dict[str, Any]:
     }
 
 
+class LaunchRequest(BaseModel):
+    code: str = Field(max_length=200)
+
+
+class LaunchCodeRequest(BaseModel):
+    secret: str = Field(max_length=200)
+
+
+class MeaningRequest(BaseModel):
+    enabled: bool
+
+
+class UpdateRequest(BaseModel):
+    action: Literal["check", "install", "restart"]
+
+
 def _extract_bearer_token(auth_header: str | None) -> str | None:
     if not auth_header:
         return None
@@ -344,6 +368,20 @@ def _parse_cors_origins() -> list[str]:
     return origins or list(_DEFAULT_CORS_ORIGINS)
 
 
+def _require_loopback_client(request: Request, what: str) -> None:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(status_code=403, detail=f"{what} nur über Loopback (localhost) zulässig.")
+
+
+def _is_local_url(url: str) -> bool:
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    return host is not None and is_loopback_host(host)
+
+
 def get_synced_engine(request: Request) -> SynapseEngine:
     eng: SynapseEngine = request.app.state.synapse_engine
     eng.ensure_ready()
@@ -358,9 +396,13 @@ def create_app(
     *,
     api_token: str | None = None,
     require_auth: bool = False,
+    local_only: bool = False,
     vault_dir: Path | str | None = None,
     workspace_dir: Path | str | None = None,
+    static_dir: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
+    launch_codes: LaunchCodes | None = None,
+    updater: Updater | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -390,21 +432,52 @@ def create_app(
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="6.1.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version=__version__, lifespan=lifespan)
     app.state.synapse_engine = engine
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=_parse_cors_origins(),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    meaning_setup = MeaningSetup(engine)
+    app.state.meaning_setup = meaning_setup
+    active_updater = updater or Updater(None)
+
+    def _is_public_ui_file(request: Request) -> bool:
+        """Nur vorhandene UI-Dateien, deren Pfad zu keiner API-Route gehört, sind ohne Token lesbar."""
+        if static_dir is None or request.method not in {"GET", "HEAD"}:
+            return False
+        # Auf Windows würde resolve() bei "\\\\host\\share" einen fremden Rechner kontaktieren.
+        if any(char in request.url.path for char in "\\:\0"):
+            return False
+        if any(
+            not isinstance(route, Mount) and route.matches(request.scope)[0] is not Match.NONE
+            for route in app.routes
+        ):
+            return False
+        root = static_dir.resolve()
+        target = (root / request.url.path.lstrip("/")).resolve()
+        return target == root or (target.is_relative_to(root) and target.is_file())
+
+    if local_only:
+        allowed_origins = _parse_cors_origins()
+
+        @app.middleware("http")
+        async def _local_pages_only_middleware(request: Request, call_next: Any) -> Response:
+            # Ohne Token schützt nur diese Prüfung vor fremden Webseiten (CSRF, DNS-Rebinding).
+            origin = request.headers.get("origin")
+            origin_ok = origin is None or origin in allowed_origins or _is_local_url(origin)
+            if not origin_ok or not _is_local_url(f"//{request.headers.get('host', '')}"):
+                return JSONResponse(
+                    status_code=403, content={"detail": "Nur lokale Zugriffe erlaubt."}
+                )
+            return await call_next(request)
 
     if auth_enabled:
 
         @app.middleware("http")
         async def _bearer_auth_middleware(request: Request, call_next: Any) -> Response:
-            if request.method == "OPTIONS" or request.url.path == "/health":
+            if (
+                request.method == "OPTIONS"
+                or request.url.path == "/health"
+                or (launch_codes is not None and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH})
+                or _is_public_ui_file(request)
+            ):
                 return await call_next(request)
             provided = _extract_bearer_token(request.headers.get("authorization"))
             if (
@@ -422,6 +495,15 @@ def create_app(
                 )
             return await call_next(request)
 
+    # Zuletzt hinzugefügt, also außen: Auch 401-Antworten brauchen CORS-Header für die Oberfläche.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_parse_cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.get("/health")
     def health(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
         if auth_enabled:
@@ -438,11 +520,12 @@ def create_app(
                 return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "6.1.0",
+            "version": __version__,
             "auth_enabled": auth_enabled,
             "auth_required": auth_enabled,
             "preset": synced_engine.config.preset.name,
             "semantic_backend": synced_engine.encoder.semantic_encoder.backend_name,
+            "meaning_search": "on" if synced_engine.meaning.active else "off",
             "sleep_scheduler_running": synced_engine.is_sleep_scheduler_running,
             "indexed_entries": len(synced_engine.index),
             "working_memory_slots": len(synced_engine.working_memory),
@@ -451,6 +534,52 @@ def create_app(
             "semantic_nodes": len(synced_engine.semantic_memory.list_nodes()),
             "procedural_policies": len(synced_engine.procedural_memory),
         }
+
+    if launch_codes is not None and effective_token is not None:
+
+        @app.post(LAUNCH_PATH)
+        def api_launch(req: LaunchRequest) -> dict[str, str]:
+            if not launch_codes.redeem(req.code):
+                raise HTTPException(status_code=403, detail="Startlink ist abgelaufen oder verbraucht.")
+            return {"token": effective_token}
+
+        @app.post(LAUNCH_CODE_PATH)
+        def api_launch_code(req: LaunchCodeRequest) -> dict[str, str]:
+            if not launch_codes.knows(req.secret):
+                raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
+            return {"code": launch_codes.issue()}
+
+    @app.get("/api/meaning")
+    def api_meaning() -> dict[str, Any]:
+        engine.ensure_ready()
+        return meaning_setup.status()
+
+    @app.post("/api/meaning")
+    def api_set_meaning(req: MeaningRequest) -> dict[str, Any]:
+        engine.ensure_ready()
+        try:
+            meaning_setup.set_enabled(req.enabled)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return meaning_setup.status()
+
+    @app.get("/api/update")
+    def api_update() -> dict[str, Any]:
+        return active_updater.status()
+
+    @app.post("/api/update")
+    def api_run_update(req: UpdateRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Updates sind")
+        step = {
+            "check": active_updater.check,
+            "install": active_updater.install,
+            "restart": active_updater.request_restart,
+        }[req.action]
+        try:
+            step()
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_updater.status()
 
     @app.get("/api/auth/check")
     def api_auth_check() -> dict[str, Any]:
@@ -1156,12 +1285,7 @@ def create_app(
 
     @app.post("/api/shutdown")
     def api_shutdown(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
-        client_host = request.client.host if request.client else ""
-        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-            raise HTTPException(
-                status_code=403,
-                detail="Graceful Shutdown ist nur über Loopback (localhost) zulässig.",
-            )
+        _require_loopback_client(request, "Graceful Shutdown ist")
 
         def _trigger_graceful_exit() -> None:
             try:
@@ -1178,5 +1302,8 @@ def create_app(
         timer.daemon = True
         timer.start()
         return {"status": "shutting_down"}
+
+    if static_dir is not None:
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
 
     return app

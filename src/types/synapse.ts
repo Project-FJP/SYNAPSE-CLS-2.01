@@ -269,7 +269,7 @@ export interface BridgeSyncResultRecord {
   details: Record<string, unknown>;
 }
 
-export type EvalSuiteName = 'core_ablation' | 'bitemporal' | 'isolation' | 'all';
+export type EvalSuiteName = 'core_ablation' | 'bitemporal' | 'isolation' | 'retrieval_baseline' | 'all';
 
 export interface EvalVariantMetricsRecord {
   variant_name: string;
@@ -323,6 +323,27 @@ export interface EvalIsolationMetrics {
   p95_ms: number;
 }
 
+export interface EvalRetrievalSystemRecord {
+  system: 'synapse' | 'bm25_plain' | 'bm25_stemmed';
+  direct_hit_at_1: number;
+  direct_hit_at_3: number;
+  paraphrase_hit_at_1: number;
+  paraphrase_hit_at_3: number;
+  unrelated_rejected: number;
+  false_rejections: number;
+  p50_ms: number;
+  p95_ms: number;
+}
+
+export interface EvalRetrievalBaselineMetrics {
+  notes: number;
+  direct_questions: number;
+  paraphrase_questions: number;
+  unrelated_questions: number;
+  semantic_backend: string;
+  systems: EvalRetrievalSystemRecord[];
+}
+
 export interface EvalReportRecord {
   schema_version?: string;
   seed: number;
@@ -335,6 +356,7 @@ export interface EvalReportRecord {
   } | null;
   bitemporal?: EvalBitemporalMetrics | null;
   isolation?: EvalIsolationMetrics | null;
+  retrieval_baseline?: EvalRetrievalBaselineMetrics | null;
 }
 
 export interface EvalLatestResponse {

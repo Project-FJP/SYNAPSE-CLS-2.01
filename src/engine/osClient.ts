@@ -100,6 +100,8 @@ export const osClient = {
 
   getSystemInfo: () => requestJson<SystemInfoSnapshot>('/api/os/system-info'),
 
+  getBackendToken: () => requestJson<{ token: string | null }>('/api/os/backend-token'),
+
   getSettings: () => requestJson<ObservatorySettings>('/api/os/settings'),
   saveSettings: (settings: ObservatorySettings) =>
     requestJson<ObservatorySettings>('/api/os/settings', {

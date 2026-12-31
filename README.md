@@ -2,13 +2,38 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.1.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.5.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.5.0`
+
+* **Updates with one click (Windows EXE):** *Einstellungen → Programm-Update* looks for a new release, checks its SHA-256 checksum, starts it once as a test and then replaces `synapse-cls.exe` in place. Name and folder stay the same, so Claude and Hermes keep finding it; they use the new version after their next start. SYNAPSE contacts GitHub only when you click. The checksum detects damaged downloads, not a compromised GitHub account.
+* **Independent of the repository name:** The update check uses the fixed repository number, so renaming the repository does not break it.
+
+The step from 6.4.0 to 6.5.0 is the last one by hand, because 6.4.0 does not know this function yet.
+
+## What's New in `v6.4.0`
+
+* **Start by double-click:** `synapse-cls.exe` without arguments opens the Observatory in the browser, already signed in. A second double-click reopens the running instance, and a busy port 8000 is skipped. Other setups use `python -m synapse_cls --desktop`. The browser link carries a one-time code (valid for two minutes) instead of the API token.
+* **Search by meaning in the UI:** *Einstellungen → Suche nach Bedeutung* installs the model with a progress bar and switches it on or off. Every running SYNAPSE process on the same data folder follows at once, including MCP servers started by Claude or Hermes.
+
+## What's New in `v6.3.0`
+
+* **Search by meaning (optional):** A local language model (EmbeddingGemma 2, Apache 2.0, about 210 MB download, about 500 MB RAM per running process) finds notes that share no word with the question, also across German and English. Install it once with `synapse-ctl model install` or `synapse-cls.exe --mode install-model`; after that nothing leaves the machine. `SYNAPSE_MEANING_SEARCH=off` switches it off, `synapse-ctl model remove` deletes it.
+* **Measured in SYNAPSE:** 45 of 52 paraphrased questions had the right note in first place (2 of 52 without the model), 16 of 16 direct questions stayed correct. A recall takes about 30 ms instead of 3 ms, and about 0.1 s with 10,000 notes (4 cloud CPU cores, no GPU).
+* **Similar is not proven:** Closeness shows the same topic, not an answer. Such hits carry `similarity`, never raise the verdict, and stay `rekonstruiert/unsicher` until the words confirm them.
+
+Only the first 512 tokens of a note (roughly 350 words) count for meaning; keyword search still covers the whole text.
+
+## What's New in `v6.2.0`
+
+* **API token by default:** The local REST API no longer accepts requests without a token, so a program that lacks it cannot act as `system_admin`. Own scripts must now send the token (see *Direct CLI commands*); MCP over stdio is unaffected.
+* **Honest baseline:** `synapse-ctl eval --suite retrieval_baseline` compares SYNAPSE with ordinary BM25 keyword search on 24 German and English notes. Without an embedding model, SYNAPSE finds as much as BM25 with stemming (16 of 16 direct, 1 of 12 paraphrased questions), not more. Its added value is facts, conflicts, time travel and access rules, not search quality.
 
 ## What's New in `v6.1.0`
 
@@ -50,7 +75,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 * **Background Idle-Sleep Consolidation & Soft-Delete Purging:**
   * FastAPI `lifespan` automatically initializes `SynapseEngine` and manages `BackgroundSleepScheduler`, performing deterministic interleaved sleep replay by default (`enable_sleep_llm=False`, optional opt-in System-2 LLM extraction via `SYNAPSE_SLEEP_LLM_PROVIDER=ollama|claude`), safe hypothesis distillation (`core/sleep_pipeline.py`), and periodic `purge_expired_soft_deletes()` during idle windows.
 * **Unified REST & MCP Governance Contract:**
-  * Both FastMCP tools and mutating REST endpoints (`POST /remember`, `/reconsolidate`, `/unlearn`, `/prune`, `/sleep`, `/preset`, `/api/obsidian/sync`, `/api/quantum/config`) enforce mandatory `agent_id` checks through `GovernanceService` (`SynapseEngine`), with optional Bearer-token protection (`SYNAPSE_API_TOKEN`) for non-loopback or authenticated deployments.
+  * Both FastMCP tools and mutating REST endpoints (`POST /remember`, `/reconsolidate`, `/unlearn`, `/prune`, `/sleep`, `/preset`, `/api/obsidian/sync`, `/api/quantum/config`) enforce mandatory `agent_id` checks through `GovernanceService` (`SynapseEngine`), with Bearer-token protection (`SYNAPSE_API_TOKEN`) on by default.
 * **Observatory Desktop UI (`src/` + Express OS Bridge):**
   * 6 interactive windows (*Main Observatory — Kognition v6.0*, *Live Dashboard*, *Sessions & Agents*, *Log & Terminal*, *Settings*, *Help & Diagnostics*) aligned directly to `synapse_cls/api/app.py`, with adapters for Standalone Desktop, Hermes Desktop, and Claude Desktop / Claude Code, plus an isolated `LocalMockDataSource` fallback clearly labeled as **Demo / Mock-Modus**.
 
@@ -86,8 +111,8 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.1.0, Python >=3.12)
-│   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,semantic,llm,dev,all], CLI script
+├── synapse_cls/                         # Primary modular Python package (Python >=3.12)
+│   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,meaning,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)
 │   │   ├── __main__.py                  # CLI entrypoint (--mode api|mcp|selftest, auth & migrations)
@@ -123,7 +148,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 │   │   │   └── quantum_math.py            # UnitaryPhasorSpace, OnlineSDRMarginGuard, QUBO & Quantum Walk math (opt-in)
 │   │   ├── api/app.py                     # FastAPI application factory (lifespan, Bearer auth, CORS, unified REST governance)
 │   │   └── mcp/server.py                # 23 MCP tools & briefing/health/inspector resources
-│   └── tests/                           # 26 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
+│   └── tests/                           # 28 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
 ├── scripts/                               # Operational scripts (install.sh, update.sh, uninstall.sh, package_synapse_cls.py) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token
 ├── .stignore.example                    # Syncthing ignore template for Obsidian vault sync
@@ -148,6 +173,13 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 python3 -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e "./synapse_cls[api,mcp,dev]"
+```
+
+Optional search by meaning (see *What's New in `v6.3.0`*):
+
+```bash
+pip install -e "./synapse_cls[meaning]"
+synapse-ctl model install
 ```
 
 Optional semantic/formatting extras (`fastembed`, `tiktoken`, `pyyaml`):
@@ -295,11 +327,19 @@ synapse-ctl migrate --dry-run
 synapse-ctl sync-obsidian --vault /path/to/obsidian-vault --bidirectional
 synapse-ctl sync-agent-md --file ./CLAUDE.md --agent-id system_admin
 synapse-ctl eval --suite all --seed 42 --format markdown
+synapse-ctl eval --suite retrieval_baseline --format markdown  # SYNAPSE vs. plain keyword search
 synapse-ctl pre-update-check
 synapse-ctl doctor
 ```
 
-When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `SYNAPSE_API_TOKEN` is mandatory: all routes except minimal `GET /health` (`{"status": "ok"}`) enforce `Authorization: Bearer <token>` via constant-time comparison (`hmac.compare_digest`). For Syncthing multi-device vault sync, copy `.stignore.example` to `.stignore` inside your Obsidian vault root.
+The REST API always requires `Authorization: Bearer <token>`, except for minimal `GET /health` and the static UI files:
+
+* On loopback, the server creates a random `SYNAPSE_API_TOKEN` on first start and stores it in `~/.config/synapse-cls/.env` (readable only by your user on Linux and macOS). In a terminal it prints a link such as `http://127.0.0.1:8000/#token=...` that signs the UI in. The desktop UI on port 3000 picks up the token by itself.
+* Own scripts read the token from that file, e.g. `curl -H "Authorization: Bearer $SYNAPSE_API_TOKEN" http://127.0.0.1:8000/api/state`.
+* Outside loopback (`--host 0.0.0.0`, `docker-compose.yml`), set `SYNAPSE_API_TOKEN` yourself.
+* `--no-auth` turns the token off on loopback. Every local program then has full access; only foreign web pages are refused.
+
+**Limit:** Programs running under your own user account can read the token file, and whoever holds the token can choose any `agent_id`, including `system_admin`. The token protects against other users, web pages and accidental access, not against malware in your account. For Syncthing multi-device vault sync, copy `.stignore.example` to `.stignore` inside your Obsidian vault root.
 
 ### MCP Tools & Antigravity Plugin (`synapse_cls.mcp.server`, `plugins/synapse-cls/`)
 

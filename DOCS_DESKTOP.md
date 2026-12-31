@@ -22,7 +22,7 @@ Die Anwendung trennt strikt zwischen:
 4. **Log & Terminal (`LogTerminalWindow.tsx`)**:
    - Strukturierte Zeitstempel-Logs (`INFO`, `WARN`, `ERROR`, `DEBUG`), Volltextsuche, Level-Filter, Löschen, Export als `.log` oder `.json` sowie sicheres Diagnose-Terminal (`help`, `health`, `sysinfo`, `ps`, `ls`, `cat`, `python-check`).
 5. **Einstellungen (`SettingsWindow.tsx`)**:
-   - Validierte Konfiguration (Adapter-Modus, Python-API-URL, **Bearer-Token `SYNAPSE_API_TOKEN` ausschließlich im RAM**, Auto-Connect, Aktualisierungsintervall, Pruning-Schwelle, Circuit-Breaker-Limit, WM-Kapazität, Export-Ordner, Benachrichtigungen, Fensterlayout-Speicherung) mit atomarer Persistenz in `.synapse-data/settings.json` und `localStorage` *(ohne Token-Speicherung auf Disk!)*.
+   - Validierte Konfiguration (Adapter-Modus, Python-API-URL, **API-Token `SYNAPSE_API_TOKEN` nur im Arbeitsspeicher; beim Startlink `/#token=...` zusätzlich im `sessionStorage` dieses Tabs**, Auto-Connect, Aktualisierungsintervall, Pruning-Schwelle, Circuit-Breaker-Limit, WM-Kapazität, Export-Ordner, Benachrichtigungen, Fensterlayout-Speicherung) mit atomarer Persistenz in `.synapse-data/settings.json` und `localStorage` *(ohne Token-Speicherung auf Disk!)*.
 6. **Hilfe & Diagnose (`HelpDiagnosticsWindow.tsx`)**:
    - Echtzeit-Systemdaten (OS, Architektur, CPU, RAM, Node.js, Python + Modul-Prüfung `synapse_cls`/`fastapi`/`mcp`), ausführbare Selbsttests, Fehler-Simulation, Dateimanager-Editor, Tastaturkürzel-Legende, **Glossar wichtiger Fachbegriffe** und **Claude / Antigravity / GitHub Setup-Generator (`v5.0.0`)**.
 

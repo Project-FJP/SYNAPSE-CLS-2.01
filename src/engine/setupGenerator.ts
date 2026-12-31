@@ -1,8 +1,15 @@
+import packageJson from '../../package.json' with { type: 'json' };
+
 export type TargetOS = 'macos' | 'linux' | 'windows';
 
 export type SetupTab = 'desktop' | 'claude_code' | 'antigravity' | 'github';
 
-export const RELEASE_VERSION = 'v6.1.0';
+export const RELEASE_VERSION = `v${packageJson.version}`;
+
+/** GitHub leitet diese Adresse nach einer Umbenennung des Repositorys weiter. */
+export const REPOSITORY_URL = 'https://github.com/Project-FJP/SYNAPSE-CLS-2.01';
+
+const CHECKOUT_FOLDER = 'synapse-cls';
 
 export const GITHUB_TOPICS = [
   'ai-memory',
@@ -31,13 +38,13 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'pyproject',
     fileName: 'synapse_cls/pyproject.toml',
-    summaryDe: 'synapse-cls v6.1.0 (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-ctl)',
+    summaryDe: `synapse-cls ${RELEASE_VERSION} (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-ctl)`,
     ready: true,
   },
   {
     id: 'plugin',
     fileName: 'plugins/synapse-cls/plugin.json',
-    summaryDe: 'Antigravity-Plugin-Bundle v6.1.0 (synapse-cls-memory) mit Launcher, Rules & Skills',
+    summaryDe: `Antigravity-Plugin-Bundle ${RELEASE_VERSION} (synapse-cls-memory) mit Launcher, Rules & Skills`,
     ready: true,
   },
   {
@@ -49,7 +56,7 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'readme',
     fileName: 'README.md',
-    summaryDe: 'GitHub-Doku für synapse_cls v6.1.0, FastAPI, FastMCP, Bridges, Eval & Observatory UI',
+    summaryDe: `GitHub-Doku für synapse_cls ${RELEASE_VERSION}, FastAPI, FastMCP, Bridges, Eval & Observatory UI`,
     ready: true,
   },
 ];
@@ -83,11 +90,11 @@ export const CORE_MCP_TOOLS = [
 export function getDefaultRepoPath(os: TargetOS): string {
   switch (os) {
     case 'macos':
-      return '/Users/dev/SYNAPSE-CLS-2.01';
+      return `/Users/dev/${CHECKOUT_FOLDER}`;
     case 'linux':
-      return '/home/dev/SYNAPSE-CLS-2.01';
+      return `/home/dev/${CHECKOUT_FOLDER}`;
     case 'windows':
-      return 'C:\\Users\\dev\\SYNAPSE-CLS-2.01';
+      return `C:\\Users\\dev\\${CHECKOUT_FOLDER}`;
   }
 }
 
@@ -215,8 +222,8 @@ export function buildClaudeCodeCommand(
 export function buildVenvQuickstartCommands(os: TargetOS): string {
   const { venvActivateCmd } = getClaudePaths(os);
   return [
-    'git clone https://github.com/Project-FJP/SYNAPSE-CLS-2.01.git',
-    'cd SYNAPSE-CLS-2.01',
+    `git clone ${REPOSITORY_URL}.git ${CHECKOUT_FOLDER}`,
+    `cd ${CHECKOUT_FOLDER}`,
     'python3 -m venv .venv',
     venvActivateCmd,
     'pip install -e "./synapse_cls[api,mcp]"',

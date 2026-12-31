@@ -20,6 +20,7 @@ from synapse_cls.core.errors import (
     SecretDetectedError,
 )
 from synapse_cls.core.fast_extractor import DeterministicExtractor
+from synapse_cls.core.meaning import MeaningIndex
 from synapse_cls.core.partition_manager import PartitionManager, ScopePartition
 from synapse_cls.core.sanitizer import detect_secrets
 from synapse_cls.core.scope import (
@@ -122,6 +123,8 @@ class SynapseEngine:
         self.reconsolidation = ReconsolidationService(self)
         self.retention = RetentionService(self)
         self.reasoning = ReasoningService(self)
+        meaning_dir = self.config.meaning_model_dir
+        self.meaning = MeaningIndex(self, directory=Path(meaning_dir) if meaning_dir else None)
 
         self.sync_quantum_components()
 
@@ -554,7 +557,7 @@ class SynapseEngine:
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
     ) -> RememberResult:
-        return self.ingestion.encode_episode(
+        result = self.ingestion.encode_episode(
             agent_id=agent_id,
             text=text,
             symbols=symbols,
@@ -575,6 +578,9 @@ class SynapseEngine:
             valid_to_iso=valid_to_iso,
             redact_pii=redact_pii,
         )
+        if result.accepted:
+            self.meaning.catch_up(limit=1)
+        return result
 
     def remember(
         self,
@@ -598,7 +604,7 @@ class SynapseEngine:
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
     ) -> RememberResult:
-        return self.ingestion.encode_episode(
+        result = self.ingestion.encode_episode(
             agent_id=agent_id,
             text=text,
             symbols=symbols,
@@ -619,6 +625,9 @@ class SynapseEngine:
             valid_to_iso=valid_to_iso,
             redact_pii=redact_pii,
         )
+        if result.accepted:
+            self.meaning.catch_up(limit=1)
+        return result
 
     def retrieve_and_reconstruct(
         self,
