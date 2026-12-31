@@ -107,3 +107,19 @@ def test_mcp_mode_does_not_load_the_window_library() -> None:
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120)
     assert out.stdout.strip() == "False False"
+
+
+def test_window_runtime_is_preloaded_only_for_desktop_starts() -> None:
+    """Die .NET-Vorabladung läuft vor argparse; MCP-, API- und Browser-Starts dürfen sie nie auslösen."""
+    from synapse_cls.__main__ import _starts_desktop
+
+    assert _starts_desktop([]) is True
+    assert _starts_desktop(["--db-path", "x.db"]) is True
+    assert _starts_desktop(["--mode", "desktop"]) is True
+    assert _starts_desktop(["--mode=desktop", "--port", "8001"]) is True
+    assert _starts_desktop(["--mode", "mcp"]) is False
+    assert _starts_desktop(["--mode=mcp", "--db-path", "x.db"]) is False
+    assert _starts_desktop(["--mode", "api"]) is False
+    assert _starts_desktop(["--mode", "selftest"]) is False
+    assert _starts_desktop(["--desktop"]) is False
+    assert _starts_desktop(["--mode", "desktop", "--browser"]) is False

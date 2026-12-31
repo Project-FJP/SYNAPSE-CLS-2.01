@@ -7,10 +7,43 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import traceback
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+
+def _starts_desktop(argv: Sequence[str]) -> bool:
+    """Grobe Vorab-Prüfung vor argparse: Wird dieser Start die Desktop-App (ohne Angabe ist das der Standard)?"""
+    if any(arg in ("--browser", "--desktop") for arg in argv):
+        return False
+    modes = [arg.split("=", 1)[1] for arg in argv if arg.startswith("--mode=")]
+    modes += [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--mode"]
+    return (modes[-1] if modes else "desktop") == "desktop"
+
+
+def _preload_window_runtime() -> None:
+    """Lädt .NET und WinForms im Hintergrund, während unten das Paket importiert wird: Das Fenster erscheint früher.
+
+    Nur Laufzeit und Assembly, nicht pywebviews WinForms-Modul: Ohne WebView2 schaltete das auf MSHTML um.
+    """
+
+    def load() -> None:
+        try:
+            import clr  # type: ignore[import-not-found]
+
+            clr.AddReference("System.Windows.Forms")
+            import System.Windows.Forms  # type: ignore[import-not-found]  # noqa: F401
+        except Exception:  # der eigentliche Start meldet Fehler selbst
+            pass
+
+    threading.Thread(target=load, name="preload-window-runtime", daemon=True).start()
+
+
+# Nie im MCP-Modus: Dort bleibt alles wie es ist (stdout gehört dem Protokoll, keine neuen Importe).
+if __name__ == "__main__" and sys.platform == "win32" and _starts_desktop(sys.argv[1:]):
+    _preload_window_runtime()
 
 from synapse_cls import desktop
 from synapse_cls.api_server import ServerHooks, resolve_api_token, run_api_server
