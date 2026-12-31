@@ -2,16 +2,22 @@ from __future__ import annotations
 
 from typing import Literal
 
-from synapse_cls.eval.metrics import BitemporalEvalResult, EvalReport, IsolationEvalResult
+from synapse_cls.eval.metrics import (
+    BitemporalEvalResult,
+    EvalReport,
+    IsolationEvalResult,
+    RetrievalBaselineResult,
+)
 from synapse_cls.eval.suites import (
     run_bitemporal_suite,
     run_core_ablation_suite,
     run_isolation_suite,
+    run_retrieval_baseline_suite,
 )
 
 
 def run_eval_suite(
-    suite: Literal["core_ablation", "bitemporal", "isolation", "all"] = "all",
+    suite: Literal["core_ablation", "bitemporal", "isolation", "retrieval_baseline", "all"] = "all",
     *,
     seed: int = 42,
 ) -> EvalReport:
@@ -24,6 +30,9 @@ def run_eval_suite(
     )
     isolation: IsolationEvalResult | None = (
         run_isolation_suite(seed=seed) if suite in {"isolation", "all"} else None
+    )
+    retrieval_baseline: RetrievalBaselineResult | None = (
+        run_retrieval_baseline_suite() if suite in {"retrieval_baseline", "all"} else None
     )
 
     passed = True
@@ -40,6 +49,11 @@ def run_eval_suite(
         or isolation.cold_reload_count < 1
     ):
         passed = False
+    if retrieval_baseline is not None:
+        # Mindestanspruch: Bei wörtlichen Fragen darf SYNAPSE nicht schlechter sein als einfaches BM25.
+        by_name = {s.system: s for s in retrieval_baseline.systems}
+        if by_name["synapse"].direct_hit_at_1 < by_name["bm25_plain"].direct_hit_at_1:
+            passed = False
 
     return EvalReport(
         seed=seed,
@@ -47,6 +61,7 @@ def run_eval_suite(
         core_ablation=core_ablation,
         bitemporal=bitemporal,
         isolation=isolation,
+        retrieval_baseline=retrieval_baseline,
         passed=passed,
     )
 
@@ -126,5 +141,27 @@ def format_eval_report_markdown(report: EvalReport) -> str:
                 "",
             ]
         )
+
+    if report.retrieval_baseline is not None:
+        rb = report.retrieval_baseline
+        lines.extend(
+            [
+                "## SYNAPSE vs. Plain Keyword Search",
+                "",
+                f"{rb.notes} notes, {rb.direct_questions} direct, {rb.paraphrase_questions} paraphrased and "
+                f"{rb.unrelated_questions} unrelated questions (semantic backend: `{rb.semantic_backend}`).",
+                "",
+                "| System | Direct Hit@1 | Direct Hit@3 | Paraphrase Hit@1 | Paraphrase Hit@3 | "
+                "Unrelated rejected | False rejections | p50 ms | p95 ms |",
+                "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            ]
+        )
+        for s in rb.systems:
+            lines.append(
+                f"| `{s.system}` | {s.direct_hit_at_1:.0%} | {s.direct_hit_at_3:.0%} | "
+                f"{s.paraphrase_hit_at_1:.0%} | {s.paraphrase_hit_at_3:.0%} | "
+                f"{s.unrelated_rejected:.0%} | {s.false_rejections:.0%} | {s.p50_ms:.2f} | {s.p95_ms:.2f} |"
+            )
+        lines.append("")
 
     return "\n".join(lines)

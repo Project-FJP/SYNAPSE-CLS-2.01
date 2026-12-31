@@ -696,6 +696,7 @@ export function EvalMetricsPanel({
             <option value="bitemporal">bitemporal</option>
             <option value="isolation">isolation</option>
             <option value="core_ablation">core_ablation</option>
+            <option value="retrieval_baseline">retrieval_baseline</option>
             <option value="all">all</option>
           </select>
           <label htmlFor="eval-seed-input" className="text-[11px] text-on-surface-variant">
@@ -794,6 +795,36 @@ export function EvalMetricsPanel({
               </div>
             )}
           </div>
+
+          {report.retrieval_baseline && (
+            <div className="overflow-x-auto bg-surface border border-outline-variant rounded-[6px]">
+              <table className="w-full text-left font-mono text-[11px] border-collapse">
+                <caption className="text-left font-sans text-[11px] font-semibold text-primary px-3 pt-2.5 pb-1">
+                  Vergleich mit einfacher Stichwortsuche ({report.retrieval_baseline.notes} Notizen, Treffer auf Platz 1)
+                </caption>
+                <thead>
+                  <tr className="border-b border-outline-variant text-on-surface-variant">
+                    <th className="py-1.5 px-3">System</th>
+                    <th className="py-1.5 px-3">Wörtliche Fragen</th>
+                    <th className="py-1.5 px-3">Umschriebene Fragen</th>
+                    <th className="py-1.5 px-3">Fremdes abgelehnt</th>
+                    <th className="py-1.5 px-3">p50</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/60 tabular-nums">
+                  {report.retrieval_baseline.systems.map((s) => (
+                    <tr key={s.system} className="hover:bg-surface-container-low/60">
+                      <td className="py-1.5 px-3 text-primary font-semibold">{s.system}</td>
+                      <td className="py-1.5 px-3">{(s.direct_hit_at_1 * 100).toFixed(0)}%</td>
+                      <td className="py-1.5 px-3">{(s.paraphrase_hit_at_1 * 100).toFixed(0)}%</td>
+                      <td className="py-1.5 px-3">{(s.unrelated_rejected * 100).toFixed(0)}%</td>
+                      <td className="py-1.5 px-3">{s.p50_ms.toFixed(2)} ms</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {report.core_ablation && report.core_ablation.evidence_gates.length > 0 && (
             <div className="overflow-x-auto bg-surface border border-outline-variant rounded-[6px]">

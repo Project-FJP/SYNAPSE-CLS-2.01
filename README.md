@@ -15,6 +15,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **Verdicts follow the question:** `recall` returns `gesichert` only when the record covers the question. Unrelated questions are reported as `rekonstruiert/unsicher`.
 * **Subjects from plain text:** "The login service uses port 9443" is stored under "login service", so ports of different services no longer replace each other.
 * **Full-text search:** Plain-text notes are also found through SQLite FTS5, and hits include their original text.
+* **Honest baseline:** `synapse-ctl eval --suite retrieval_baseline` compares SYNAPSE with ordinary BM25 keyword search on 24 German and English notes. Without an embedding model, SYNAPSE finds as much as BM25 with stemming (16 of 16 direct, 1 of 12 paraphrased questions), not more. Its added value is facts, conflicts, time travel and access rules, not search quality.
 * **Windows EXE:** The build works again, and every EXE is started and tested before it is published.
 
 Existing databases are indexed on first open; run `synapse-ctl backup` before updating.
@@ -295,6 +296,7 @@ synapse-ctl migrate --dry-run
 synapse-ctl sync-obsidian --vault /path/to/obsidian-vault --bidirectional
 synapse-ctl sync-agent-md --file ./CLAUDE.md --agent-id system_admin
 synapse-ctl eval --suite all --seed 42 --format markdown
+synapse-ctl eval --suite retrieval_baseline --format markdown  # SYNAPSE vs. plain keyword search
 synapse-ctl pre-update-check
 synapse-ctl doctor
 ```

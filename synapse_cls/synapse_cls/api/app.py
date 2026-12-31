@@ -299,7 +299,7 @@ class ActionSuggestRequest(BaseModel):
 
 class EvalRunRequest(BaseModel):
     agent_id: str = Field(min_length=1)
-    suite: Literal["core_ablation", "bitemporal", "isolation", "all"] = "bitemporal"
+    suite: Literal["core_ablation", "bitemporal", "isolation", "retrieval_baseline", "all"] = "bitemporal"
     seed: int = Field(default=42, ge=0, le=1_000_000)
 
 

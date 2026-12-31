@@ -477,7 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Führt das deterministische Evaluations- & Evidence-Gating-Harness aus.")
     p_eval.add_argument(
         "--suite",
-        choices=["core_ablation", "bitemporal", "isolation", "all"],
+        choices=["core_ablation", "bitemporal", "isolation", "retrieval_baseline", "all"],
         default="all",
         help="Auszuführende Benchmark-Suite.",
     )
