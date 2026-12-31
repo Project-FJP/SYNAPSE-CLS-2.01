@@ -26,6 +26,7 @@ meaning = [
 ]
 mcp = [
     "mcp>=1.0",
+    "ruamel.yaml>=0.18,<1",
 ]
 semantic = [
     "fastembed>=0.3.0",

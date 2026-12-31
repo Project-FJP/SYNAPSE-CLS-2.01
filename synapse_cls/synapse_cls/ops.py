@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = 8
 OBSIDIAN_MEMORY_DIRNAME = "00_Synapse_Memory"
+DATABASE_ID_KEY = "database_id"
 MAX_BACKUP_COLLISION_ATTEMPTS = 1_000  # BOUND: prevents unbounded filename probing under same-second collisions
 BACKUP_SQLITE_TIMEOUT_SECONDS = 30.0
 SCHEMA_VERSION_TIMEOUT_SECONDS = 15.0
@@ -456,6 +457,15 @@ def _safe_filename(label: str, fallback: str = "concept") -> str:
     if not cleaned or cleaned in {".", ".."}:
         cleaned = fallback
     return cleaned[:MAX_SAFE_FILENAME_LENGTH]
+
+
+def find_memory_dir(vault_root: Path) -> Path:
+    """SYNAPSE-Ordner im Vault; ein vorhandener eine Ebene tiefer gilt, statt daneben einen zweiten anzulegen."""
+    direct = vault_root / OBSIDIAN_MEMORY_DIRNAME
+    if direct.is_dir() or not vault_root.is_dir():
+        return direct
+    nested = sorted(p for p in vault_root.glob(f"[!.]*/{OBSIDIAN_MEMORY_DIRNAME}") if p.is_dir())
+    return nested[0] if nested else direct
 
 
 def _atomic_write_text(target: Path, content: str) -> None:

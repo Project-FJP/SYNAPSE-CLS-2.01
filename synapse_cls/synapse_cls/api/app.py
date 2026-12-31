@@ -84,6 +84,7 @@ from synapse_cls.ops import (
     sync_obsidian_vault,
 )
 from synapse_cls.updates import Updater
+from synapse_cls.vault import VaultError, VaultSync
 from synapse_cls.version import __version__
 
 _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
@@ -358,6 +359,11 @@ class BackupRequest(BaseModel):
     name: str = Field(default="", max_length=80)
 
 
+class VaultRequest(BaseModel):
+    action: Literal["connect", "sync", "disconnect"]
+    path: str = Field(default="", max_length=1024)
+
+
 class UpdateRequest(BaseModel):
     action: Literal["check", "install", "restart"]
 
@@ -416,6 +422,7 @@ def create_app(
     launch_codes: LaunchCodes | None = None,
     updater: Updater | None = None,
     backups: Backups | None = None,
+    vault: VaultSync | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -617,6 +624,32 @@ def create_app(
         except BackupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return active_backups.status()
+
+    def _require_vault() -> VaultSync:
+        if vault is None:
+            raise HTTPException(status_code=404, detail="Der Obsidian-Abgleich ist hier nicht eingerichtet.")
+        return vault
+
+    @app.get("/api/vault")
+    def api_vault(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Vaults sind")
+        return _require_vault().status()
+
+    @app.post("/api/vault")
+    def api_change_vault(req: VaultRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Vaults sind")
+        active_vault = _require_vault()
+        try:
+            if req.action == "disconnect":
+                active_vault.disconnect()
+            else:
+                if req.action == "connect":
+                    # Danach können Dateien aus dem Vault Notizen ändern.
+                    active_vault.connect(req.path, before=active_backups.create)
+                active_vault.run(settle_s=0)
+        except (VaultError, BackupError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_vault.status()
 
     @app.get("/api/update")
     def api_update() -> dict[str, Any]:

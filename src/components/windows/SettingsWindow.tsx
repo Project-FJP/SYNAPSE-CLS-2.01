@@ -12,6 +12,7 @@ import {
 } from '../../core/settingsValidator';
 import type { HostAdapterMode, ObservatorySettings } from '../../core/types';
 import { BackupPanel } from '../BackupPanel';
+import { VaultPanel } from '../VaultPanel';
 import { MeaningSearchPanel } from '../MeaningSearchPanel';
 import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
@@ -114,6 +115,7 @@ export function SettingsWindow({
 
       <MeaningSearchPanel apiBase={panelApiBase} />
 
+      <VaultPanel apiBase={panelApiBase} />
       <BackupPanel apiBase={panelApiBase} />
 
       <UpdatePanel apiBase={panelApiBase} />
