@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -11,7 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from synapse_cls.api_server import resolve_api_token, run_api_server
+from synapse_cls import desktop
+from synapse_cls.api_server import ServerHooks, resolve_api_token, run_api_server
 from synapse_cls.backups import Backups, DailyBackup
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
@@ -31,6 +33,9 @@ from synapse_cls.session_context import session_context
 from synapse_cls.updates import AFTER_UPDATE_FLAG, restart
 from synapse_cls.vault import BackgroundVaultSync, VaultSync
 from synapse_cls.version import __version__
+
+logger = logging.getLogger(__name__)
+DESKTOP_LOG = "desktop.log"
 
 
 def _resolve_static_dir(explicit: str | None) -> Path | None:
@@ -101,22 +106,29 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     paths = resolve_runtime_paths()
     parser = argparse.ArgumentParser(
         prog="synapse-cls",
-        description="SYNAPSE-CLS Daemon (FastAPI REST, MCP Server & Offline Selftest)",
+        description="SYNAPSE-CLS: Desktop-App, FastAPI REST, MCP-Server & Offline-Selbsttest",
     )
     parser.add_argument(
         "--mode",
-        choices=["api", "mcp", "selftest", "install-model", "context"],
-        default="api",
+        choices=["desktop", "api", "mcp", "selftest", "install-model", "context"],
+        default="desktop",
         help=(
-            "Startmodus: 'api' (FastAPI/Uvicorn), 'mcp' (FastMCP stdio), 'selftest', "
-            "'install-model' (lädt einmalig rund 210 MB für die Suche nach Bedeutung) oder "
-            "'context' (gibt Wissen für den Beginn einer Sitzung aus)."
+            "Startmodus: 'desktop' (Standard: eigenes Fenster mit der Oberfläche), 'api' (Server ohne Fenster, "
+            "FastAPI/Uvicorn), 'mcp' (FastMCP stdio), 'selftest', 'install-model' (lädt einmalig rund 210 MB für "
+            "die Suche nach Bedeutung) oder 'context' (gibt Wissen für den Beginn einer Sitzung aus)."
         ),
     )
     parser.add_argument(
+        "--browser",
         "--desktop",
+        dest="browser",
         action="store_true",
-        help="Öffnet die Oberfläche angemeldet im Browser; Standard beim Doppelklick auf die EXE.",
+        help="Öffnet die Oberfläche angemeldet im Browser statt im eigenen Fenster (mit --mode api oder desktop).",
+    )
+    parser.add_argument(
+        "--debug-window",
+        action="store_true",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(AFTER_UPDATE_FLAG, action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
@@ -165,7 +177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if frozen:
         keep_modules_loadable()
     if is_double_click(raw_argv, frozen=frozen, interactive=interactive):
-        raw_argv = ["--desktop"]
+        raw_argv = ["--mode", "desktop"]
     elif not (interactive and AFTER_UPDATE_FLAG in raw_argv):
         return _run(raw_argv)
     # Nach Doppelklick oder Update schließt sich das Fenster sofort; ein Fehler muss vorher lesbar sein.
@@ -174,8 +186,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:
         traceback.print_exc()
         print(f"\nSYNAPSE konnte nicht starten: {exc}", file=sys.stderr)
+        if desktop.console_hidden():
+            desktop.show_error_box("SYNAPSE-CLS", f"SYNAPSE konnte nicht starten: {exc}")
         code = 1
-    if code != 0:
+    # Eine ausgeblendete Konsole kann nicht auf die Eingabetaste warten; das Fenster hat den Fehler schon gezeigt.
+    if code != 0 and not desktop.console_hidden():
         input("Eingabetaste drücken, um das Fenster zu schließen ...")
     return code
 
@@ -206,8 +221,17 @@ def _run(argv: Sequence[str]) -> int:
     if args.mode == "install-model":
         return install_meaning_model(paths)
 
+    if args.mode == "desktop" and args.browser:
+        args.mode = "api"
+    if args.mode == "desktop":
+        result = _run_desktop(args, argv, paths)
+        if result is not None:
+            return result
+        # Kein eigenes Fenster möglich: wie bisher im Browser öffnen.
+        args.mode, args.browser = "api", True
+
     open_browser = False
-    if args.desktop and args.mode == "api":
+    if args.browser and args.mode == "api":
         link = link_to_running_instance(paths.config_dir)
         if link is not None:
             print("SYNAPSE läuft bereits, die Oberfläche wird geöffnet.", file=sys.stderr)
@@ -265,6 +289,111 @@ def _run(argv: Sequence[str]) -> int:
         kept = [arg for arg in argv if arg != AFTER_UPDATE_FLAG]
         restart(Path(sys.executable), [*kept, "--port", str(args.port), AFTER_UPDATE_FLAG])
     return 0
+
+
+def _run_desktop(args: argparse.Namespace, argv: Sequence[str], paths: Any) -> int | None:
+    """Eigenes Fenster: zeigt sofort einen Ladebildschirm, öffnet die Datenbank im Hintergrund, lädt dann die Oberfläche.
+
+    Gibt None zurück, wenn kein Fenster möglich ist; dann öffnet der Aufrufer die Oberfläche im Browser.
+    """
+    frozen = bool(getattr(sys, "frozen", False))
+    detached = os.environ.pop(desktop.DETACHED_ENV, "") == "1"
+    # Zweiter Doppelklick: Das offene Fenster kommt nach vorne, es startet kein zweiter Server.
+    if desktop.focus_running_instance(paths.config_dir):
+        return 0
+    link = link_to_running_instance(paths.config_dir)
+    if link is not None:
+        # Die laufende Instanz hat kein Fenster (gestartet mit --browser): wie bisher ihren Tab öffnen.
+        show(link)
+        return 0
+
+    # Erst nach den Aufrufen oben: Sie brauchen pywebview nicht und bleiben so schnell.
+    from synapse_cls import desktop_window
+
+    reason = desktop_window.unavailable_reason()
+    if reason is not None:
+        logger.warning("Kein eigenes Fenster: %s", reason)
+        desktop.show_error_box(
+            "SYNAPSE-CLS",
+            f"{reason}\n\nSYNAPSE öffnet sich deshalb im Browser. Das Konsolenfenster offen lassen; "
+            "Schließen beendet SYNAPSE.",
+        )
+        return None
+
+    if not detached and not desktop.hide_own_console(frozen=frozen):
+        # Windows Terminal: Der Tab schließt sich nur, wenn dieser Prozess endet.
+        desktop.restart_without_console(argv, frozen=frozen, log_path=paths.data_dir / DESKTOP_LOG)
+        return 0
+    lock = desktop.DesktopLock(paths.config_dir)
+    if not lock.first:
+        # Ein anderer Doppelklick startet gerade; sein Fenster ist schon zu sehen.
+        desktop.wait_for_running_window(paths.config_dir, timeout_s=30.0)
+        return 0
+
+    static_dir = _resolve_static_dir(args.static_dir)
+    if static_dir is None:
+        desktop.show_error_box("SYNAPSE-CLS", "Die Oberfläche fehlt (Ordner dist/). Bitte zuerst `npm run build`.")
+        return 1
+    try:
+        api_token = resolve_api_token(
+            args.host, require_auth=args.require_auth, no_auth=args.no_auth, config_dir=paths.config_dir
+        )
+    except ValueError as exc:
+        desktop.show_error_box("SYNAPSE-CLS", str(exc))
+        return 2
+    if api_token is None:
+        desktop.show_error_box("SYNAPSE-CLS", "Das eigene Fenster braucht das API-Token; --no-auth geht nur mit --browser.")
+        return 2
+    wanted = args.port
+    # Nach einem Update gibt der alte Prozess den Port erst mit Verzögerung frei. Die Oberfläche spricht immer ihren
+    # eigenen Ursprung an, darum darf es auch ein ganz anderer Port sein.
+    args.port = free_port(args.host, wanted, patience_s=15.0 if args.after_update else 0.0, any_port=True)
+
+    app = desktop_window.DesktopApp(paths.config_dir, paths.data_dir / "webview", debug=args.debug_window)
+    hooks = ServerHooks(on_ready=app.show_ui, on_focus=app.focus)
+    outcome: dict[str, Any] = {"restart": False, "error": None}
+    vault_target = paths.vault_dir if args.vault_dir.strip() or os.environ.get("SYNAPSE_VAULT_DIR", "").strip() else None
+
+    def boot() -> None:
+        engine: SynapseEngine | None = None
+        try:
+            engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
+            run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
+            engine.initialize(hydrate=True)
+            if hooks.stop_requested:
+                engine.close()
+                return
+            app.status("Oberfläche wird geladen …")
+            started, engine = engine, None  # run_api_server schließt die Engine selbst
+            outcome["restart"] = run_api_server(
+                started,
+                host=args.host,
+                port=args.port,
+                api_token=api_token,
+                config_dir=paths.config_dir,
+                backup_dir=paths.backup_dir,
+                vault_dir=vault_target,
+                static_dir=static_dir,
+                hooks=hooks,
+            )
+        except Exception as exc:
+            logger.exception("Desktop-Start fehlgeschlagen")
+            outcome["error"] = exc
+            if engine is not None:
+                engine.close()
+            # Das Fenster bleibt offen und zeigt den Fehler, bis der Nutzer es schließt.
+            app.fail(str(exc))
+            return
+        # Der Server endete von selbst (Beenden in der Oberfläche oder Update): Fenster schließen.
+        app.close_all()
+
+    app.run(boot)
+    hooks.stop()
+    app.join_boot(timeout=30.0)
+    if outcome["restart"]:
+        kept = [arg for arg in argv if arg != AFTER_UPDATE_FLAG]
+        restart(Path(sys.executable), [*kept, "--port", str(args.port), AFTER_UPDATE_FLAG])
+    return 1 if outcome["error"] is not None else 0
 
 
 if __name__ == "__main__":

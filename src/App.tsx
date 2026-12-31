@@ -21,6 +21,14 @@ import {
   Wand2,
 } from 'lucide-react';
 import { HOST_ADAPTERS } from './adapters/platformAdapter';
+import {
+  isDesktopShell,
+  isSecondaryShellWindow,
+  openShellWindow,
+  saveTextFile,
+  setShellTitle,
+  type SaveResult,
+} from './adapters/shell';
 import { CommandPalette, type CommandPaletteAction } from './components/CommandPalette';
 import { DesktopShell } from './components/DesktopShell';
 import { WindowFrame } from './components/WindowFrame';
@@ -89,7 +97,7 @@ import {
   type SynapseObservatoryState,
   type VerificationStatus,
 } from './engine/synapseEngine';
-import { downloadBlob } from './utils/download';
+import { WINDOW_SHORT_LABELS } from './core/windowLabels';
 
 const LS_WINDOWS_KEY = 'synapse_observatory_windows_v2';
 const LS_SETTINGS_KEY = 'synapse_observatory_settings_v2';
@@ -197,6 +205,8 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [requestedSubView, setRequestedSubView] = useState<{ view: ObservatorySubView; nonce: number } | null>(null);
   const [layoutMode, setLayoutMode] = useState<'focus' | 'desktop'>(() => {
+    // Ein gelöstes OS-Fenster zeigt genau einen Bereich.
+    if (isSecondaryShellWindow) return 'focus';
     try {
       const saved = localStorage.getItem(LS_LAYOUT_MODE_KEY);
       if (saved === 'desktop' || saved === 'focus') return saved;
@@ -268,7 +278,8 @@ export default function App() {
 
   const persistWindows = useCallback(
     (nextWindows: DesktopWindowState[]) => {
-      if (!settings.persistWindowLayout) return;
+      // Gelöste Fenster dürfen das gespeicherte Layout des Hauptfensters nicht überschreiben.
+      if (!settings.persistWindowLayout || isSecondaryShellWindow) return;
       try {
         localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(nextWindows));
       } catch {
@@ -353,7 +364,19 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlWin = params.get('window');
+    const urlSession = params.get('session');
     const urlAdapter = params.get('adapter') as HostAdapterMode | null;
+    // Alt+N im eigenen Fenster: Dieses OS-Fenster zeigt die neue Sitzung.
+    const openRequested = (prev: DesktopWindowState[]): DesktopWindowState[] => {
+      if (urlSession && !urlWin) {
+        return openDetachedSessionWindow(
+          prev,
+          { sessionId: urlSession, title: `Sitzung · ${urlSession}`, subtitle: 'Eigenes Fenster (Alt+N)' },
+          getViewportBounds()
+        ).windows;
+      }
+      return urlWin ? openOrFocusWindow(prev, urlWin, getViewportBounds()) : prev;
+    };
 
     const warnHydrationError = (label: string) => (err: unknown) => {
       const detail = err instanceof Error ? err.message : String(err);
@@ -379,14 +402,11 @@ export default function App() {
       }
 
       if (savedWinRes?.layout && Array.isArray(savedWinRes.layout) && savedWinRes.layout.length > 0) {
-        let merged = mergePersistedWindows(savedWinRes.layout, getViewportBounds());
-        if (urlWin) {
-          merged = openOrFocusWindow(merged, urlWin, getViewportBounds());
-        }
+        const merged = openRequested(mergePersistedWindows(savedWinRes.layout, getViewportBounds()));
         setWindows(merged);
-        localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(merged));
-      } else if (urlWin) {
-        setWindows((prev) => openOrFocusWindow(prev, urlWin, getViewportBounds()));
+        if (!isSecondaryShellWindow) localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(merged));
+      } else if (urlWin || urlSession) {
+        setWindows((prev) => openRequested(prev));
       }
 
       if (sys) setSystemInfo(sys);
@@ -586,9 +606,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, handleManualRefresh, settings.refreshIntervalMs]);
 
-  const handleNewHermesWindow = useCallback(() => {
+  const handleNewHermesWindow = useCallback(async () => {
     const firstAgent = state.agents[0];
     const targetId = `hermes_win_${Date.now().toString(36).slice(-4)}`;
+    if (await openShellWindow({ session: targetId })) {
+      showToast('Neues Sitzungsfenster geöffnet', 'success');
+      return;
+    }
     updateWindows((prev) => {
       const res = openDetachedSessionWindow(
         prev,
@@ -640,7 +664,7 @@ export default function App() {
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        handleNewHermesWindow();
+        void handleNewHermesWindow();
         return;
       }
       if (e.key === 'F1') {
@@ -689,6 +713,14 @@ export default function App() {
     const topZ = getTopZIndex(open);
     return open.find((w) => w.zIndex === topZ)?.id ?? open[0].id;
   }, [windows]);
+
+  // Fenstertitel folgt dem aktiven Bereich („Dashboard – SYNAPSE-CLS“).
+  const titleWindowId = layoutMode === 'focus' ? (activeWindowId ?? windows[0]?.id) : activeWindowId;
+  const titleWindow = windows.find((w) => w.id === titleWindowId);
+  const titleArea = titleWindow ? (WINDOW_SHORT_LABELS[titleWindow.id] ?? titleWindow.title) : '';
+  useEffect(() => {
+    setShellTitle(titleArea);
+  }, [titleArea]);
 
   // Handlers
   async function handleSaveSettings(next: ObservatorySettings) {
@@ -777,19 +809,25 @@ export default function App() {
     }
   }
 
+  function reportSave(result: SaveResult, label: string) {
+    // Abbrechen im Speichern-Dialog ist eine Entscheidung, kein Fehler: keine Meldung.
+    if (result.kind === 'saved' || result.kind === 'downloaded') showToast(`${label} gespeichert (${result.name})`, 'success');
+    else if (result.kind === 'failed') showToast(`${label} nicht gespeichert: ${result.error}`, 'error');
+  }
+
   async function handleExportLogs(format: 'log' | 'json') {
-    try {
-      const res = await osClient.exportLogs(format);
-      const content =
-        format === 'json'
-          ? JSON.stringify(logs, null, 2)
-          : logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
-      downloadBlob(res.fileName, content, format === 'json' ? 'application/json' : 'text/plain');
-      await refreshOsData();
-      showToast(`Logs exportiert (${res.fileName})`, 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Log-Export fehlgeschlagen', 'error');
-    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    // Den Dateinamen vergibt die OS-Bridge (npm run dev); ohne sie, etwa in der Desktop-App, ein eigener.
+    const fileName = await osClient
+      .exportLogs(format)
+      .then((res) => res.fileName)
+      .catch(() => `synapse-logs-${stamp}.${format}`);
+    const content =
+      format === 'json'
+        ? JSON.stringify(logs, null, 2)
+        : logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
+    reportSave(await saveTextFile(fileName, content, format === 'json' ? 'application/json' : 'text/plain'), 'Logs');
+    void refreshOsData();
   }
 
   async function handleExportMetrics(format: 'csv' | 'json', rows: Record<string, unknown>[]) {
@@ -805,15 +843,16 @@ export default function App() {
       );
       content = [headers.join(','), ...csvRows].join('\n');
     }
-    downloadBlob(filename, content, format === 'json' ? 'application/json' : 'text/csv');
+    const result = await saveTextFile(filename, content, format === 'json' ? 'application/json' : 'text/csv');
+    reportSave(result, 'Dashboard-Export');
+    if (result.kind !== 'saved' && result.kind !== 'downloaded') return;
     try {
       await osClient.writeFile(`${settings.exportSubdir}/${filename}`, content);
       await osClient.appendLog('INFO', 'dashboard', `Metriken exportiert: ${filename}`);
       await refreshOsData();
     } catch {
-      // browser download already succeeded
+      // Ohne OS-Bridge (Desktop-App) bleibt es bei der gespeicherten Datei.
     }
-    showToast(`Dashboard-Export gespeichert (${filename})`, 'success');
   }
 
   function handleDetachAgentSession(agent: ConnectedAgent) {
@@ -1709,14 +1748,17 @@ export default function App() {
                   win={win}
                   isActive={win.id === activeWindowId}
                   isCompactViewport={isCompactViewport}
-                  popoutUrl={HOST_ADAPTERS[settings.adapterMode].buildPopoutUrl(win.id, win.sessionId)}
                   onFocus={(id) => updateWindows((prev) => focusWindow(prev, id))}
                   onClose={(id) => updateWindows((prev) => closeWindow(prev, id))}
                   onMinimize={(id) => updateWindows((prev) => toggleMinimizeWindow(prev, id))}
                   onToggleMaximize={(id) => updateWindows((prev) => toggleMaximizeWindow(prev, id))}
                   onMove={(id, x, y) => updateWindows((prev) => moveWindow(prev, id, x, y, viewport))}
                   onResize={(id, w, h) => updateWindows((prev) => resizeWindow(prev, id, w, h, viewport))}
-                  onPopoutWindow={(w) => {
+                  onPopoutWindow={async (w) => {
+                    // Im eigenen Fenster ein echtes OS-Fenster; im Browser ein weiteres Fenster in der App.
+                    if (await openShellWindow({ window: w.kind === 'detached_session' ? undefined : w.id, session: w.sessionId })) {
+                      return;
+                    }
                     const res = openDetachedSessionWindow(
                       windows,
                       {

@@ -44,7 +44,7 @@ jobs:
       - name: Install Python & PyInstaller dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e "./synapse_cls[api,mcp,meaning,dev]"
+          pip install -e "./synapse_cls[api,mcp,meaning,desktop,dev]"
           pip install "pyinstaller>=6.10.0"
 
       - name: Run tests before packaging
@@ -53,11 +53,16 @@ jobs:
       - name: Build synapse_cls.zip source bundle
         run: python scripts/package_synapse_cls.py --output dist/synapse_cls.zip --verify
 
+      # Bleibt eine Konsolen-EXE (kein --windowed): Hermes und Claude sprechen im MCP-Modus über stdio mit ihr.
+      # Im Desktop-Modus blendet sie ihre Konsole selbst aus. pywebview bringt eigene PyInstaller-Hooks mit.
       - name: Package synapse-cls.exe with PyInstaller
         run: |
           pyinstaller --noconfirm --onefile --name synapse-cls `
+            --icon installers/windows/synapse-cls.ico `
             --paths synapse_cls `
             --add-data "dist;dist" `
+            --add-data "installers/windows/synapse-cls.ico;." `
+            --hidden-import clr `
             --collect-all synapse_cls `
             --copy-metadata mcp `
             --hidden-import uvicorn.logging `

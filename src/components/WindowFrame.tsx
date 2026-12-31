@@ -6,7 +6,6 @@ interface WindowFrameProps {
   win: DesktopWindowState;
   isActive: boolean;
   isCompactViewport: boolean;
-  popoutUrl?: string;
   onFocus: (id: string) => void;
   onClose: (id: string) => void;
   onMinimize: (id: string) => void;
@@ -22,7 +21,6 @@ export function WindowFrame({
   win,
   isActive,
   isCompactViewport,
-  popoutUrl,
   onFocus,
   onClose,
   onMinimize,
@@ -161,28 +159,17 @@ export function WindowFrame({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {onPopoutWindow ? (
+          {onPopoutWindow && (
             <button
               type="button"
               onClick={() => onPopoutWindow(win)}
               aria-label={`${win.title} in eigenes Fenster lösen`}
-              title="In eigenes Fenster lösen (Multi-Window)"
+              title="In eigenes Fenster lösen"
               className="p-1 rounded-[4px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-          ) : popoutUrl ? (
-            <a
-              href={popoutUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`${win.title} im separaten Browser-Fenster öffnen`}
-              title="Als separates Browser-Fenster öffnen"
-              className="inline-flex p-1 rounded-[4px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </a>
-          ) : null}
+          )}
           <button
             type="button"
             onClick={() => onMinimize(win.id)}

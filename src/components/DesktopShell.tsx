@@ -16,6 +16,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { HOST_ADAPTERS } from '../adapters/platformAdapter';
+import { WINDOW_SHORT_LABELS } from '../core/windowLabels';
 import type {
   AppNotificationItem,
   DesktopWindowState,
@@ -59,15 +60,7 @@ const WINDOW_ICON: Record<WindowKind, React.ComponentType<{ className?: string }
   detached_session: Layers,
 };
 
-const SHORT_LABELS: Record<string, string> = {
-  main: 'Hauptfenster',
-  dashboard: 'Dashboard',
-  sessions: 'Sitzungen & Agenten',
-  logs: 'Log & Terminal',
-  settings: 'Einstellungen',
-  integrations: 'Integrationen',
-  diagnostics: 'Hilfe & Diagnose',
-};
+const SHORT_LABELS = WINDOW_SHORT_LABELS;
 
 export function DesktopShell({
   windows,

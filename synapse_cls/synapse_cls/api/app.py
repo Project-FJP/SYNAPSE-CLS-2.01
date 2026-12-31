@@ -49,7 +49,7 @@ from synapse_cls.core.temporal_models import (
     MemoryPresetConfig,
     TemporalSemanticTriple,
 )
-from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
+from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_FOCUS_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
 from synapse_cls.hermes_memory import HermesMemory
 from synapse_cls.integrations import IntegrationError, Integrations
@@ -428,6 +428,7 @@ def create_app(
     updater: Updater | None = None,
     backups: Backups | None = None,
     vault: VaultSync | None = None,
+    focus_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -503,7 +504,10 @@ def create_app(
             if (
                 request.method == "OPTIONS"
                 or request.url.path == "/health"
-                or (launch_codes is not None and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH})
+                or (
+                    launch_codes is not None
+                    and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH, LAUNCH_FOCUS_PATH}
+                )
                 or _is_public_ui_file(request)
             ):
                 return await call_next(request)
@@ -576,6 +580,16 @@ def create_app(
             if not launch_codes.knows(req.secret):
                 raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
             return {"code": launch_codes.issue()}
+
+        if focus_callback is not None:
+
+            @app.post(LAUNCH_FOCUS_PATH)
+            def api_launch_focus(req: LaunchCodeRequest) -> dict[str, bool]:
+                # Ein zweiter Doppelklick holt das offene Fenster nach vorne, statt einen zweiten Server zu starten.
+                if not launch_codes.knows(req.secret):
+                    raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
+                focus_callback()
+                return {"focused": True}
 
     @app.get("/api/meaning")
     def api_meaning() -> dict[str, Any]:

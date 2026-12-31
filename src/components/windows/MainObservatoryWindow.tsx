@@ -11,6 +11,7 @@ import {
   Search,
   Wand2,
 } from 'lucide-react';
+import { isDesktopShell } from '../../adapters/shell';
 import { getBackendApiToken, type BackendConnectionStatus } from '../../engine/apiClient';
 import type { HostAdapterMode, SystemInfoSnapshot } from '../../core/types';
 import type { HardGuards, ProceduralPolicy, SynapseObservatoryState } from '../../engine/synapseEngine';
@@ -201,7 +202,7 @@ export function MainObservatoryWindow({
                   Einstellungen öffnen
                 </button>
               )}
-              {backend.errorKind === 'unreachable' && onStartAndConnectApi && (
+              {!isDesktopShell && backend.errorKind === 'unreachable' && onStartAndConnectApi && (
                 <button
                   type="button"
                   onClick={() => onStartAndConnectApi(urlInput, tokenInput)}
@@ -240,8 +241,8 @@ export function MainObservatoryWindow({
         </section>
       )}
 
-      {/* Unambiguous Demo vs. Live Mode Banner + Optional 4-Step Quickstart-Stepper */}
-      {!isLive ? (
+      {/* Demo-Hinweis und Quickstart nur im Browser: Im eigenen Fenster ist die App beim Öffnen verbunden. */}
+      {isDesktopShell ? null : !isLive ? (
         <section
           aria-label="Modus-Hinweis und Quickstart-Assistent"
           className="bg-probable-container/25 border border-probable rounded-[8px] p-3 flex flex-col gap-2.5"
@@ -469,7 +470,8 @@ export function MainObservatoryWindow({
           </div>
         </div>
 
-        {/* Compact Backend Connector */}
+        {/* Compact Backend Connector (nur im Browser; das Fenster spricht immer seinen eigenen Server an) */}
+        {!isDesktopShell && (
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-outline-variant">
           <label htmlFor="main-python-url" className="text-[11px] text-on-surface-variant whitespace-nowrap">
             Python-API:
@@ -502,6 +504,7 @@ export function MainObservatoryWindow({
             {isLive ? 'Neu synchronisieren' : 'Verbinden'}
           </button>
         </div>
+        )}
       </section>
 
       {/* Active Sub-View Panel */}

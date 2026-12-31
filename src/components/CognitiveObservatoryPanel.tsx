@@ -64,7 +64,7 @@ import {
   PRESET_CONFIGS,
   runLocalMultiHopReason,
 } from '../utils/cognitiveSeed';
-import { downloadBlob } from '../utils/download';
+import { saveTextFile } from '../adapters/shell';
 import { TermHint } from './TermHint';
 import {
   BridgesProceduralPanel,
@@ -433,16 +433,18 @@ export function CognitiveObservatoryPanel({
 
   async function handleDownloadObsidian() {
     setErrorMsg(null);
+    const announce = (result: Awaited<ReturnType<typeof saveTextFile>>, origin: string) => {
+      if (result.kind === 'failed') setErrorMsg(`Markdown-Export nicht gespeichert: ${result.error}`);
+      else if (result.kind !== 'cancelled') onNotify(`Obsidian Markdown-Export ${origin} gespeichert (${result.name})`);
+    };
     if (!isLive) {
-      downloadBlob('synapse_knowledge.md', buildLocalMarkdownExport(state), 'text/markdown;charset=utf-8');
-      onNotify('Obsidian Markdown-Export (Demo) heruntergeladen');
+      announce(await saveTextFile('synapse_knowledge.md', buildLocalMarkdownExport(state), 'text/markdown;charset=utf-8'), '(Demo)');
       return;
     }
     setLoading(true);
     try {
       const md = await getBackendText(apiBase, '/api/export/markdown');
-      downloadBlob('synapse_knowledge.md', md, 'text/markdown;charset=utf-8');
-      onNotify('Obsidian Markdown-Export vom Server heruntergeladen');
+      announce(await saveTextFile('synapse_knowledge.md', md, 'text/markdown;charset=utf-8'), 'vom Server');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Markdown-Download fehlgeschlagen');
     } finally {

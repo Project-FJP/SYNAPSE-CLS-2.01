@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from synapse_cls.backups import Backups, DailyBackup
@@ -11,6 +13,26 @@ from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instanc
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
 from synapse_cls.vault import BackgroundVaultSync, VaultSync
+
+
+@dataclass
+class ServerHooks:
+    """Lässt einen anderen Thread (das Fenster der Desktop-App) den Server verfolgen und beenden."""
+
+    on_ready: Callable[[str, LaunchCodes], None] | None = None
+    on_focus: Callable[[], None] | None = None
+    _stop: threading.Event = field(default_factory=threading.Event)
+    _server: object | None = None
+
+    def stop(self) -> None:
+        self._stop.set()
+        server = self._server
+        if server is not None:
+            server.should_exit = True  # type: ignore[attr-defined]
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop.is_set()
 
 
 def resolve_api_token(
@@ -54,6 +76,7 @@ def run_api_server(
     vault_dir: Path | None,
     static_dir: Path | None,
     open_browser: bool = False,
+    hooks: ServerHooks | None = None,
 ) -> bool:
     """Startet Uvicorn, blockiert bis zum Ende und schließt die Engine; True bittet um einen Neustart."""
     import uvicorn
@@ -98,6 +121,7 @@ def run_api_server(
             ),
             backups=backups,
             vault=vault,
+            focus_callback=hooks.on_focus if hooks is not None else None,
         )
         hint = launch_hint(
             host,
@@ -110,9 +134,20 @@ def run_api_server(
         print(hint, file=sys.stderr, flush=True)
         server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
         server_holder["srv"] = server
+        if hooks is not None:
+            hooks._server = server
+            # Das Fenster wurde geschlossen, bevor der Server stand: gleich wieder beenden.
+            server.should_exit = hooks.stop_requested
         if codes is not None:
             url = f"http://{f'[{host}]' if ':' in host else host}:{port}"
-            announce_when_ready(server, config_dir, url, codes, open_browser=open_browser)
+            announce_when_ready(
+                server,
+                config_dir,
+                url,
+                codes,
+                open_browser=open_browser,
+                on_ready=hooks.on_ready if hooks is not None else None,
+            )
         with DailyBackup(backups), BackgroundVaultSync(vault):
             server.run()
     finally:

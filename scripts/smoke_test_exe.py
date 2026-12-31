@@ -113,7 +113,7 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
     vault_dir = db_path.parent / "Mein Vault"
     vault_dir.mkdir()
     env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "SYNAPSE_VAULT_DIR": str(vault_dir)}
-    command = [exe, "--desktop", "--db-path", str(db_path)]
+    command = [exe, "--mode", "api", "--browser", "--db-path", str(db_path)]
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     proc = subprocess.Popen(command, env=env)
     try:
@@ -209,7 +209,7 @@ def test_integration(exe: str, env: dict[str, str], db_path: Path) -> None:
     original = "# eigene Einstellungen\nmodel: gemma\n"
     config.write_text(original, encoding="utf-8")
     env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "HERMES_HOME": str(folder)}
-    proc = subprocess.Popen([exe, "--desktop", "--db-path", str(db_path)], env=env)
+    proc = subprocess.Popen([exe, "--mode", "api", "--browser", "--db-path", str(db_path)], env=env)
     try:
         url, token = _sign_in(Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json")
         api = f"{url}/api/integrations"
@@ -284,7 +284,7 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
     }
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     with McpProcess(_mcp_command(str(program), db_path), env) as mcp:
-        proc = subprocess.Popen([program, "--desktop", "--db-path", str(db_path)], env=env)
+        proc = subprocess.Popen([program, "--mode", "api", "--browser", "--db-path", str(db_path)], env=env)
         try:
             url, token = _sign_in(instance_file)
             secret = json.loads(instance_file.read_text(encoding="utf-8"))["secret"]

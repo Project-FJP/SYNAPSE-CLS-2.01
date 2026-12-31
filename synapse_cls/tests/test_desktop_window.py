@@ -1,0 +1,109 @@
+"""Eigenes Fenster: Fensterzustand, erlaubte Anfragen der Oberfläche, Fokus-Ping und Startmodus."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from synapse_cls import SynapseEngine
+from synapse_cls.__main__ import _parse_args
+from synapse_cls.api.app import create_app
+from synapse_cls.desktop import LAUNCH_FOCUS_PATH, LaunchCodes
+from synapse_cls.desktop_window import (
+    MIN_SIZE,
+    WindowState,
+    file_types,
+    load_window_state,
+    loading_html,
+    save_window_state,
+    window_query,
+    window_title,
+)
+
+SCREEN = [(0, 0, 1920, 1080)]
+
+
+def test_window_state_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "w.json"
+    save_window_state(path, WindowState(width=1500, height=900, x=40, y=30, maximized=True))
+    assert load_window_state(path, SCREEN) == WindowState(width=1500, height=900, x=40, y=30, maximized=True)
+
+
+def test_window_off_screen_is_centered_and_size_clamped(tmp_path: Path) -> None:
+    path = tmp_path / "w.json"
+    path.write_text(json.dumps({"width": 300, "height": 99999, "x": 5000, "y": 40, "maximized": False}))
+    state = load_window_state(path, SCREEN)
+    assert (state.x, state.y) == (None, None)
+    assert state.width == MIN_SIZE[0] and state.height == 1080
+
+
+@pytest.mark.parametrize("content", ["kaputt", "{}", json.dumps({"width": "x", "height": 1})])
+def test_broken_window_state_gives_defaults(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "w.json"
+    path.write_text(content)
+    assert load_window_state(path, SCREEN) == WindowState()
+
+
+def test_window_query_keeps_only_known_harmless_values() -> None:
+    query = "window=dashboard&session=hermes_win_1a2b&evil=1&adapter=<script>&detached=1&window=logs"
+    assert window_query(query) == {"window": "dashboard", "session": "hermes_win_1a2b", "detached": "1"}
+    assert window_query("?session=a%2F..%2Fb") == {}
+
+
+def test_file_types_and_title() -> None:
+    assert file_types("metrics.csv") == ("CSV Tabelle (*.csv)", "Alle Dateien (*.*)")
+    assert file_types("ohne-endung") == ("Alle Dateien (*.*)",)
+    assert window_title("Dashboard") == "Dashboard – SYNAPSE-CLS"
+    assert window_title("  ") == "SYNAPSE-CLS"
+
+
+@pytest.mark.parametrize("name", ["a.csv", "a.json", "a.log", "a.md", "a.xyz", "ohne"])
+def test_file_types_are_accepted_by_pywebview(name: str) -> None:
+    util = pytest.importorskip("webview.util")
+    for entry in file_types(name):
+        util.parse_file_type(entry)
+
+
+def test_loading_screen_escapes_errors() -> None:
+    page = loading_html("", error="<img src=x onerror=alert(1)>")
+    assert "<img" not in page and "&lt;img" in page
+
+
+def test_focus_route_needs_secret_and_exists_only_with_a_window(tmp_path: Path) -> None:
+    eng = SynapseEngine(tmp_path / "s.db")
+    codes = LaunchCodes()
+    focused: list[bool] = []
+    try:
+        app = create_app(eng, api_token="t", require_auth=True, launch_codes=codes, focus_callback=lambda: focused.append(True))
+        client = TestClient(app)
+        assert client.post(LAUNCH_FOCUS_PATH, json={"secret": "falsch"}).status_code == 403
+        assert client.post(LAUNCH_FOCUS_PATH, json={"secret": codes.secret}).json() == {"focused": True}
+        assert focused == [True]
+        without_window = TestClient(create_app(eng, api_token="t", require_auth=True, launch_codes=codes))
+        assert without_window.post(LAUNCH_FOCUS_PATH, json={"secret": codes.secret}).status_code == 404
+    finally:
+        eng.close()
+
+
+def test_default_mode_is_desktop_and_old_flag_means_browser() -> None:
+    assert _parse_args([]).mode == "desktop"
+    legacy = _parse_args(["--desktop"])
+    assert legacy.mode == "desktop" and legacy.browser is True
+    assert _parse_args(["--mode", "mcp"]).browser is False
+
+
+def test_mcp_mode_does_not_load_the_window_library() -> None:
+    """Hermes startet dieselbe EXE mit --mode mcp; pywebview darf dabei nicht geladen werden."""
+    import subprocess
+
+    code = (
+        "import sys, synapse_cls.__main__ as m; "
+        "m._parse_args(['--mode', 'mcp']); "
+        "print('webview' in sys.modules, 'synapse_cls.desktop_window' in sys.modules)"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120)
+    assert out.stdout.strip() == "False False"

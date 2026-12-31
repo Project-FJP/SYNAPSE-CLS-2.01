@@ -10,6 +10,13 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ---
 
+## Desktop app (not released yet)
+
+* **Own window instead of a browser tab:** `synapse-cls.exe` without arguments (or `--mode desktop`) opens SYNAPSE in its own window (WebView2, part of Windows 11). A loading screen appears at once while the database opens; then the Observatory loads, already signed in. Closing the window ends SYNAPSE and frees the port.
+* **Behaves like a Windows app:** dark native title bar with Snap Layouts, size, position and maximized state are restored on the next start, a second double-click brings the open window to the front, *In eigenes Fenster lösen* and `Alt+N` open real windows, and exports use the Save dialog.
+* **Server without a window:** `--mode api` (as before). `--browser` (old name `--desktop`) opens the Observatory in the browser instead. Without the WebView2 runtime SYNAPSE says so and falls back to the browser.
+* **MCP unchanged:** Hermes and Claude keep starting the same EXE with `--mode mcp`; that mode never loads the window library.
+
 ## What's New in `v6.9.0`
 
 **Shared memory from the first message.**
@@ -247,6 +254,9 @@ python -m synapse_cls --mode api --host 127.0.0.1 --port 8000 --db-path ~/.local
 # Or serve prebuilt Vite UI from dist/ alongside the API:
 npm run build
 python -m synapse_cls --mode api --static-dir ./dist
+
+# Or open the UI in its own window (needs `pip install -e "./synapse_cls[api,mcp,desktop]"`):
+python -m synapse_cls --mode desktop --static-dir ./dist
 
 # Or start FastMCP stdio server for Claude Desktop / Claude Code (uses same DB):
 python -m synapse_cls --mode mcp --db-path ~/.local/share/synapse-cls/synapse.db
