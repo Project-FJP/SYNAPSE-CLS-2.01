@@ -2,7 +2,7 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.1.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.2.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
@@ -10,13 +10,16 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ---
 
+## What's New in `v6.2.0`
+
+* **API token by default:** The local REST API no longer accepts requests without a token, so a program that lacks it cannot act as `system_admin`. Own scripts must now send the token (see *Direct CLI commands*); MCP over stdio is unaffected.
+* **Honest baseline:** `synapse-ctl eval --suite retrieval_baseline` compares SYNAPSE with ordinary BM25 keyword search on 24 German and English notes. Without an embedding model, SYNAPSE finds as much as BM25 with stemming (16 of 16 direct, 1 of 12 paraphrased questions), not more. Its added value is facts, conflicts, time travel and access rules, not search quality.
+
 ## What's New in `v6.1.0`
 
 * **Verdicts follow the question:** `recall` returns `gesichert` only when the record covers the question. Unrelated questions are reported as `rekonstruiert/unsicher`.
 * **Subjects from plain text:** "The login service uses port 9443" is stored under "login service", so ports of different services no longer replace each other.
 * **Full-text search:** Plain-text notes are also found through SQLite FTS5, and hits include their original text.
-* **API token by default:** The local REST API no longer accepts requests without a token, so a program that lacks it cannot act as `system_admin`. Own scripts must now send the token (see *Direct CLI commands*); MCP over stdio is unaffected.
-* **Honest baseline:** `synapse-ctl eval --suite retrieval_baseline` compares SYNAPSE with ordinary BM25 keyword search on 24 German and English notes. Without an embedding model, SYNAPSE finds as much as BM25 with stemming (16 of 16 direct, 1 of 12 paraphrased questions), not more. Its added value is facts, conflicts, time travel and access rules, not search quality.
 * **Windows EXE:** The build works again, and every EXE is started and tested before it is published.
 
 Existing databases are indexed on first open; run `synapse-ctl backup` before updating.
@@ -88,7 +91,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.1.0, Python >=3.12)
+├── synapse_cls/                         # Primary modular Python package (v6.2.0, Python >=3.12)
 │   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)
