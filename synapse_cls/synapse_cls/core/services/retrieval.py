@@ -42,8 +42,11 @@ if TYPE_CHECKING:
     from synapse_cls.core.partition_manager import ScopePartition
 
 
-# Kleiner Bonus, damit gemeinsame Wörter bei fast gleicher inhaltlicher Nähe entscheiden.
+# Kleiner Bonus, damit gemeinsame Wörter bei fast gleicher inhaltlicher Nähe entscheiden. Größer (0,1) nützt er langen
+# Notizen kaum und schadet kurzen: Der beste Volltext-Treffer teilt mit der Frage oft nur ein Allerweltswort.
 _KEYWORD_BONUS = 0.03
+# Gewicht des SDR-Abgleichs neben BM25; gemessen mit LongMemEval, siehe README.
+_SDR_SHARE = 0.2
 
 
 class RetrievalService:
@@ -223,7 +226,7 @@ class RetrievalService:
                 sources = node.support_episode_ids if node is not None else ()
                 sim = max((similarity.get(eid, 0.0) for eid in sources), default=0.0)
             level = relevance.get(key) or Relevance.NONE
-            if sim >= SIMILARITY_FLOOR or level is not Relevance.NONE:
+            if sim >= SIMILARITY_FLOOR or level is not Relevance.NONE or rid in keyword_strength:
                 ranked.append((key, sim + _KEYWORD_BONUS * keyword_strength.get(rid, 0.0)))
         if not any(sim >= SIMILARITY_FLOOR for sim in similarity.values()):
             return []
@@ -342,10 +345,12 @@ class RetrievalService:
             anchored_score = c.score * (q_ov / float(max(1, len(query_set))))
             merged_scores[key] = max(merged_scores.get(key, 0.0), anchored_score)
 
-        # Volltext-Treffer (BM25) ergänzen den SDR-Abgleich; der beste zählt so viel wie der beste SDR-Treffer.
+        # Volltext-Treffer (BM25) führen, der SDR-Abgleich ergänzt und entscheidet bei ähnlicher Stärke.
         fulltext_keys: set[tuple[RecordType, str]] = set()
         top_sdr_score = max(merged_scores.values(), default=1.0) or 1.0
         fulltext_hits = self._fulltext_candidates(query_text, eff_scope, limit=max(top_k, 10))
+        if fulltext_hits:
+            merged_scores = {key: score * _SDR_SHARE for key, score in merged_scores.items()}
         for ep_id, strength in fulltext_hits:
             key = (RecordType.EPISODIC, ep_id)
             fulltext_keys.add(key)
@@ -767,10 +772,13 @@ class RetrievalService:
         best_relevance = max((r for r in relevance.values() if r is not None), default=None)
         if best_relevance:
             weighted_ranked = [
-                kv for kv in weighted_ranked if relevance.get(kv[0]) is not Relevance.NONE
+                kv
+                for kv in weighted_ranked
+                if relevance.get(kv[0]) is not Relevance.NONE or kv[0] in fulltext_keys
             ]
+        # Nur ein vollständiger Beleg geht vor; halbe Belege sagen weniger aus als seltene gemeinsame Wörter.
         weighted_ranked.sort(
-            key=lambda kv: (-(relevance.get(kv[0]) or 0), -kv[1], kv[0][0].value, kv[0][1])
+            key=lambda kv: (relevance.get(kv[0]) is not Relevance.FULL, -kv[1], kv[0][0].value, kv[0][1])
         )
         if by_meaning:
             weighted_ranked = by_meaning
