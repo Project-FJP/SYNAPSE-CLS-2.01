@@ -87,6 +87,18 @@ def _is_covered(term: tuple[str, ...], stems: frozenset[str]) -> bool:
     )
 
 
+def fulltext_query(query: str) -> str | None:
+    """Baut eine FTS5-Suche aus den Inhaltswörtern; Wortformen trifft sie über Präfixe des Wortstamms."""
+    variants: dict[str, None] = {}
+    for word in (w for term in _content_terms(query) for w in term):
+        for form in (word, *DOMAIN_ALIASES.get(word, ())):
+            variants[f'"{form}"'] = None
+            stem = min(_stems(form), key=lambda s: (len(s), s))
+            if len(stem) >= 4:
+                variants[f'"{stem}"*'] = None
+    return " OR ".join(variants) or None
+
+
 def assess_relevance(query: str, evidence: str, subjects: Iterable[str]) -> Relevance | None:
     """Vergleicht die Inhaltswörter der Frage mit einem Eintrag; ``None``, wenn die Frage keine enthält.
 

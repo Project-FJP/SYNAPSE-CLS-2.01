@@ -165,6 +165,7 @@ class ProvenanceRecord(BaseModel):
     created_at: int | None = None
     trust_bucket: TrustBucket
     conflict_ids: tuple[str, ...] = Field(default_factory=tuple)
+    text: str | None = None
 
 
 class RememberResult(BaseModel):

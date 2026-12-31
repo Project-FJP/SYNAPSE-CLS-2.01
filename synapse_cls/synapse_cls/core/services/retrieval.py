@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from synapse_cls.core.fast_extractor import expand_aliases
 from synapse_cls.core.formatter import format_memory_output
-from synapse_cls.core.relevance import Relevance, assess_relevance
+from synapse_cls.core.relevance import Relevance, assess_relevance, fulltext_query
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.sdr import unpack_bits
 from synapse_cls.core.semantic import SemanticNodeRecord
@@ -127,6 +127,31 @@ class RetrievalService:
                 )
                 tx.after_commit(lambda eid=ep_id, idx=index: idx.remove(RecordType.EPISODIC, eid))
                 tx.after_commit(lambda eid=ep_id, wm=working_memory: wm.evict(eid))
+
+    def _fulltext_candidates(
+        self, query_text: str | None, scope: ScopeContext, *, limit: int
+    ) -> list[tuple[str, float]]:
+        """Liefert (episode_id, Stärke 0..1) der besten BM25-Treffer im Mandanten."""
+        match = fulltext_query(query_text or "")
+        if match is None:
+            return []
+        with self._engine.storage.read_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT e.episode_id, bm25(episode_fts) AS cost
+                FROM episode_fts
+                JOIN episode_fts_ids i ON i.id = episode_fts.rowid
+                JOIN episodic_traces e ON e.episode_id = i.episode_id
+                WHERE episode_fts MATCH ?
+                  AND e.tenant_id = ? AND e.project_id = ? AND e.status = 'ACTIVE'
+                ORDER BY cost, e.episode_id
+                LIMIT ?
+                """,
+                (match, scope.tenant_id, scope.project_id, limit),
+            ).fetchall()
+        # bm25() ist negativ; je kleiner, desto besser.
+        best = min((float(r["cost"]) for r in rows), default=0.0) or -1.0
+        return [(str(r["episode_id"]), float(r["cost"]) / best) for r in rows]
 
     @staticmethod
     def _record_relevance(
@@ -276,6 +301,15 @@ class RetrievalService:
                         continue
             anchored_score = c.score * (q_ov / float(max(1, len(query_set))))
             merged_scores[key] = max(merged_scores.get(key, 0.0), anchored_score)
+
+        # Volltext-Treffer (BM25) ergänzen den SDR-Abgleich; der beste zählt so viel wie der beste SDR-Treffer.
+        fulltext_keys: set[tuple[RecordType, str]] = set()
+        top_sdr_score = max(merged_scores.values(), default=1.0) or 1.0
+        fulltext_hits = self._fulltext_candidates(query_text, eff_scope, limit=max(top_k, 10))
+        for ep_id, strength in fulltext_hits:
+            key = (RecordType.EPISODIC, ep_id)
+            fulltext_keys.add(key)
+            merged_scores[key] = merged_scores.get(key, 0.0) + strength * top_sdr_score
 
         ranked_keys = sorted(
             merged_scores.items(), key=lambda kv: (-kv[1], kv[0][0].value, kv[0][1])
@@ -442,6 +476,8 @@ class RetrievalService:
                             "bits": {int(b) for b in unpack_bits(sdr_bytes, eng.config.total_bits)},
                             "session_id": ctx_raw.get("session_id"),
                             "text": str(row["raw_summary_ref"] or ""),
+                            # Alle Fakten des Eintrags sind ersetzt oder abgelaufen
+                            "is_stale": bool(ep_tt_rows) and not ep_triples_tuple,
                         }
 
                 if filter_sem and sem_ids:
@@ -673,6 +709,8 @@ class RetrievalService:
                 record_triples=rec_triples,
                 record_bits=rec_bits,
             )
+            if rtype is RecordType.EPISODIC and verified_episodes[rid]["is_stale"]:
+                relevance[(rtype, rid)] = Relevance.NONE
         best_relevance = max((r for r in relevance.values() if r is not None), default=None)
         if best_relevance:
             weighted_ranked = [
@@ -709,6 +747,7 @@ class RetrievalService:
                         created_at=ep["created_at"],
                         trust_bucket=tb,
                         conflict_ids=cids,
+                        text=None if ep["is_stale"] else (ep["text"] or None),
                     )
                 )
                 for tr in ep["triples"]:
@@ -807,11 +846,18 @@ class RetrievalService:
         elif primary_semantic is not None:
             primary_relevance = relevance.get((RecordType.SEMANTIC, primary_semantic.node_id))
 
+        # Ein Volltext-Treffer, der die ganze Frage belegt, braucht keine passende Bit-Rekonstruktion.
+        found_by_text = (
+            primary_episode is not None
+            and primary_relevance is Relevance.FULL
+            and (RecordType.EPISODIC, primary_episode["episode_id"]) in fulltext_keys
+        )
+
         if not provenance_list or (
             primary_has_open_conflict
             or primary_relevance is Relevance.NONE
             or primary_trust_rank <= TrustBucket.UNVERIFIED_CHAT.rank
-            or gap_ratio > eng.config.gap_ratio_probable_max
+            or (gap_ratio > eng.config.gap_ratio_probable_max and not found_by_text)
         ):
             verdict = ConfidenceVerdict.REKONSTRUIERT_UNSICHER
         elif (

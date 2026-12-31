@@ -553,8 +553,14 @@ class SynapseMCPTools:
                 for t in payload["semantic_triples"]
                 if isinstance(t, dict)
             ]
-            if triple_lines:
-                payload["untrusted_data_block"] = wrap_untrusted_memory("\n".join(triple_lines))
+            # Originaltexte gehören nur in den markierten Block, nicht lose in die Herkunftsliste.
+            text_lines = [
+                f"- [{p.get('record_id', '')}] {text}"
+                for p in payload["provenance"]
+                if (text := p.pop("text", None))
+            ]
+            if triple_lines or text_lines:
+                payload["untrusted_data_block"] = wrap_untrusted_memory("\n".join(triple_lines + text_lines))
         payload["untrusted_data_notice"] = _UNTRUSTED_DATA_NOTICE
         return payload
 
