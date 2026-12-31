@@ -116,7 +116,7 @@ def test_fastapi_endpoints_and_quarantine_governance(tmp_path: Path) -> None:
             health_res = client.get("/health")
             assert health_res.status_code == 200
             health_json = health_res.json()
-            assert health_json["version"] == "6.0.0"
+            assert health_json["version"] == "6.1.0"
             assert health_json["sleep_scheduler_running"] is True
 
             r_mem = client.post(

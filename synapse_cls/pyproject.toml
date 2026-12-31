@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "synapse-cls"
-version = "6.0.0"
+version = "6.1.0"
 description = "Local-first cognitive hybrid memory system (RAM compute kernel + SQLite WAL) with bi-temporal time-travel, tenant/ACL isolation, verified unlearning, procedural action-outcomes, and local bridges"
 requires-python = ">=3.12"
 dependencies = [

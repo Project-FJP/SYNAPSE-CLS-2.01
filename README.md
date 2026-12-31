@@ -2,13 +2,22 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.0.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.1.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.1.0`
+
+* **Verdicts follow the question:** `recall` returns `gesichert` only when the record covers the question. Unrelated questions are reported as `rekonstruiert/unsicher`.
+* **Subjects from plain text:** "The login service uses port 9443" is stored under "login service", so ports of different services no longer replace each other.
+* **Full-text search:** Plain-text notes are also found through SQLite FTS5, and hits include their original text.
+* **Windows EXE:** The build works again, and every EXE is started and tested before it is published.
+
+Existing databases are indexed on first open; run `synapse-ctl backup` before updating.
 
 ## What's New in `v6.0.0`
 
@@ -77,7 +86,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.0.0, Python >=3.12)
+├── synapse_cls/                         # Primary modular Python package (v6.1.0, Python >=3.12)
 │   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)

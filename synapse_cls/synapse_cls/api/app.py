@@ -390,7 +390,7 @@ def create_app(
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="6.0.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version="6.1.0", lifespan=lifespan)
     app.state.synapse_engine = engine
     app.add_middleware(
         CORSMiddleware,
@@ -438,7 +438,7 @@ def create_app(
                 return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "6.0.0",
+            "version": "6.1.0",
             "auth_enabled": auth_enabled,
             "auth_required": auth_enabled,
             "preset": synced_engine.config.preset.name,
