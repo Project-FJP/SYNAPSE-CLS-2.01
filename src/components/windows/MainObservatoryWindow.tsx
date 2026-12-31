@@ -179,7 +179,7 @@ export function MainObservatoryWindow({
                 </span>
                 <span className="text-[11px] text-on-surface-variant">
                   {backend.errorKind === 'auth'
-                    ? 'Der hinterlegte Bearer-Token (SYNAPSE_API_TOKEN) fehlt oder ist ungültig. Prüfe ihn in den Einstellungen.'
+                    ? 'Das API-Token fehlt oder ist ungültig. Öffne den Link, den der API-Server beim Start anzeigt, oder trage SYNAPSE_API_TOKEN in den Einstellungen ein.'
                     : backend.errorKind === 'unreachable'
                       ? 'Stelle sicher, dass der API-Server läuft, kein anderer Dienst den Port belegt und die URL korrekt ist.'
                       : 'Die Python-API hat einen unerwarteten HTTP-Status zurückgegeben. Prüfe URL, Version und Server-Logs.'}
@@ -483,7 +483,7 @@ export function MainObservatoryWindow({
             className="flex-1 min-w-[180px] bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
           />
           <label htmlFor="main-python-token" className="sr-only">
-            API Bearer Token (optional)
+            API-Token
           </label>
           <input
             id="main-python-token"
@@ -491,7 +491,7 @@ export function MainObservatoryWindow({
             autoComplete="off"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="Token (optional, nur RAM)"
+            placeholder="Leer lassen für automatisches Token"
             className="w-44 bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
           />
           <button

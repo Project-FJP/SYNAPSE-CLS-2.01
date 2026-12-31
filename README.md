@@ -15,6 +15,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **Verdicts follow the question:** `recall` returns `gesichert` only when the record covers the question. Unrelated questions are reported as `rekonstruiert/unsicher`.
 * **Subjects from plain text:** "The login service uses port 9443" is stored under "login service", so ports of different services no longer replace each other.
 * **Full-text search:** Plain-text notes are also found through SQLite FTS5, and hits include their original text.
+* **API token by default:** The local REST API no longer accepts requests without a token, so a program that lacks it cannot act as `system_admin`. Own scripts must now send the token (see *Direct CLI commands*); MCP over stdio is unaffected.
 * **Honest baseline:** `synapse-ctl eval --suite retrieval_baseline` compares SYNAPSE with ordinary BM25 keyword search on 24 German and English notes. Without an embedding model, SYNAPSE finds as much as BM25 with stemming (16 of 16 direct, 1 of 12 paraphrased questions), not more. Its added value is facts, conflicts, time travel and access rules, not search quality.
 * **Windows EXE:** The build works again, and every EXE is started and tested before it is published.
 
@@ -51,7 +52,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 * **Background Idle-Sleep Consolidation & Soft-Delete Purging:**
   * FastAPI `lifespan` automatically initializes `SynapseEngine` and manages `BackgroundSleepScheduler`, performing deterministic interleaved sleep replay by default (`enable_sleep_llm=False`, optional opt-in System-2 LLM extraction via `SYNAPSE_SLEEP_LLM_PROVIDER=ollama|claude`), safe hypothesis distillation (`core/sleep_pipeline.py`), and periodic `purge_expired_soft_deletes()` during idle windows.
 * **Unified REST & MCP Governance Contract:**
-  * Both FastMCP tools and mutating REST endpoints (`POST /remember`, `/reconsolidate`, `/unlearn`, `/prune`, `/sleep`, `/preset`, `/api/obsidian/sync`, `/api/quantum/config`) enforce mandatory `agent_id` checks through `GovernanceService` (`SynapseEngine`), with optional Bearer-token protection (`SYNAPSE_API_TOKEN`) for non-loopback or authenticated deployments.
+  * Both FastMCP tools and mutating REST endpoints (`POST /remember`, `/reconsolidate`, `/unlearn`, `/prune`, `/sleep`, `/preset`, `/api/obsidian/sync`, `/api/quantum/config`) enforce mandatory `agent_id` checks through `GovernanceService` (`SynapseEngine`), with Bearer-token protection (`SYNAPSE_API_TOKEN`) on by default.
 * **Observatory Desktop UI (`src/` + Express OS Bridge):**
   * 6 interactive windows (*Main Observatory — Kognition v6.0*, *Live Dashboard*, *Sessions & Agents*, *Log & Terminal*, *Settings*, *Help & Diagnostics*) aligned directly to `synapse_cls/api/app.py`, with adapters for Standalone Desktop, Hermes Desktop, and Claude Desktop / Claude Code, plus an isolated `LocalMockDataSource` fallback clearly labeled as **Demo / Mock-Modus**.
 
@@ -301,7 +302,14 @@ synapse-ctl pre-update-check
 synapse-ctl doctor
 ```
 
-When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `SYNAPSE_API_TOKEN` is mandatory: all routes except minimal `GET /health` (`{"status": "ok"}`) enforce `Authorization: Bearer <token>` via constant-time comparison (`hmac.compare_digest`). For Syncthing multi-device vault sync, copy `.stignore.example` to `.stignore` inside your Obsidian vault root.
+The REST API always requires `Authorization: Bearer <token>`, except for minimal `GET /health` and the static UI files:
+
+* On loopback, the server creates a random `SYNAPSE_API_TOKEN` on first start and stores it in `~/.config/synapse-cls/.env` (readable only by your user on Linux and macOS). In a terminal it prints a link such as `http://127.0.0.1:8000/#token=...` that signs the UI in. The desktop UI on port 3000 picks up the token by itself.
+* Own scripts read the token from that file, e.g. `curl -H "Authorization: Bearer $SYNAPSE_API_TOKEN" http://127.0.0.1:8000/api/state`.
+* Outside loopback (`--host 0.0.0.0`, `docker-compose.yml`), set `SYNAPSE_API_TOKEN` yourself.
+* `--no-auth` turns the token off on loopback. Every local program then has full access; only foreign web pages are refused.
+
+**Limit:** Programs running under your own user account can read the token file, and whoever holds the token can choose any `agent_id`, including `system_admin`. The token protects against other users, web pages and accidental access, not against malware in your account. For Syncthing multi-device vault sync, copy `.stignore.example` to `.stignore` inside your Obsidian vault root.
 
 ### MCP Tools & Antigravity Plugin (`synapse_cls.mcp.server`, `plugins/synapse-cls/`)
 

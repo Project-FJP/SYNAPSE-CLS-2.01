@@ -9,11 +9,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.routing import Match, Mount
 
 from synapse_cls.bridges import (
     BridgeDirection,
@@ -71,6 +74,7 @@ from synapse_cls.models import (
 )
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
+    is_loopback_host,
     resolve_allowed_bridge_dirs,
     resolve_allowed_vault_dirs,
     sync_obsidian_vault,
@@ -344,6 +348,14 @@ def _parse_cors_origins() -> list[str]:
     return origins or list(_DEFAULT_CORS_ORIGINS)
 
 
+def _is_local_url(url: str) -> bool:
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    return host is not None and is_loopback_host(host)
+
+
 def get_synced_engine(request: Request) -> SynapseEngine:
     eng: SynapseEngine = request.app.state.synapse_engine
     eng.ensure_ready()
@@ -358,8 +370,10 @@ def create_app(
     *,
     api_token: str | None = None,
     require_auth: bool = False,
+    local_only: bool = False,
     vault_dir: Path | str | None = None,
     workspace_dir: Path | str | None = None,
+    static_dir: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
@@ -392,19 +406,46 @@ def create_app(
 
     app = FastAPI(title="SYNAPSE-CLS API", version="6.1.0", lifespan=lifespan)
     app.state.synapse_engine = engine
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=_parse_cors_origins(),
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+
+    def _is_public_ui_file(request: Request) -> bool:
+        """Nur vorhandene UI-Dateien, deren Pfad zu keiner API-Route gehört, sind ohne Token lesbar."""
+        if static_dir is None or request.method not in {"GET", "HEAD"}:
+            return False
+        # Auf Windows würde resolve() bei "\\\\host\\share" einen fremden Rechner kontaktieren.
+        if any(char in request.url.path for char in "\\:\0"):
+            return False
+        if any(
+            not isinstance(route, Mount) and route.matches(request.scope)[0] is not Match.NONE
+            for route in app.routes
+        ):
+            return False
+        root = static_dir.resolve()
+        target = (root / request.url.path.lstrip("/")).resolve()
+        return target == root or (target.is_relative_to(root) and target.is_file())
+
+    if local_only:
+        allowed_origins = _parse_cors_origins()
+
+        @app.middleware("http")
+        async def _local_pages_only_middleware(request: Request, call_next: Any) -> Response:
+            # Ohne Token schützt nur diese Prüfung vor fremden Webseiten (CSRF, DNS-Rebinding).
+            origin = request.headers.get("origin")
+            origin_ok = origin is None or origin in allowed_origins or _is_local_url(origin)
+            if not origin_ok or not _is_local_url(f"//{request.headers.get('host', '')}"):
+                return JSONResponse(
+                    status_code=403, content={"detail": "Nur lokale Zugriffe erlaubt."}
+                )
+            return await call_next(request)
 
     if auth_enabled:
 
         @app.middleware("http")
         async def _bearer_auth_middleware(request: Request, call_next: Any) -> Response:
-            if request.method == "OPTIONS" or request.url.path == "/health":
+            if (
+                request.method == "OPTIONS"
+                or request.url.path == "/health"
+                or _is_public_ui_file(request)
+            ):
                 return await call_next(request)
             provided = _extract_bearer_token(request.headers.get("authorization"))
             if (
@@ -421,6 +462,15 @@ def create_app(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
             return await call_next(request)
+
+    # Zuletzt hinzugefügt, also außen: Auch 401-Antworten brauchen CORS-Header für die Oberfläche.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_parse_cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.get("/health")
     def health(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
@@ -1178,5 +1228,8 @@ def create_app(
         timer.daemon = True
         timer.start()
         return {"status": "shutting_down"}
+
+    if static_dir is not None:
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
 
     return app

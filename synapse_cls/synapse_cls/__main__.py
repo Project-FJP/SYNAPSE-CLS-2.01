@@ -10,13 +10,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from synapse_cls.api_server import resolve_api_token, run_api_server
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
 from synapse_cls.models import ContextMetadata, SemanticTriple
 from synapse_cls.ops import (
     ensure_runtime_directories,
-    is_loopback_host,
     load_user_env,
     resolve_runtime_paths,
     run_schema_migrations,
@@ -122,7 +122,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--require-auth",
         action="store_true",
-        help="Erzwingt Bearer-Token-Authentifizierung auch auf Loopback.",
+        help="Verbietet --no-auth; Token-Schutz ist ohnehin der Standard.",
+    )
+    parser.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Schaltet das Token auf Loopback ab. Jedes lokale Programm hat dann vollen Zugriff.",
     )
     parser.add_argument(
         "--static-dir",
@@ -147,14 +152,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ensure_runtime_directories(paths)
 
-    non_loopback = not is_loopback_host(args.host)
-    require_auth = bool(args.require_auth or non_loopback)
-    if args.mode == "api" and require_auth and not os.environ.get("SYNAPSE_API_TOKEN", "").strip():
-        print(
-            "Fehler: Nicht-Loopback-Bindung oder --require-auth erfordert SYNAPSE_API_TOKEN.",
-            file=sys.stderr,
-        )
-        return 2
+    api_token: str | None = None
+    if args.mode == "api":
+        try:
+            api_token = resolve_api_token(
+                args.host,
+                require_auth=args.require_auth,
+                no_auth=args.no_auth,
+                config_dir=paths.config_dir,
+            )
+        except ValueError as exc:
+            print(f"Fehler: {exc}", file=sys.stderr)
+            return 2
 
     engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
@@ -172,31 +181,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             engine.close()
         return 0
 
-    import uvicorn
-    from fastapi.staticfiles import StaticFiles
-
-    from synapse_cls.api.app import create_app
-
-    server_holder: dict[str, uvicorn.Server] = {}
-
-    app = create_app(
+    run_api_server(
         engine,
-        require_auth=require_auth,
+        host=args.host,
+        port=args.port,
+        api_token=api_token,
+        config_dir=paths.config_dir,
         vault_dir=vault_target,
-        shutdown_callback=lambda: setattr(server_holder["srv"], "should_exit", True)
-        if "srv" in server_holder
-        else None,
+        static_dir=_resolve_static_dir(args.static_dir),
     )
-    static_dir = _resolve_static_dir(args.static_dir)
-    if static_dir is not None:
-        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="observatory-ui")
-
-    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port))
-    server_holder["srv"] = server
-    try:
-        server.run()
-    finally:
-        engine.close()
     return 0
 
 

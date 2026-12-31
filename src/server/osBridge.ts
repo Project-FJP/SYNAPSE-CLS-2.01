@@ -136,6 +136,11 @@ function isLoopbackUrl(rawUrl: string): boolean {
   }
 }
 
+function readApiToken(): string | null {
+  const dotEnv = readUserDotEnv(getSynapseConfigDir());
+  return (process.env.SYNAPSE_API_TOKEN || dotEnv.SYNAPSE_API_TOKEN || '').trim() || null;
+}
+
 export function createDefaultProfiles(workspaceDir: string): ProcessProfileDef[] {
   const workerScript = path.resolve(workspaceDir, 'scripts', 'synapse-worker.mjs');
   const synapsePkgRoot = path.resolve(workspaceDir, 'synapse_cls');
@@ -506,8 +511,7 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
 
     if (def.shutdownUrl && isLoopbackUrl(def.shutdownUrl)) {
       try {
-        const dotEnv = readUserDotEnv(getSynapseConfigDir());
-        const token = (def.env?.SYNAPSE_API_TOKEN || process.env.SYNAPSE_API_TOKEN || dotEnv.SYNAPSE_API_TOKEN || '').trim();
+        const token = def.env?.SYNAPSE_API_TOKEN?.trim() || readApiToken();
         await fetch(def.shutdownUrl, {
           method: 'POST',
           headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -671,6 +675,16 @@ export function createOsBridge(options: OsBridgeOptions): OsBridgeHandle {
       permissions: perms,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Liest bei jeder Anfrage neu: Der Python-Server legt das Token erst bei seinem ersten Start an.
+  router.get('/backend-token', (_req: Request, res: Response) => {
+    if (options.allowNonLoopback === true) {
+      res.status(403).json({ error: 'API-Token wird nur an die lokale Oberfläche ausgegeben.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ token: readApiToken() });
   });
 
   router.get('/system-info', async (_req: Request, res: Response) => {
