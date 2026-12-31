@@ -64,7 +64,7 @@ Check the result with `/mcp`: `synapse-cls-memory` should be connected.
 
 ## Configuration
 
-The launcher loads `~/.config/synapse-cls/.env` without overriding explicit environment variables, expands leading `~` for `SYNAPSE_*` path variables, checks `SYNAPSE_REPO_ROOT`, and verifies `import synapse_cls, mcp` before starting `python -m synapse_cls --mode mcp`.
+The launcher loads `~/.config/synapse-cls/.env` without overriding explicit environment variables, expands leading `~` for `SYNAPSE_*` path variables, checks `SYNAPSE_REPO_ROOT`, and verifies `import mcp, synapse_cls.mcp.server` before starting `python -m synapse_cls --mode mcp`.
 
 - `SYNAPSE_DB_PATH`: SQLite WAL database path (empty string keeps `.env` / XDG default `~/.local/share/synapse-cls/synapse.db`).
 - `SYNAPSE_PYTHON_BIN`: Optional explicit path to Python interpreter with `synapse_cls` and `mcp` installed.
