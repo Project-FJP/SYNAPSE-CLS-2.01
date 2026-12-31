@@ -10,6 +10,23 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 
 ---
 
+## What's New in `v6.10.0`
+
+**Better order of search results, measured with public questions.** Rare words shared with the question now count more than many common ones, and a half match no longer hides other hits. Nothing has to be reinstalled or re-indexed.
+
+LongMemEval-S, 230 questions that were not used for tuning, about 245 notes per question, without the language model:
+
+| | v6.9.0 | v6.10.0 |
+| :--- | ---: | ---: |
+| Right session in first place | 76.5 % | 85.2 % |
+| At least one right session in the top 5 | 90.9 % | 96.1 % |
+| All right sessions in the top 5 | 60.9 % | 81.3 % |
+
+- With the language model (80 other questions): all right sessions in the top 5 rose from 90.0 % to 93.8 %. The German calibration questions stayed the same.
+- A stronger bonus for shared words was tried and dropped, because it made paraphrased short notes worse. A second model for re-ranking was not added; there is little left to gain for its extra memory and waiting time.
+- The figures say whether the right note is found, not whether an agent answers correctly. They are not comparable with other projects, which split the conversations differently.
+- Repeat it yourself: `python scripts/longmemeval.py longmemeval_s_cleaned.json --questions 230 --skip 240`
+
 ## What's New in `v6.9.0`
 
 **Shared memory from the first message.**
