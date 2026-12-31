@@ -2,7 +2,7 @@ export type TargetOS = 'macos' | 'linux' | 'windows';
 
 export type SetupTab = 'desktop' | 'claude_code' | 'antigravity' | 'github';
 
-export const RELEASE_VERSION = 'v6.2.0';
+export const RELEASE_VERSION = 'v6.3.0';
 
 export const GITHUB_TOPICS = [
   'ai-memory',
@@ -31,13 +31,13 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'pyproject',
     fileName: 'synapse_cls/pyproject.toml',
-    summaryDe: 'synapse-cls v6.2.0 (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-ctl)',
+    summaryDe: 'synapse-cls v6.3.0 (numpy, pydantic, [api,mcp,semantic,llm,dev], synapse-ctl)',
     ready: true,
   },
   {
     id: 'plugin',
     fileName: 'plugins/synapse-cls/plugin.json',
-    summaryDe: 'Antigravity-Plugin-Bundle v6.2.0 (synapse-cls-memory) mit Launcher, Rules & Skills',
+    summaryDe: 'Antigravity-Plugin-Bundle v6.3.0 (synapse-cls-memory) mit Launcher, Rules & Skills',
     ready: true,
   },
   {
@@ -49,7 +49,7 @@ export const REPO_CHECKLIST_ITEMS: RepoChecklistItem[] = [
   {
     id: 'readme',
     fileName: 'README.md',
-    summaryDe: 'GitHub-Doku für synapse_cls v6.2.0, FastAPI, FastMCP, Bridges, Eval & Observatory UI',
+    summaryDe: 'GitHub-Doku für synapse_cls v6.3.0, FastAPI, FastMCP, Bridges, Eval & Observatory UI',
     ready: true,
   },
 ];

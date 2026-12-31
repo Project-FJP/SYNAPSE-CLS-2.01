@@ -14,6 +14,8 @@ from synapse_cls.api_server import resolve_api_token, run_api_server
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
+from synapse_cls.core.meaning import runtime_available, runtime_config
+from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.models import ContextMetadata, SemanticTriple
 from synapse_cls.ops import (
     ensure_runtime_directories,
@@ -75,6 +77,7 @@ def run_selftest() -> dict[str, Any]:
                 "status": "ok",
                 "version": importlib.metadata.version("synapse-cls"),
                 "semantic_backend": engine.encoder.semantic_encoder.backend_name,
+                "meaning_runtime": runtime_available(),
                 "accepted": rem.accepted,
                 "recall_verdict": recall.verdict.value,
                 "replayed": sleep_res.episodes_replayed,
@@ -94,9 +97,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--mode",
-        choices=["api", "mcp", "selftest"],
+        choices=["api", "mcp", "selftest", "install-model"],
         default="api",
-        help="Startmodus: 'api' (FastAPI/Uvicorn), 'mcp' (FastMCP stdio) oder 'selftest'.",
+        help=(
+            "Startmodus: 'api' (FastAPI/Uvicorn), 'mcp' (FastMCP stdio), 'selftest' oder "
+            "'install-model' (lädt einmalig rund 210 MB für die Suche nach Bedeutung)."
+        ),
     )
     parser.add_argument(
         "--db-path",
@@ -152,6 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ensure_runtime_directories(paths)
 
+    if args.mode == "install-model":
+        return install_meaning_model(paths)
+
     api_token: str | None = None
     if args.mode == "api":
         try:
@@ -165,7 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Fehler: {exc}", file=sys.stderr)
             return 2
 
-    engine = SynapseEngine(db_path=paths.db_path, config=SynapseConfig())
+    engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
     engine.initialize(hydrate=True)
 

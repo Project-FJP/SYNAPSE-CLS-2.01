@@ -404,7 +404,7 @@ def create_app(
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="6.2.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version="6.3.0", lifespan=lifespan)
     app.state.synapse_engine = engine
 
     def _is_public_ui_file(request: Request) -> bool:
@@ -488,11 +488,12 @@ def create_app(
                 return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "6.2.0",
+            "version": "6.3.0",
             "auth_enabled": auth_enabled,
             "auth_required": auth_enabled,
             "preset": synced_engine.config.preset.name,
             "semantic_backend": synced_engine.encoder.semantic_encoder.backend_name,
+            "meaning_search": "on" if synced_engine.meaning.active else "off",
             "sleep_scheduler_running": synced_engine.is_sleep_scheduler_running,
             "indexed_entries": len(synced_engine.index),
             "working_memory_slots": len(synced_engine.working_memory),

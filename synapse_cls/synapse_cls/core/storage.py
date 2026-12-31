@@ -57,6 +57,24 @@ _FTS_STATEMENTS: tuple[str, ...] = (
     """,
 )
 
+# RATIONALE: Die Trigger gelten auch ohne installiertes Sprachmodell, damit kein Vektor seine Notiz überlebt.
+_VECTOR_STATEMENTS: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS episode_vectors (episode_id TEXT PRIMARY KEY, model TEXT NOT NULL, vec BLOB NOT NULL);",
+    """
+    CREATE TRIGGER IF NOT EXISTS episode_vectors_au
+    AFTER UPDATE OF raw_summary_ref, canonical_triples ON episodic_traces
+    WHEN NEW.raw_summary_ref IS NOT OLD.raw_summary_ref OR NEW.canonical_triples IS NOT OLD.canonical_triples
+    BEGIN
+        DELETE FROM episode_vectors WHERE episode_id = NEW.episode_id;
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS episode_vectors_ad AFTER DELETE ON episodic_traces BEGIN
+        DELETE FROM episode_vectors WHERE episode_id = OLD.episode_id;
+    END;
+    """,
+)
+
 DDL_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS episodic_traces (
@@ -672,6 +690,8 @@ class SQLiteWALManager:
                     conn.execute(stmt)
                 self._migrate_schema(conn)
                 self._ensure_fulltext_index(conn)
+                for stmt in _VECTOR_STATEMENTS:
+                    conn.execute(stmt)
                 now = int(time.time())
                 conn.executemany(
                     """
