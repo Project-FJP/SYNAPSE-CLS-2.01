@@ -60,6 +60,7 @@ Check the result with `/mcp`: `synapse-cls-memory` should be connected.
 
 - `.mcp.json` only pins `SYNAPSE_MCP_AGENT_ID="claude"`. Put your own paths into `~/.config/synapse-cls/.env`.
 - If you copy the plugin instead of linking it, set `SYNAPSE_REPO_ROOT` in that `.env` file. Otherwise the launcher cannot find the checkout.
+- Use either this plugin or the Claude Code command from *Integrationen* in the Observatory. With both, Claude Code starts the server twice.
 - Claude Code does not load `rules/AGENTS.md` from a plugin. Copy the rules into your `CLAUDE.md` if they should always apply.
 
 ## Configuration

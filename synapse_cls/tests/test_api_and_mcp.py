@@ -501,8 +501,10 @@ def test_plugin_bundle_loads_mcp_server_in_claude_code() -> None:
     plugin_dir = repo_root / "plugins" / "synapse-cls"
     antigravity = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
     manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    for field in ("name", "version", "description", "repository"):
+    for field in ("name", "description", "repository"):
         assert manifest[field] == antigravity[field]
+    # Claude Code does not need a version, so releases have one place less to update.
+    assert "version" not in manifest
     # Claude Code expects an object here, Antigravity a plain string.
     assert manifest["author"] == {"name": antigravity["author"]}
 
