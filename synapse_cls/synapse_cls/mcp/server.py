@@ -46,6 +46,7 @@ from synapse_cls.ops import (
     run_schema_migrations,
 )
 from synapse_cls.ops import sync_obsidian_vault as _ops_sync_obsidian_vault
+from synapse_cls.vault import BackgroundVaultSync, VaultSync
 from synapse_cls.version import __version__
 
 OutputFormat = Literal["auto", "markdown", "yaml", "json", "toon"]
@@ -1641,7 +1642,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ws_target = Path(ws_env).expanduser().resolve() if ws_env else None
     try:
         mcp_server = create_mcp_server(engine, vault_dir=vault_target, workspace_dir=ws_target)
-        with DailyBackup(Backups(engine, paths.backup_dir)):
+        vault = VaultSync(engine, paths.config_dir)
+        with DailyBackup(Backups(engine, paths.backup_dir)), BackgroundVaultSync(vault):
             mcp_server.run()
     finally:
         engine.close()

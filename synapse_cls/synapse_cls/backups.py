@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from synapse_cls.core.storage import SQLiteWALManager
-from synapse_cls.ops import CURRENT_SCHEMA_VERSION, create_online_backup
+from synapse_cls.ops import CURRENT_SCHEMA_VERSION, DATABASE_ID_KEY, create_online_backup
 
 if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
@@ -135,6 +135,16 @@ class Backups:
                     f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
                     [tuple(row) for row in rows],
                 )
+            # Sonst hielte der Obsidian-Abgleich seine eigenen Dateien für die einer fremden Installation.
+            conn.executemany(
+                "INSERT OR REPLACE INTO system_kv_state (key, value_json, updated_at) VALUES (?, ?, ?)",
+                [
+                    tuple(row)
+                    for row in live.execute(
+                        "SELECT key, value_json, updated_at FROM system_kv_state WHERE key = ?", (DATABASE_ID_KEY,)
+                    )
+                ],
+            )
             conn.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
             conn.commit()
 

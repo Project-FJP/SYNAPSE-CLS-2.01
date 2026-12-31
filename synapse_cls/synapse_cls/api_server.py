@@ -10,6 +10,7 @@ from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
+from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
 
 def resolve_api_token(
@@ -81,6 +82,7 @@ def run_api_server(
         remove_leftovers(executable)
 
     backups = Backups(engine, backup_dir)
+    vault = VaultSync(engine, config_dir)
     try:
         app = create_app(
             engine,
@@ -95,6 +97,7 @@ def run_api_server(
                 executable, on_restart=request_restart, before_swap=lambda: backups.create("update")
             ),
             backups=backups,
+            vault=vault,
         )
         hint = launch_hint(
             host,
@@ -110,7 +113,7 @@ def run_api_server(
         if codes is not None:
             url = f"http://{f'[{host}]' if ':' in host else host}:{port}"
             announce_when_ready(server, config_dir, url, codes, open_browser=open_browser)
-        with DailyBackup(backups):
+        with DailyBackup(backups), BackgroundVaultSync(vault):
             server.run()
     finally:
         if codes is not None:

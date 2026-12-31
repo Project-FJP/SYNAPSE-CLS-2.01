@@ -110,7 +110,9 @@ def _sign_in(instance_file: Path, previous_secret: str = "") -> tuple[str, str]:
 
 def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
     """Startet wie beim Doppelklick; der Browser wird durch einen harmlosen Befehl ersetzt."""
-    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s'}
+    vault_dir = db_path.parent / "Mein Vault"
+    vault_dir.mkdir()
+    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "SYNAPSE_VAULT_DIR": str(vault_dir)}
     command = [exe, "--desktop", "--db-path", str(db_path)]
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     proc = subprocess.Popen(command, env=env)
@@ -130,6 +132,9 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("Tägliche Sicherung angelegt", "daily" in kinds, restored)
         episodes = _request(f"{url}/api/state", token=token)
         check("Alter Stand wiederhergestellt", "wieder verschwinden" not in episodes)
+        vault = json.loads(_request(f"{url}/api/vault", {"action": "connect", "path": str(vault_dir)}, token))
+        files = list((vault_dir / "00_Synapse_Memory" / "notes").glob("*.md"))
+        check("Notiz liegt lesbar im Obsidian-Vault", len(files) == 1 and vault["error"] is None, vault)
         _request(f"{url}/api/shutdown", {}, token)
         proc.wait(timeout=30)
         check("Vermerk der Oberfläche entfernt", not instance_file.exists())

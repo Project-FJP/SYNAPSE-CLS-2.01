@@ -2,13 +2,25 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.7.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.8.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.8.0`
+
+**Your knowledge in Obsidian.** Choose a vault under *Einstellungen → Wissen in Obsidian* and SYNAPSE keeps every note there as a readable Markdown file, with links between shared terms.
+
+- Changes flow both ways. Text you edit in the `notes` folder replaces the note, a new file there becomes a new note. SYNAPSE waits until a file has been left alone for 20 seconds.
+- Your own properties, file names and subfolders stay as they are. The facts below the marker line are generated and get overwritten.
+- If you and an agent changed the same note, SYNAPSE keeps its version and puts yours into the `conflicts` folder.
+- Deleting a file does not delete the note, the file comes back. Files outside `notes` and `conflicts` are never touched by this sync.
+- An existing `00_Synapse_Memory` folder one level below the vault is used instead of creating a second one.
+- The database is backed up before a vault is connected. Passwords and keys found in a file are not imported.
+- Files are not encrypted. If you sync the vault with a cloud service, your notes go there too.
 
 ## What's New in `v6.7.0`
 
@@ -320,6 +332,7 @@ npm run package:python
 | `GET` / `POST` | `/preset` | Inspects or switches memory behavior presets (`synapse_cls`, `mem0_add_update`, `graphiti_bitemporal`, `letta_sleep`) |
 | `GET` / `POST` | `/api/hypotheses` / `/api/hypotheses/{id}/review` | Lists or approves/rejects sleep-distilled semantic hypotheses |
 | `GET` | `/api/briefing`, `/api/export/markdown`, `/api/formatted-export` | Exports agent briefings, Markdown knowledge dumps, or TOON/YAML/JSON/Markdown payloads |
+| `GET`/`POST` | `/api/vault` | Status, connect, sync and disconnect of the Obsidian vault that holds every note (local requests only) |
 | `POST` | `/api/obsidian/sync` | Atomically syncs briefings, overview & concept notes (optional 2-way delta import) to `<SYNAPSE_VAULT_DIR>/00_Synapse_Memory/` |
 | `POST` / `GET` | `/api/bridges/agent-md/sync` / `/api/bridges/status` | Bidirectional delta sync for `CLAUDE.md`/`MEMORY.md`/`AGENTS.md` and persisted bridge manifest status |
 | `GET` / `PUT` | `/api/scopes/acls` & `GET /api/partitions/stats` | Inspects/upserts multi-tenant `ScopeACL` rules and RAM Partition-LRU telemetry |

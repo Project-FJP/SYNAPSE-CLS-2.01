@@ -27,6 +27,7 @@ from synapse_cls.ops import (
     run_schema_migrations,
 )
 from synapse_cls.updates import AFTER_UPDATE_FLAG, restart
+from synapse_cls.vault import BackgroundVaultSync, VaultSync
 from synapse_cls.version import __version__
 
 
@@ -231,7 +232,8 @@ def _run(argv: Sequence[str]) -> int:
 
         try:
             mcp_server = create_mcp_server(engine, vault_dir=vault_target)
-            with DailyBackup(Backups(engine, paths.backup_dir)):
+            vault = VaultSync(engine, paths.config_dir)
+            with DailyBackup(Backups(engine, paths.backup_dir)), BackgroundVaultSync(vault):
                 mcp_server.run()
         finally:
             engine.close()
