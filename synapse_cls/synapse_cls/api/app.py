@@ -50,6 +50,7 @@ from synapse_cls.core.temporal_models import (
 )
 from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
+from synapse_cls.integrations import IntegrationError, Integrations
 from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import (
     ActionOutcomeResult,
@@ -346,6 +347,11 @@ class MeaningRequest(BaseModel):
     enabled: bool
 
 
+class IntegrationRequest(BaseModel):
+    id: str = Field(max_length=40)
+    action: Literal["connect", "disconnect", "template"]
+
+
 class UpdateRequest(BaseModel):
     action: Literal["check", "install", "restart"]
 
@@ -436,6 +442,7 @@ def create_app(
     app.state.synapse_engine = engine
     meaning_setup = MeaningSetup(engine)
     app.state.meaning_setup = meaning_setup
+    integrations = Integrations(engine)
     active_updater = updater or Updater(None)
 
     def _is_public_ui_file(request: Request) -> bool:
@@ -562,6 +569,28 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return meaning_setup.status()
+
+    @app.get("/api/integrations")
+    def api_integrations(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        return integrations.overview()
+
+    @app.post("/api/integrations")
+    def api_change_integration(
+        req: IntegrationRequest, request: Request, synced_engine: SyncedEngine
+    ) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        step = {
+            "connect": integrations.connect,
+            "disconnect": integrations.disconnect,
+            "template": integrations.template,
+        }[req.action]
+        try:
+            return step(req.id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Unbekannte Integration.") from exc
+        except (IntegrationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/update")
     def api_update() -> dict[str, Any]:

@@ -131,9 +131,9 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
 class McpProcess:
     """Startet die EXE als MCP-Server, wie Claude und Hermes es tun."""
 
-    def __init__(self, exe: str, env: dict[str, str], db_path: Path) -> None:
+    def __init__(self, command: list[str], env: dict[str, str]) -> None:
         self.proc = subprocess.Popen(
-            [exe, "--mode", "mcp", "--db-path", str(db_path)],
+            command,
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -178,8 +178,43 @@ class McpProcess:
         return json.dumps(self.call("tools/call", {"name": "recall", "arguments": arguments}))
 
 
+def _mcp_command(exe: str, db_path: Path) -> list[str]:
+    return [exe, "--mode", "mcp", "--db-path", str(db_path)]
+
+
+def test_integration(exe: str, env: dict[str, str], db_path: Path) -> None:
+    """Verbindet ein nachgestelltes Hermes und startet danach genau den eingetragenen Befehl."""
+    folder = db_path.parent / "hermes"
+    folder.mkdir()
+    config = folder / "config.yaml"
+    original = "# eigene Einstellungen\nmodel: gemma\n"
+    config.write_text(original, encoding="utf-8")
+    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "HERMES_HOME": str(folder)}
+    proc = subprocess.Popen([exe, "--desktop", "--db-path", str(db_path)], env=env)
+    try:
+        url, token = _sign_in(Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json")
+        api = f"{url}/api/integrations"
+        changed = json.loads(_request(api, {"id": "hermes", "action": "connect"}, token))
+        check("Hermes verbunden", changed["state"] == "connected", changed)
+        check("Übrige Einstellungen erhalten", config.read_text(encoding="utf-8").startswith(original))
+        check("Sicherung angelegt", Path(changed["backup"]).read_text(encoding="utf-8") == original)
+        template = json.loads(_request(api, {"id": "json", "action": "template"}, token))
+        entry = json.loads(template["text"])["mcpServers"]["synapse-cls"]
+        kept = {k: v for k, v in os.environ.items() if k.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP"}}
+        with McpProcess([entry["command"], *entry["args"]], kept | entry["env"]) as mcp:
+            answer = mcp.call("tools/call", {"name": "remember", "arguments": {"text": "Der Drucker steht im Keller."}})
+            check("Eingetragener Befehl startet und darf merken", not answer["result"].get("isError"), answer)
+        _request(api, {"id": "hermes", "action": "disconnect"}, token)
+        check("Hermes getrennt", "synapse" not in config.read_text(encoding="utf-8"))
+        _request(f"{url}/api/shutdown", {}, token)
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def test_mcp(exe: str, env: dict[str, str], db_path: Path) -> None:
-    with McpProcess(exe, env, db_path) as mcp:
+    with McpProcess(_mcp_command(exe, db_path), env) as mcp:
         tools = {t["name"] for t in mcp.call("tools/list")["result"]["tools"]}
         check("MCP Werkzeuge", {"remember", "recall"} <= tools, tools)
         result = mcp.recall()
@@ -229,7 +264,7 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
         "NO_PROXY": "127.0.0.1",
     }
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
-    with McpProcess(str(program), env, db_path) as mcp:
+    with McpProcess(_mcp_command(str(program), db_path), env) as mcp:
         proc = subprocess.Popen([program, "--desktop", "--db-path", str(db_path)], env=env)
         try:
             url, token = _sign_in(instance_file)
@@ -272,6 +307,7 @@ def main() -> None:
             test_api(exe, env, Path(tmp) / "smoke.db")
             test_desktop(exe, env, Path(tmp) / "smoke.db")
             test_mcp(exe, env, Path(tmp) / "smoke.db")
+            test_integration(exe, env, Path(tmp) / "smoke.db")
             test_update(exe, env, Path(tmp) / "smoke.db")
         finally:
             os.chdir(Path(exe).parent)

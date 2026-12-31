@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, FileText, FolderOpen, Play, Save, ShieldAlert } from 'lucide-react';
-import { getClaudeDesktopConfigForOs } from '../../adapters/platformAdapter';
 import type { DiagnosticCheckResult, OsFileEntry, SystemInfoSnapshot } from '../../core/types';
 import { osClient } from '../../engine/osClient';
-import { ClaudeSetupPanel } from '../ClaudeSetupPanel';
 import { SYNAPSE_GLOSSARY } from '../TermHint';
 
 interface HelpDiagnosticsWindowProps {
@@ -65,26 +63,6 @@ export function HelpDiagnosticsWindow({
       await loadFiles('data');
     } catch (err) {
       setFileStatus(err instanceof Error ? err.message : 'Speichern fehlgeschlagen');
-    }
-  }
-
-  async function handleExportClaudeConfig() {
-    const osKey =
-      systemInfo?.platform === 'win32'
-        ? 'windows'
-        : systemInfo?.platform === 'darwin'
-          ? 'macos'
-          : 'linux';
-    const json = getClaudeDesktopConfigForOs(osKey, systemInfo?.workspaceDir);
-    try {
-      const res = await osClient.writeFile('exports/claude_desktop_config.json', json);
-      setSelectedFilePath(res.path);
-      setFileContent(json);
-      setFileStatus(`Claude-Konfiguration geschrieben: ${res.path}`);
-      onNotify('claude_desktop_config.json ins Datenverzeichnis exportiert');
-      await loadFiles('data');
-    } catch (err) {
-      setFileStatus(err instanceof Error ? err.message : 'Export fehlgeschlagen');
     }
   }
 
@@ -241,14 +219,6 @@ export function HelpDiagnosticsWindow({
               <FolderOpen className="w-3 h-3 text-primary" aria-hidden="true" />
               <span>Workspace</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void handleExportClaudeConfig()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
-            >
-              <Save className="w-3 h-3" aria-hidden="true" />
-              <span>Claude-Config schreiben</span>
-            </button>
           </div>
         </div>
 
@@ -328,7 +298,7 @@ export function HelpDiagnosticsWindow({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-on-surface-variant">
           <div>Strg / Cmd + K : Befehlspalette öffnen</div>
           <div>Alt + N : Neues Fenster / Sitzung lösen</div>
-          <div>Alt + 1 .. 6 : Bereiche 1 bis 6 öffnen / fokussieren</div>
+          <div>Alt + 1 .. 7 : Bereiche 1 bis 7 öffnen / fokussieren</div>
           <div>← / → / Pos1 / Ende : Tabs per Tastatur wechseln</div>
           <div>F1 : Hilfe &amp; Diagnose · Esc : Dialog/Menü schließen</div>
         </div>
@@ -353,9 +323,6 @@ export function HelpDiagnosticsWindow({
           ))}
         </dl>
       </section>
-
-      {/* Claude & GitHub Setup Generator */}
-      <ClaudeSetupPanel onNotify={onNotify} />
     </div>
   );
 }

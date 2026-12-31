@@ -1,7 +1,7 @@
 {
   "name": "synapse-cls",
   "displayName": "SYNAPSE-CLS Memory",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "description": "Continual hybrid memory for AI agents with 8,192-bit SDR recall, bi-temporal knowledge graphs, conflict governance, and deterministic unlearning.",
   "author": "Project-FJP",
   "repository": "https://github.com/Project-FJP/SYNAPSE-CLS-2.01",

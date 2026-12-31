@@ -13,7 +13,6 @@ export const DEFAULT_OBSERVATORY_SETTINGS: ObservatorySettings = {
   logRetentionLimit: 500,
   exportSubdir: 'exports',
   hermesMultiWindow: true,
-  claudeConfigTarget: 'auto',
 };
 
 export interface SettingsValidationResult {
@@ -23,7 +22,6 @@ export interface SettingsValidationResult {
 }
 
 const VALID_ADAPTERS: HostAdapterMode[] = ['standalone', 'hermes', 'claude'];
-const VALID_CLAUDE_TARGETS = ['auto', 'macos', 'windows', 'linux'] as const;
 
 export function validateObservatorySettings(
   raw: Partial<ObservatorySettings>
@@ -86,10 +84,6 @@ export function validateObservatorySettings(
       'Export-Unterordner darf nur Buchstaben, Ziffern, "_" oder "-" enthalten (ohne Pfade).';
   }
 
-  if (!VALID_CLAUDE_TARGETS.includes(merged.claudeConfigTarget)) {
-    errors.claudeConfigTarget = 'Ungültiges Zielbetriebssystem für Claude-Konfiguration.';
-  }
-
   const normalized: ObservatorySettings = {
     adapterMode: VALID_ADAPTERS.includes(merged.adapterMode) ? merged.adapterMode : 'standalone',
     backendUrl: trimmedUrl.replace(/\/+$/, ''),
@@ -103,9 +97,6 @@ export function validateObservatorySettings(
     logRetentionLimit: Number.isInteger(logLim) ? logLim : 500,
     exportSubdir: subdir || 'exports',
     hermesMultiWindow: Boolean(merged.hermesMultiWindow),
-    claudeConfigTarget: VALID_CLAUDE_TARGETS.includes(merged.claudeConfigTarget)
-      ? merged.claudeConfigTarget
-      : 'auto',
   };
 
   return {

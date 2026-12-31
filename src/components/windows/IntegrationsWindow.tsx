@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getBackendJson, postBackendJson } from '../../engine/apiClient';
+import {
+  describeChange,
+  describeProgram,
+  type ChangedProgram,
+  type FilledTemplate,
+  type IntegrationAction,
+  type IntegrationOverview,
+  type IntegrationProgram,
+} from '../../engine/integrations';
+
+const PATH = '/api/integrations';
+const COPIED = 'Vorlage kopiert.';
+const BUTTON =
+  'px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer';
+const TONE = { neutral: 'text-on-surface-variant', ok: 'text-verified', error: 'text-quarantined' } as const;
+
+interface IntegrationsWindowProps {
+  /** Adresse des verbundenen Backends; null ohne Verbindung. */
+  apiBase: string | null;
+}
+
+export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
+  const [overview, setOverview] = useState<IntegrationOverview | null>(null);
+  const [template, setTemplate] = useState<FilledTemplate | null>(null);
+  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = useCallback(async (work: () => Promise<string | null>) => {
+    setBusy(true);
+    try {
+      const text = await work();
+      setMessage(text ? { text, isError: false } : null);
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : 'Anfrage fehlgeschlagen', isError: true });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    if (apiBase) setOverview(await getBackendJson<IntegrationOverview>(apiBase, PATH));
+    return null;
+  }, [apiBase]);
+
+  useEffect(() => {
+    setOverview(null);
+    setTemplate(null);
+    void run(load);
+  }, [load, run]);
+
+  if (!apiBase) {
+    return <p className="p-4 text-[12px] text-on-surface">Nur mit verbundenem Backend verfügbar.</p>;
+  }
+
+  const change = (program: IntegrationProgram, action: IntegrationAction) =>
+    run(async () => {
+      const changed = await postBackendJson<ChangedProgram>(apiBase, PATH, { id: program.id, action });
+      setOverview((prev) =>
+        prev && { ...prev, programs: prev.programs.map((p) => (p.id === changed.id ? changed : p)) }
+      );
+      return describeChange(changed, action);
+    });
+
+  const showTemplate = (id: string) =>
+    run(async () => {
+      setTemplate(await postBackendJson<FilledTemplate>(apiBase, PATH, { id, action: 'template' }));
+      return null;
+    });
+
+  const copy = (text: string) =>
+    run(async () => {
+      await navigator.clipboard.writeText(text);
+      return COPIED;
+    });
+
+  // Gefundene Programme zuerst; die Reihenfolge der Übersicht bleibt sonst erhalten.
+  const programs = [...(overview?.programs ?? [])].sort(
+    (a, b) => Number(a.state === 'missing') - Number(b.state === 'missing')
+  );
+
+  return (
+    <div className="p-4 flex flex-col gap-4 overflow-y-auto h-full">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="text-[12px] text-on-surface-variant max-w-[60ch]">
+          Verbundene Programme nutzen SYNAPSE als gemeinsames Gedächtnis (MCP). Vor jeder Änderung sichert SYNAPSE die
+          Konfigurationsdatei des Programms. Andere Einträge bleiben erhalten.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void run(load)} className={BUTTON}>
+          Erneut suchen
+        </button>
+      </div>
+
+      <p
+        role="status"
+        className={`text-[12px] break-words ${message?.isError ? 'text-quarantined' : 'text-on-surface'}`}
+      >
+        {message?.text ?? (overview ? '' : busy ? 'Suche nach Programmen ...' : '')}
+      </p>
+
+      <section aria-labelledby="integration-programs" className="flex flex-col gap-2">
+        <h3 id="integration-programs" className="text-[13px] font-semibold text-on-surface">
+          Programme
+        </h3>
+        <ul className="flex flex-col gap-2">
+          {programs.map((program) => {
+            const view = describeProgram(program);
+            return (
+              <li
+                key={program.id}
+                className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
+                  <span className="text-[12px] font-medium text-on-surface">{program.name}</span>
+                  <span className={`text-[12px] break-words ${TONE[view.tone]}`}>{view.text}</span>
+                  {program.state !== 'missing' && (
+                    <span className="text-[11px] font-mono text-on-surface-variant break-all">{program.config_path}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {view.actions.map((action) => (
+                    <button
+                      key={action.name}
+                      type="button"
+                      disabled={busy}
+                      aria-label={`${program.name}: ${action.label}`}
+                      onClick={() => void change(program, action.name)}
+                      className={BUTTON}
+                    >
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section aria-labelledby="integration-templates" className="flex flex-col gap-2">
+        <h3 id="integration-templates" className="text-[13px] font-semibold text-on-surface">
+          Vorlagen zum Kopieren
+        </h3>
+        <div className="flex flex-wrap gap-2">
+          {overview?.templates.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={busy}
+              aria-pressed={template?.id === item.id}
+              onClick={() => void showTemplate(item.id)}
+              className={BUTTON}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+        {template && (
+          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[12px] text-on-surface">{template.hint}</p>
+              <button type="button" disabled={busy} onClick={() => void copy(template.text)} className={BUTTON}>
+                {message?.text === COPIED ? 'Kopiert' : 'Vorlage kopieren'}
+              </button>
+            </div>
+            <pre className="text-[11px] font-mono text-on-surface whitespace-pre-wrap break-all">{template.text}</pre>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
