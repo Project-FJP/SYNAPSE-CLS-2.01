@@ -220,7 +220,12 @@ def test_update_api_needs_token_and_a_local_caller(tmp_path: Path) -> None:
 
 def test_all_version_numbers_agree() -> None:
     root = Path(__file__).resolve().parents[2]
-    for name in ("package.json", "plugins/synapse-cls/plugin.json"):
+    manifests = (
+        "package.json",
+        "plugins/synapse-cls/plugin.json",
+        "plugins/synapse-cls/.claude-plugin/plugin.json",
+    )
+    for name in manifests:
         assert json.loads((root / name).read_text(encoding="utf-8"))["version"] == __version__, name
     readme = (root / "README.md").read_text(encoding="utf-8")
     found = re.search(r"\*\*Release:\*\* `v([\d.]+)`", readme)
