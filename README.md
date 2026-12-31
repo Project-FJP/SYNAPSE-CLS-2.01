@@ -37,6 +37,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
   * **Unitary Phasor Binding** (`use_phasor_binding=True`), **Online SDR MarginGuard** (`use_sdr_margin_guard=True`), **QUBO Sleep Replay** (`use_qubo_replay=True`), and **Continuous-Time Quantum Walk** (`use_quantum_walk_reasoning=True`) promoted to v6.0 core defaults via deterministic Evidence-Gating (`experimental/quantum_math.py`, `core/services/reasoning.py`).
 * **Two-Tier Cognitive Hybrid Architecture (RAM Compute Kernel + SQLite WAL):**
   * Sub-millisecond candidate lookup via an in-memory bit-posting `InvertedSDRIndex` paired with incremental **SQLite WAL** persistence (`SQLiteWALManager`, `WriteTransactionContext` savepoint staging, and consistent-snapshot reader pool).
+  * Plain-text recall also uses an **SQLite FTS5** full-text index (BM25), kept in sync by triggers; existing databases are indexed on first open.
 * **Background Idle-Sleep Consolidation & Soft-Delete Purging:**
   * FastAPI `lifespan` automatically initializes `SynapseEngine` and manages `BackgroundSleepScheduler`, performing deterministic interleaved sleep replay by default (`enable_sleep_llm=False`, optional opt-in System-2 LLM extraction via `SYNAPSE_SLEEP_LLM_PROVIDER=ollama|claude`), safe hypothesis distillation (`core/sleep_pipeline.py`), and periodic `purge_expired_soft_deletes()` during idle windows.
 * **Unified REST & MCP Governance Contract:**
@@ -95,7 +96,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 │   │   │   ├── errors.py                  # Domain errors (DuplicateEpisodeError, GovernanceDeniedError, etc.)
 │   │   │   ├── sdr.py                     # FeatureVectorizer, FlyHash projection, SDREncoder, pack/unpack bits
 │   │   │   ├── semantic_encoder.py        # CharNGram/FastEmbed semantic vectors + Low-Rank MPO projection
-│   │   │   ├── relevance.py               # Checks that a hit answers the question (Snowball stemming, de/en) before the verdict
+│   │   │   ├── relevance.py               # FTS5 query builder and check that a hit answers the question (Snowball stemming, de/en)
 │   │   │   ├── index.py                   # Sub-millisecond RAM InvertedSDRIndex with subspace weights
 │   │   │   ├── storage.py                 # SQLiteWALManager, savepoint WriteTransactionContext, audit log
 │   │   │   ├── working_memory.py          # Capacity- and TTL-bounded active WorkingMemoryBuffer

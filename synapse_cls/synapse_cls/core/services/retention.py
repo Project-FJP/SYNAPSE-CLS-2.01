@@ -247,6 +247,8 @@ class RetentionService:
                 (now_int, eng.config.compression_stage_threshold),
             )
             compressed_count = comp_cur.rowcount
+            if compressed_count:
+                eng.storage.purge_fulltext_remnants(tx.conn)
 
             if compress_only:
                 eng.storage.append_audit_log(
@@ -475,6 +477,7 @@ class RetentionService:
             f"DELETE FROM episodic_traces WHERE episode_id IN ({ep_placeholders})",
             target_ep_ids,
         ).rowcount
+        eng.storage.purge_fulltext_remnants(tx.conn)
 
         for eid in affected_edge_ids:
             e_meta = tx.conn.execute(

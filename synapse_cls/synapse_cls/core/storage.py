@@ -17,6 +17,46 @@ from synapse_cls.models import AuditOperation, TrustBucket, canonical_json
 logger = logging.getLogger(__name__)
 _SAVEPOINT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+def _fts_body(row: str) -> str:
+    """Suchtext eines Eintrags: Originaltext plus Subjekt, Prädikat und Objekt der Fakten."""
+    return f"""
+        COALESCE({row}.raw_summary_ref, '') || ' ' || COALESCE((
+            SELECT group_concat(
+                json_extract(value, '$.subject') || ' ' || json_extract(value, '$.predicate')
+                || ' ' || json_extract(value, '$.object'), ' '
+            ) FROM json_each({row}.canonical_triples)
+        ), '')
+    """
+
+
+# RATIONALE: episodic_traces hat einen TEXT-Schlüssel, dessen rowid sich bei VACUUM ändern darf.
+# Die eigene ID-Tabelle liefert dem FTS-Index stabile Zeilennummern.
+_FTS_STATEMENTS: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS episode_fts_ids (id INTEGER PRIMARY KEY, episode_id TEXT NOT NULL UNIQUE);",
+    "CREATE VIRTUAL TABLE IF NOT EXISTS episode_fts USING fts5(body, tokenize='unicode61 remove_diacritics 2');",
+    f"""
+    CREATE TRIGGER IF NOT EXISTS episode_fts_ai AFTER INSERT ON episodic_traces BEGIN
+        INSERT INTO episode_fts_ids(episode_id) VALUES (NEW.episode_id);
+        INSERT INTO episode_fts(rowid, body)
+            SELECT id, {_fts_body("NEW")} FROM episode_fts_ids WHERE episode_id = NEW.episode_id;
+    END;
+    """,
+    f"""
+    CREATE TRIGGER IF NOT EXISTS episode_fts_au
+    AFTER UPDATE OF raw_summary_ref, canonical_triples ON episodic_traces BEGIN
+        UPDATE episode_fts SET body = {_fts_body("NEW")}
+            WHERE rowid = (SELECT id FROM episode_fts_ids WHERE episode_id = NEW.episode_id);
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS episode_fts_ad AFTER DELETE ON episodic_traces BEGIN
+        DELETE FROM episode_fts
+            WHERE rowid = (SELECT id FROM episode_fts_ids WHERE episode_id = OLD.episode_id);
+        DELETE FROM episode_fts_ids WHERE episode_id = OLD.episode_id;
+    END;
+    """,
+)
+
 DDL_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS episodic_traces (
@@ -513,6 +553,34 @@ class SQLiteWALManager:
         return True
 
     @staticmethod
+    def _ensure_fulltext_index(conn: sqlite3.Connection) -> None:
+        for stmt in _FTS_STATEMENTS:
+            conn.execute(stmt)
+        # Bestehende Datenbanken: noch nicht indexierte Einträge einmalig nachtragen.
+        last_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM episode_fts_ids").fetchone()[0]
+        conn.execute(
+            """
+            INSERT INTO episode_fts_ids(episode_id)
+            SELECT episode_id FROM episodic_traces
+            WHERE episode_id NOT IN (SELECT episode_id FROM episode_fts_ids)
+            """
+        )
+        conn.execute(
+            f"""
+            INSERT INTO episode_fts(rowid, body)
+            SELECT i.id, {_fts_body("e")}
+            FROM episode_fts_ids i JOIN episodic_traces e ON e.episode_id = i.episode_id
+            WHERE i.id > ?
+            """,
+            (last_id,),
+        )
+
+    @staticmethod
+    def purge_fulltext_remnants(conn: sqlite3.Connection) -> None:
+        """Gelöschte Wörter bleiben in FTS5-Segmenten stehen, bis diese zusammengeführt werden."""
+        conn.execute("INSERT INTO episode_fts(episode_fts) VALUES ('optimize')")
+
+    @staticmethod
     def _migrate_schema(conn: sqlite3.Connection) -> None:
         SQLiteWALManager._rebuild_temporal_triples_for_rejected_status(conn)
         SQLiteWALManager._ensure_columns(conn, "episodic_traces", _EPISODIC_MIGRATION_COLUMNS)
@@ -603,6 +671,7 @@ class SQLiteWALManager:
                 for stmt in DDL_STATEMENTS:
                     conn.execute(stmt)
                 self._migrate_schema(conn)
+                self._ensure_fulltext_index(conn)
                 now = int(time.time())
                 conn.executemany(
                     """
