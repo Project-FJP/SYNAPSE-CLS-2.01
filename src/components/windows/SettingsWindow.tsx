@@ -11,10 +11,12 @@ import {
   validateObservatorySettings,
 } from '../../core/settingsValidator';
 import type { HostAdapterMode, ObservatorySettings } from '../../core/types';
+import { MeaningSearchPanel } from '../MeaningSearchPanel';
 import { TermHint } from '../TermHint';
 
 interface SettingsWindowProps {
   settings: ObservatorySettings;
+  meaningApiBase: string | null;
   saving: boolean;
   onSaveSettings: (next: ObservatorySettings) => Promise<void>;
   onReloadSettings: () => Promise<void>;
@@ -22,6 +24,7 @@ interface SettingsWindowProps {
 
 export function SettingsWindow({
   settings,
+  meaningApiBase,
   saving,
   onSaveSettings,
   onReloadSettings,
@@ -106,6 +109,8 @@ export function SettingsWindow({
           {statusBanner.text}
         </div>
       )}
+
+      <MeaningSearchPanel apiBase={meaningApiBase} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Adapter Mode */}

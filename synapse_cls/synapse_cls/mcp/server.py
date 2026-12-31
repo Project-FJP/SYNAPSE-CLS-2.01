@@ -98,7 +98,7 @@ def _get_package_version() -> str:
     try:
         return importlib.metadata.version("synapse-cls")
     except importlib.metadata.PackageNotFoundError:
-        return "6.3.0"
+        return "6.4.0"
 
 
 class _FallbackToolError(RuntimeError):

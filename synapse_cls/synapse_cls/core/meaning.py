@@ -7,13 +7,16 @@ Das Modell ist optional: Ohne installierte Dateien arbeitet SYNAPSE unverändert
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import sqlite3
 import threading
+import time
 import urllib.request
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
@@ -62,6 +65,7 @@ MODEL_FILES: tuple[ModelFile, ...] = (
 SIMILARITY_FLOOR = 0.66
 
 _MAX_TOKENS = 512
+_ABANDONED_AFTER_S = 86_400
 _CATCH_UP_LIMIT = 64
 
 
@@ -100,23 +104,58 @@ def is_switched_off() -> bool:
     return os.environ.get("SYNAPSE_MEANING_SEARCH", "").strip().lower() in {"off", "0", "false", "no"}
 
 
+def _off_marker(target: Path) -> Path:
+    return target.with_name("meaning-search.off")
+
+
+def is_enabled(target: Path) -> bool:
+    return not _off_marker(target).exists()
+
+
+def set_enabled(target: Path, enabled: bool) -> None:
+    """Gilt für alle SYNAPSE-Prozesse mit demselben Datenordner, ohne Neustart."""
+    marker = _off_marker(target)
+    if enabled:
+        marker.unlink(missing_ok=True)
+    else:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+
+
 def runtime_config(data_dir: Path) -> SynapseConfig:
-    """Standardkonfiguration; schaltet die Bedeutungssuche ein, sobald das Modell installiert ist."""
-    target = model_dir(data_dir)
-    if is_switched_off() or not is_installed(target):
+    """Standardkonfiguration; die Bedeutungssuche läuft, sobald und solange das Modell bereitliegt."""
+    if is_switched_off():
         return SynapseConfig()
-    return SynapseConfig(meaning_model_dir=str(target))
+    return SynapseConfig(meaning_model_dir=str(model_dir(data_dir)))
 
 
-def install_model(target: Path, progress: Callable[[str], None] = lambda _msg: None) -> None:
+def _complete(path: Path, size: int) -> bool:
+    return path.is_file() and path.stat().st_size == size
+
+
+def _remove_abandoned_parts(folder: Path) -> None:
+    for part in folder.glob("*.part"):
+        with contextlib.suppress(OSError):  # Ein anderer Prozess kann die Datei gerade benutzen
+            if time.time() - part.stat().st_mtime > _ABANDONED_AFTER_S:
+                part.unlink()
+
+
+def install_model(
+    target: Path,
+    progress: Callable[[str], None] = lambda _msg: None,
+    on_bytes: Callable[[int], None] = lambda _count: None,
+) -> None:
     """Lädt fehlende Modelldateien in fester Version und übernimmt sie erst nach geprüfter SHA-256-Summe."""
     for file in MODEL_FILES:
         dest = target / file.path
-        if dest.is_file() and dest.stat().st_size == file.size:
+        if _complete(dest, file.size):
+            on_bytes(file.size)
             continue
         progress(f"Lade {file.path} ({file.size / 1e6:.0f} MB) ...")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        partial = dest.with_name(dest.name + ".part")
+        _remove_abandoned_parts(dest.parent)
+        # Eigener Name je Download, damit zwei Prozesse nicht in dieselbe Datei schreiben.
+        partial = dest.with_name(f"{dest.name}.{uuid.uuid4().hex}.part")
         digest = hashlib.sha256()
         try:
             with (
@@ -126,9 +165,15 @@ def install_model(target: Path, progress: Callable[[str], None] = lambda _msg: N
                 while chunk := src.read(1 << 20):
                     digest.update(chunk)
                     out.write(chunk)
+                    on_bytes(len(chunk))
             if digest.hexdigest() != file.sha256:
                 raise ModelInstallError(f"Prüfsumme von {file.path} stimmt nicht; Datei verworfen.")
-            os.replace(partial, dest)
+            try:
+                os.replace(partial, dest)
+            except PermissionError:
+                # Windows: Ein anderer Prozess war schneller und benutzt die fertige Datei bereits.
+                if not _complete(dest, file.size):
+                    raise
         except OSError as exc:
             raise ModelInstallError(f"{file.path} konnte nicht geladen werden: {exc}") from exc
         finally:
@@ -185,15 +230,6 @@ class OnnxMeaningModel:
         return self._embed(f"task: search result | query: {text}")
 
 
-def load_model(config: SynapseConfig) -> MeaningModel | None:
-    if config.meaning_model_dir is None:
-        return None
-    if not runtime_available():
-        logger.warning("Bedeutungssuche aus: onnxruntime oder tokenizers fehlt (Extra 'meaning').")
-        return None
-    return OnnxMeaningModel(Path(config.meaning_model_dir))
-
-
 def _note_text(row: sqlite3.Row) -> str:
     text = str(row["raw_summary_ref"] or "").strip()
     if text:
@@ -208,19 +244,53 @@ class MeaningIndex:
     """Hält zu jeder aktiven Notiz einen Vektor und vergleicht Fragen direkt damit.
 
     Trigger in der Datenbank löschen den Vektor, sobald sich eine Notiz ändert oder verschwindet. Fehlende
-    Vektoren werden beim Merken und vor jeder Suche nachgetragen.
+    Vektoren werden beim Merken und vor jeder Suche nachgetragen. Mit `directory` prüft der Index vor jeder
+    Nutzung, ob das Modell bereitliegt und eingeschaltet ist; so folgen auch andere laufende Prozesse.
     """
 
-    def __init__(self, engine: SynapseEngine, model: MeaningModel | None) -> None:
+    def __init__(
+        self, engine: SynapseEngine, model: MeaningModel | None = None, *, directory: Path | None = None
+    ) -> None:
         self._engine = engine
+        self.directory = directory
+        self.failure: str | None = None
         self.model = model
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self.directory is None:
+            return
+        if not is_installed(self.directory) or not is_enabled(self.directory):
+            self.model = None
+            self.failure = None
+        elif self.model is None and self.failure is None:
+            if runtime_available():
+                self.model = OnnxMeaningModel(self.directory)
+            else:
+                self._switch_off("onnxruntime oder tokenizers fehlt (Extra 'meaning').")
 
     @property
     def active(self) -> bool:
+        self.refresh()
         return self.model is not None
+
+    def note_counts(self) -> tuple[int, int]:
+        """(erfasste, alle) aktiven Notizen."""
+        with self._engine.storage.read_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(v.episode_id), COUNT(*)
+                FROM episodic_traces e
+                LEFT JOIN episode_vectors v ON v.episode_id = e.episode_id AND v.model = ?
+                WHERE e.status = 'ACTIVE'
+                """,
+                (MODEL_NAME if self.model is None else self.model.name,),
+            ).fetchone()
+        return int(row[0]), int(row[1])
 
     def index_pending(self, limit: int | None = None) -> int:
         """Berechnet fehlende Vektoren und liefert, wie viele gespeichert wurden."""
+        self.refresh()
         model = self.model
         if model is None:
             return 0
@@ -267,7 +337,7 @@ class MeaningIndex:
 
     def similarities(self, query_text: str | None, scope: ScopeContext) -> dict[str, float]:
         """Ähnlichkeit (Kosinus) der Frage zu jeder aktiven Notiz des Projekts; leer ohne Modell."""
-        if self.model is None or not (query_text or "").strip():
+        if not self.active or not (query_text or "").strip():
             return {}
         self.catch_up()
         model = self.model
@@ -292,6 +362,7 @@ class MeaningIndex:
         matrix = np.frombuffer(b"".join(row["vec"] for row in rows), dtype=np.float32).reshape(len(rows), -1)
         return {str(row["episode_id"]): float(s) for row, s in zip(rows, matrix @ query, strict=True)}
 
-    def _switch_off(self, exc: Exception) -> None:
-        logger.warning("Bedeutungssuche abgeschaltet, Stichwortsuche läuft weiter: %s", exc)
+    def _switch_off(self, reason: Exception | str) -> None:
+        logger.warning("Bedeutungssuche abgeschaltet, Stichwortsuche läuft weiter: %s", reason)
+        self.failure = str(reason)
         self.model = None

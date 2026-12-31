@@ -8,12 +8,15 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from synapse_cls import SemanticTriple, SynapseConfig, SynapseEngine, cli
+from synapse_cls.api.app import create_app
 from synapse_cls.core import meaning
 from synapse_cls.core.meaning import MeaningIndex, ModelFile, ModelInstallError
 from synapse_cls.core.scope import ScopeContext
 from synapse_cls.mcp.server import SynapseMCPTools
+from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import ConfidenceVerdict
 
 # Jedes Thema ist eine Richtung im Vektorraum; Wörter desselben Themas sind für das Testmodell bedeutungsgleich.
@@ -227,12 +230,10 @@ def test_install_rejects_tampered_file(fake_model: Path, tmp_path: Path) -> None
     assert list(target.iterdir()) == []
 
 
-def test_runtime_config_uses_model_only_if_installed_and_not_switched_off(
-    fake_model: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_runtime_config_respects_environment_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("SYNAPSE_MEANING_SEARCH", raising=False)
-    assert meaning.runtime_config(tmp_path).meaning_model_dir is None
-    meaning.install_model(meaning.model_dir(tmp_path))
     assert meaning.runtime_config(tmp_path).meaning_model_dir == str(meaning.model_dir(tmp_path))
     monkeypatch.setenv("SYNAPSE_MEANING_SEARCH", "off")
     assert meaning.runtime_config(tmp_path) == SynapseConfig()
@@ -251,3 +252,92 @@ def test_cli_status_and_remove(
     capsys.readouterr()
     assert cli.main(["model", "status"]) == 0
     assert json.loads(capsys.readouterr().out)["installed"] is False
+
+
+# --- Umschalten im laufenden Betrieb, auch aus einem anderen Prozess ------------------------------------
+
+
+@pytest.fixture
+def live_model(fake_model: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SYNAPSE_MEANING_SEARCH", raising=False)
+    monkeypatch.setattr(meaning, "runtime_available", lambda: True)
+    monkeypatch.setattr(meaning, "OnnxMeaningModel", lambda _dir: TopicModel())
+
+
+def _open(tmp_path: Path) -> SynapseEngine:
+    eng = SynapseEngine(tmp_path / "shared.db", config=meaning.runtime_config(tmp_path))
+    eng.initialize(hydrate=True)
+    return eng
+
+
+def _wait(setup: MeaningSetup) -> dict:
+    assert setup.wait(10)
+    return setup.status()
+
+
+def test_second_running_process_follows_install_and_switch(live_model: None, tmp_path: Path) -> None:
+    first, second = _open(tmp_path), _open(tmp_path)
+    question = "Wann ist der Vorgesetzte nicht da?"
+    try:
+        _remember(first, "holiday", HOLIDAY)
+        setup = MeaningSetup(first)
+        assert setup.status()["state"] == "missing"
+        assert not second.meaning.active
+        setup.set_enabled(True)
+        status = _wait(setup)
+        assert (status["state"], status["notes_indexed"], status["notes_total"]) == ("on", 1, 1)
+        assert second.recall(query_text=question).provenance[0].similarity is not None
+
+        setup.set_enabled(False)
+        assert setup.status()["state"] == "off"
+        assert second.recall(query_text=question).provenance[0].similarity is None
+    finally:
+        first.close()
+        second.close()
+
+
+def test_failed_download_is_reported_and_can_be_retried(
+    live_model: None, fake_model: Path, tmp_path: Path
+) -> None:
+    eng = _open(tmp_path)
+    try:
+        setup = MeaningSetup(eng)
+        (fake_model / "a.bin").write_bytes(b"other")
+        setup.set_enabled(True)
+        status = _wait(setup)
+        assert status["state"] == "error" and "Prüfsumme" in status["error"]
+        (fake_model / "a.bin").write_bytes(b"model")
+        setup.set_enabled(True)
+        assert _wait(setup)["state"] == "on"
+    finally:
+        eng.close()
+
+
+def test_environment_switch_wins_over_button(
+    live_model: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SYNAPSE_MEANING_SEARCH", "off")
+    eng = _open(tmp_path)
+    try:
+        setup = MeaningSetup(eng)
+        assert setup.status()["state"] == "blocked"
+        with pytest.raises(ValueError):
+            setup.set_enabled(True)
+    finally:
+        eng.close()
+
+
+def test_api_switches_meaning_search(live_model: None, tmp_path: Path) -> None:
+    eng = _open(tmp_path)
+    try:
+        app = create_app(eng, api_token="t", require_auth=True)
+        client = TestClient(app)
+        assert client.get("/api/meaning").status_code == 401
+        client.headers["Authorization"] = "Bearer t"
+        assert client.get("/api/meaning").json()["state"] == "missing"
+        assert client.post("/api/meaning", json={"enabled": True}).status_code == 200
+        assert app.state.meaning_setup.wait(10)
+        assert client.get("/api/meaning").json()["state"] == "on"
+        assert client.post("/api/meaning", json={"enabled": False}).json()["state"] == "off"
+    finally:
+        eng.close()

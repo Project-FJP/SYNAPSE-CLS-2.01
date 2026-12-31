@@ -76,8 +76,8 @@ test('buildClaudeCodeCommand formats -m synapse_cls CLI command and quotes paths
   );
 });
 
-test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP tool list reflect v6.3.0', () => {
-  assert.equal(RELEASE_VERSION, 'v6.3.0');
+test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP tool list reflect v6.4.0', () => {
+  assert.equal(RELEASE_VERSION, 'v6.4.0');
   assert.equal(getClaudePaths('windows').configPath, '%APPDATA%\\Claude\\claude_desktop_config.json');
   assert.ok(GITHUB_TOPICS.includes('mcp-server'));
   assert.equal(CORE_MCP_TOOLS.length, 23);
@@ -118,6 +118,6 @@ test('getClaudePaths, quickstart commands, Antigravity plugin config, and MCP to
   assert.match(quickstart, /python -m synapse_cls --mode selftest/);
 
   const notes = buildGitHubReleaseNotes();
-  assert.match(notes, /SYNAPSE-CLS v6\.3\.0/);
+  assert.match(notes, /SYNAPSE-CLS v6\.4\.0/);
   assert.match(notes, /23 documented MCP tools/);
 });

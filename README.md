@@ -2,13 +2,18 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.3.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.4.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.4.0`
+
+* **Start by double-click:** `synapse-cls.exe` without arguments opens the Observatory in the browser, already signed in. A second double-click reopens the running instance, and a busy port 8000 is skipped. Other setups use `python -m synapse_cls --desktop`. The browser link carries a one-time code (valid for two minutes) instead of the API token.
+* **Search by meaning in the UI:** *Einstellungen → Suche nach Bedeutung* installs the model with a progress bar and switches it on or off. Every running SYNAPSE process on the same data folder follows at once, including MCP servers started by Claude or Hermes.
 
 ## What's New in `v6.3.0`
 
@@ -99,7 +104,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.3.0, Python >=3.12)
+├── synapse_cls/                         # Primary modular Python package (v6.4.0, Python >=3.12)
 │   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,meaning,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)
@@ -136,7 +141,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 │   │   │   └── quantum_math.py            # UnitaryPhasorSpace, OnlineSDRMarginGuard, QUBO & Quantum Walk math (opt-in)
 │   │   ├── api/app.py                     # FastAPI application factory (lifespan, Bearer auth, CORS, unified REST governance)
 │   │   └── mcp/server.py                # 23 MCP tools & briefing/health/inspector resources
-│   └── tests/                           # 27 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
+│   └── tests/                           # 28 pytest suites (WAL, SDR, WM, CLS, bi-temporal, isolation, unlearning, procedural, bridges, eval)
 ├── scripts/                               # Operational scripts (install.sh, update.sh, uninstall.sh, package_synapse_cls.py) & synapse-worker.mjs
 ├── docker-compose.yml                   # Container deployment with persistent /data, /vault & mandatory Bearer token
 ├── .stignore.example                    # Syncthing ignore template for Obsidian vault sync

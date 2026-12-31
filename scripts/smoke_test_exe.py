@@ -89,6 +89,35 @@ def test_api(exe: str, env: dict[str, str], db_path: Path) -> None:
             proc.kill()
 
 
+def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
+    """Startet wie beim Doppelklick; der Browser wird durch einen harmlosen Befehl ersetzt."""
+    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s'}
+    command = [exe, "--desktop", "--db-path", str(db_path)]
+    instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
+    proc = subprocess.Popen(command, env=env)
+    try:
+        deadline = time.monotonic() + TIMEOUT_S
+        while not instance_file.is_file():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                raise SystemExit("FEHLER Desktop-Start: keine laufende Oberfläche")
+            time.sleep(0.5)
+        time.sleep(0.5)
+        instance = json.loads(instance_file.read_text(encoding="utf-8"))
+        url = instance["url"]
+        code = json.loads(_request(f"{url}/api/launch-code", {"secret": instance["secret"]}))["code"]
+        token = json.loads(_request(f"{url}/api/launch", {"code": code}))["token"]
+        meaning = json.loads(_request(f"{url}/api/meaning", token=token))
+        check("Desktop-Start meldet an", meaning["state"] == "missing", meaning)
+        second = subprocess.run(command, env=env, timeout=TIMEOUT_S, check=False)
+        check("Zweiter Start öffnet die laufende Oberfläche", second.returncode == 0)
+        _request(f"{url}/api/shutdown", {}, token)
+        proc.wait(timeout=30)
+        check("Vermerk der Oberfläche entfernt", not instance_file.exists())
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def test_mcp(exe: str, env: dict[str, str], db_path: Path) -> None:
     proc = subprocess.Popen(
         [exe, "--mode", "mcp", "--db-path", str(db_path)],
@@ -144,6 +173,7 @@ def main() -> None:
         try:
             test_selftest(exe, env)
             test_api(exe, env, Path(tmp) / "smoke.db")
+            test_desktop(exe, env, Path(tmp) / "smoke.db")
             test_mcp(exe, env, Path(tmp) / "smoke.db")
         finally:
             os.chdir(Path(exe).parent)

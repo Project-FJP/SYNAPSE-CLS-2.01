@@ -17,6 +17,7 @@ from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.meaning import (
     MODEL_NAME,
+    is_enabled,
     is_installed,
     is_switched_off,
     model_dir,
@@ -408,7 +409,11 @@ def _cmd_model(args: argparse.Namespace) -> int:
         ensure_runtime_directories(paths)
         return install_meaning_model(paths)
     if args.action == "remove":
-        remove_model(target)
+        try:
+            remove_model(target)
+        except PermissionError:
+            print("Fehler: Das Modell ist noch in Benutzung. Bitte zuerst SYNAPSE beenden.", file=sys.stderr)
+            return 1
     print(
         json.dumps(
             {
@@ -416,7 +421,7 @@ def _cmd_model(args: argparse.Namespace) -> int:
                 "directory": str(target),
                 "installed": is_installed(target),
                 "runtime_available": runtime_available(),
-                "switched_off": is_switched_off(),
+                "switched_off": is_switched_off() or not is_enabled(target),
             },
             ensure_ascii=False,
             indent=2,
