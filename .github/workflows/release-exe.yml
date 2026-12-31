@@ -59,13 +59,16 @@ jobs:
             --paths synapse_cls `
             --add-data "dist;dist" `
             --collect-all synapse_cls `
-            --collect-all mcp `
+            --copy-metadata mcp `
             --hidden-import uvicorn.logging `
             --hidden-import uvicorn.loops.auto `
             --hidden-import uvicorn.protocols.http.auto `
             --hidden-import uvicorn.lifespan.on `
             --hidden-import anyio._backends._asyncio `
             synapse_cls/synapse_cls/__main__.py
+
+      - name: Start the packaged EXE (selftest, API with UI, MCP)
+        run: python scripts/smoke_test_exe.py dist/synapse-cls.exe
 
       - name: Generate SHA256 checksums
         shell: pwsh
