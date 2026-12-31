@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
 from synapse_cls.core.meaning import runtime_available, runtime_config
+from synapse_cls.desktop import free_port, is_double_click, link_to_running_instance, show
 from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.models import ContextMetadata, SemanticTriple
 from synapse_cls.ops import (
@@ -105,6 +107,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--desktop",
+        action="store_true",
+        help="Öffnet die Oberfläche angemeldet im Browser; Standard beim Doppelklick auf die EXE.",
+    )
+    parser.add_argument(
         "--db-path",
         default=str(paths.db_path),
         help="Pfad zur SQLite-WAL-Datenbankdatei (Standard: XDG-Datenpfad / SYNAPSE_DB_PATH).",
@@ -144,6 +151,23 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    interactive = sys.stdin is not None and sys.stdin.isatty()
+    if not is_double_click(raw_argv, frozen=bool(getattr(sys, "frozen", False)), interactive=interactive):
+        return _run(raw_argv)
+    # Nach einem Doppelklick schließt sich das Fenster sofort; ein Fehler muss vorher lesbar sein.
+    try:
+        code = _run(["--desktop"])
+    except Exception as exc:
+        traceback.print_exc()
+        print(f"\nSYNAPSE konnte nicht starten: {exc}", file=sys.stderr)
+        code = 1
+    if code != 0:
+        input("Eingabetaste drücken, um das Fenster zu schließen ...")
+    return code
+
+
+def _run(argv: Sequence[str]) -> int:
     load_user_env()
     args = _parse_args(argv)
 
@@ -160,6 +184,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.mode == "install-model":
         return install_meaning_model(paths)
+
+    if args.desktop and args.mode == "api":
+        link = link_to_running_instance(paths.config_dir)
+        if link is not None:
+            print("SYNAPSE läuft bereits, die Oberfläche wird geöffnet.", file=sys.stderr)
+            show(link)
+            return 0
+        args.port = free_port(args.host, args.port)
 
     api_token: str | None = None
     if args.mode == "api":
@@ -198,6 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config_dir=paths.config_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
+        open_browser=args.desktop,
     )
     return 0
 

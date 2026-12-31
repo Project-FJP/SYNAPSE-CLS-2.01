@@ -48,7 +48,9 @@ from synapse_cls.core.temporal_models import (
     MemoryPresetConfig,
     TemporalSemanticTriple,
 )
+from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
+from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import (
     ActionOutcomeResult,
     ActionSuggestionResult,
@@ -330,6 +332,18 @@ def _build_quantum_status_payload(engine: SynapseEngine) -> dict[str, Any]:
     }
 
 
+class LaunchRequest(BaseModel):
+    code: str = Field(max_length=200)
+
+
+class LaunchCodeRequest(BaseModel):
+    secret: str = Field(max_length=200)
+
+
+class MeaningRequest(BaseModel):
+    enabled: bool
+
+
 def _extract_bearer_token(auth_header: str | None) -> str | None:
     if not auth_header:
         return None
@@ -375,6 +389,7 @@ def create_app(
     workspace_dir: Path | str | None = None,
     static_dir: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
+    launch_codes: LaunchCodes | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -404,8 +419,10 @@ def create_app(
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="6.3.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version="6.4.0", lifespan=lifespan)
     app.state.synapse_engine = engine
+    meaning_setup = MeaningSetup(engine)
+    app.state.meaning_setup = meaning_setup
 
     def _is_public_ui_file(request: Request) -> bool:
         """Nur vorhandene UI-Dateien, deren Pfad zu keiner API-Route gehört, sind ohne Token lesbar."""
@@ -444,6 +461,7 @@ def create_app(
             if (
                 request.method == "OPTIONS"
                 or request.url.path == "/health"
+                or (launch_codes is not None and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH})
                 or _is_public_ui_file(request)
             ):
                 return await call_next(request)
@@ -488,7 +506,7 @@ def create_app(
                 return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "6.3.0",
+            "version": "6.4.0",
             "auth_enabled": auth_enabled,
             "auth_required": auth_enabled,
             "preset": synced_engine.config.preset.name,
@@ -502,6 +520,34 @@ def create_app(
             "semantic_nodes": len(synced_engine.semantic_memory.list_nodes()),
             "procedural_policies": len(synced_engine.procedural_memory),
         }
+
+    if launch_codes is not None and effective_token is not None:
+
+        @app.post(LAUNCH_PATH)
+        def api_launch(req: LaunchRequest) -> dict[str, str]:
+            if not launch_codes.redeem(req.code):
+                raise HTTPException(status_code=403, detail="Startlink ist abgelaufen oder verbraucht.")
+            return {"token": effective_token}
+
+        @app.post(LAUNCH_CODE_PATH)
+        def api_launch_code(req: LaunchCodeRequest) -> dict[str, str]:
+            if not launch_codes.knows(req.secret):
+                raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
+            return {"code": launch_codes.issue()}
+
+    @app.get("/api/meaning")
+    def api_meaning() -> dict[str, Any]:
+        engine.ensure_ready()
+        return meaning_setup.status()
+
+    @app.post("/api/meaning")
+    def api_set_meaning(req: MeaningRequest) -> dict[str, Any]:
+        engine.ensure_ready()
+        try:
+            meaning_setup.set_enabled(req.enabled)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return meaning_setup.status()
 
     @app.get("/api/auth/check")
     def api_auth_check() -> dict[str, Any]:

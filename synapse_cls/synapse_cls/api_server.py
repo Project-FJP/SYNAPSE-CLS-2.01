@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from synapse_cls.core.engine import SynapseEngine
+from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 
 
@@ -47,12 +48,15 @@ def run_api_server(
     config_dir: Path,
     vault_dir: Path | None,
     static_dir: Path | None,
+    open_browser: bool = False,
 ) -> None:
     """Startet Uvicorn und blockiert bis zum Ende; schließt danach die Engine."""
     import uvicorn
 
     from synapse_cls.api.app import create_app
 
+    # Nur mit Oberfläche und Token auf dem eigenen Rechner lässt sich die Instanz per Doppelklick öffnen.
+    codes = LaunchCodes() if static_dir and api_token and is_loopback_host(host) else None
     server_holder: dict[str, uvicorn.Server] = {}
 
     def request_shutdown() -> None:
@@ -68,6 +72,7 @@ def run_api_server(
             vault_dir=vault_dir,
             static_dir=static_dir,
             shutdown_callback=request_shutdown,
+            launch_codes=codes,
         )
         hint = launch_hint(
             host,
@@ -80,6 +85,11 @@ def run_api_server(
         print(hint, file=sys.stderr, flush=True)
         server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
         server_holder["srv"] = server
+        if codes is not None:
+            url = f"http://{f'[{host}]' if ':' in host else host}:{port}"
+            announce_when_ready(server, config_dir, url, codes, open_browser=open_browser)
         server.run()
     finally:
+        if codes is not None:
+            remove_instance(config_dir, codes)
         engine.close()
