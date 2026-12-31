@@ -33,7 +33,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
   * Clean architecture under `synapse_cls/` with `python -m synapse_cls --mode api|mcp|selftest` and console script `synapse-cls` (`[project.scripts]` in `synapse_cls/pyproject.toml`).
   * Also distributable as `synapse_cls.zip` via `scripts/package_synapse_cls.py` / CI release artifacts.
 * **v6.0 Evidence-Gated Math Defaults & Offline Semantic SDRs:**
-  * Semantic encoder (`core/semantic_encoder.py`) with FastEmbed ONNX backend or deterministic Char 3–5-gram + **Low-Rank MPO/SVD projection** (`use_low_rank_projection=False` opt-in / `CANDIDATE_DEFER`), mapped into **FlyHash** semantic SDR subspaces (`core/sdr.py`).
+  * Semantic encoder (`core/semantic_encoder.py`) with FastEmbed ONNX backend or deterministic Char 3–5-gram + **Low-Rank MPO/SVD projection** (`use_low_rank_projection=False`, opt-in), mapped into **FlyHash** semantic SDR subspaces (`core/sdr.py`).
   * **Unitary Phasor Binding** (`use_phasor_binding=True`), **Online SDR MarginGuard** (`use_sdr_margin_guard=True`), **QUBO Sleep Replay** (`use_qubo_replay=True`), and **Continuous-Time Quantum Walk** (`use_quantum_walk_reasoning=True`) promoted to v6.0 core defaults via deterministic Evidence-Gating (`experimental/quantum_math.py`, `core/services/reasoning.py`).
 * **Two-Tier Cognitive Hybrid Architecture (RAM Compute Kernel + SQLite WAL):**
   * Sub-millisecond candidate lookup via an in-memory bit-posting `InvertedSDRIndex` paired with incremental **SQLite WAL** persistence (`SQLiteWALManager`, `WriteTransactionContext` savepoint staging, and consistent-snapshot reader pool).
@@ -95,6 +95,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 │   │   │   ├── errors.py                  # Domain errors (DuplicateEpisodeError, GovernanceDeniedError, etc.)
 │   │   │   ├── sdr.py                     # FeatureVectorizer, FlyHash projection, SDREncoder, pack/unpack bits
 │   │   │   ├── semantic_encoder.py        # CharNGram/FastEmbed semantic vectors + Low-Rank MPO projection
+│   │   │   ├── relevance.py               # Checks that a hit answers the question (Snowball stemming, de/en) before the verdict
 │   │   │   ├── index.py                   # Sub-millisecond RAM InvertedSDRIndex with subspace weights
 │   │   │   ├── storage.py                 # SQLiteWALManager, savepoint WriteTransactionContext, audit log
 │   │   │   ├── working_memory.py          # Capacity- and TTL-bounded active WorkingMemoryBuffer
