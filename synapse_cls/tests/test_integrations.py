@@ -285,7 +285,7 @@ def test_connected_command_starts_a_working_mcp_server(menu: Integrations, place
     menu.connect("cursor")
     path = places.home / ".cursor" / "mcp.json"
     entry = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["synapse-cls"]
-    kept = {k: v for k, v in os.environ.items() if k.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP"}}
+    kept = {"PATH": os.environ["PATH"]}
     messages: list[dict[str, Any]] = [
         {
             "id": 1,

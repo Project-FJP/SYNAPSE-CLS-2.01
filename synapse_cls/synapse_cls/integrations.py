@@ -410,8 +410,8 @@ class Integrations:
         return entry | {
             "command": sys.executable,
             "args": [*start, "--mode", "mcp", "--db-path", str(self._paths.db_path)],
-            # Einige Programme geben Unterprozessen nur wenige Umgebungsvariablen weiter.
             "env": {
+                **_system_env(),
                 "SYNAPSE_DATA_DIR": str(self._paths.data_dir),
                 "SYNAPSE_CONFIG_DIR": str(self._paths.config_dir),
                 "SYNAPSE_MCP_AGENT_ID": agent_id,
@@ -432,6 +432,13 @@ class Integrations:
             can_unlearn=False,
             rate_limit_per_min=300,
         )
+
+
+def _system_env() -> dict[str, str]:
+    """Was Windows-Programme zum Start brauchen; Hermes reicht Unterprozessen davon laut Anleitung nur PATH weiter."""
+    if sys.platform != "win32":
+        return {}
+    return {key: os.environ[key] for key in ("SYSTEMROOT", "TEMP", "USERPROFILE") if os.environ.get(key)}
 
 
 def _shell_line(parts: list[str]) -> str:

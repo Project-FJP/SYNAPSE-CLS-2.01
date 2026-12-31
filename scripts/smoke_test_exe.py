@@ -200,7 +200,7 @@ def test_integration(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("Sicherung angelegt", Path(changed["backup"]).read_text(encoding="utf-8") == original)
         template = json.loads(_request(api, {"id": "json", "action": "template"}, token))
         entry = json.loads(template["text"])["mcpServers"]["synapse-cls"]
-        kept = {k: v for k, v in os.environ.items() if k.upper() in {"PATH", "SYSTEMROOT", "TEMP", "TMP"}}
+        kept = {"PATH": os.environ["PATH"]}
         with McpProcess([entry["command"], *entry["args"]], kept | entry["env"]) as mcp:
             answer = mcp.call("tools/call", {"name": "remember", "arguments": {"text": "Der Drucker steht im Keller."}})
             check("Eingetragener Befehl startet und darf merken", not answer["result"].get("isError"), answer)
