@@ -108,19 +108,27 @@ def link_to_running_instance(config_dir: Path) -> str | None:
         return None
 
 
-def free_port(host: str, preferred: int) -> int:
+def free_port(host: str, preferred: int, *, patience_s: float = 0.0) -> int:
+    deadline = time.monotonic() + patience_s
+    while not _is_free(host, preferred) and time.monotonic() < deadline:
+        time.sleep(0.25)
     for port in range(preferred, min(preferred + _PORT_ATTEMPTS, 65_536)):
-        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as sock:
-            if os.name == "posix":
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            else:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            try:
-                sock.bind((host, port))
-            except OSError:
-                continue
+        if _is_free(host, port):
             return port
     raise OSError(f"Kein freier Port zwischen {preferred} und {preferred + _PORT_ATTEMPTS - 1}.")
+
+
+def _is_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as sock:
+        if os.name == "posix":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            sock.bind((host, port))
+        except OSError:
+            return False
+        return True
 
 
 def show(link: str) -> None:

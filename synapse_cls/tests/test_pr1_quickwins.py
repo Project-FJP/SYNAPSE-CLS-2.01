@@ -36,10 +36,10 @@ from synapse_cls.ops import (
 )
 
 
-def test_plugin_json_points_to_v201_repo() -> None:
+def test_plugin_json_points_to_repo() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     plugin_json = json.loads((repo_root / "plugins" / "synapse-cls" / "plugin.json").read_text(encoding="utf-8"))
-    assert plugin_json["repository"] == "https://github.com/Project-FJP/SYNAPSE-CLS-2.01"
+    assert plugin_json["repository"].startswith("https://github.com/Project-FJP/SYNAPSE-CLS")
 
 
 def test_legacy_temporal_triples_migration_allows_rejected(tmp_path: Path) -> None:

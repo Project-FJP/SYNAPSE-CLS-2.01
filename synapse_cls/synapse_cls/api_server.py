@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
 from synapse_cls.ops import ensure_api_token, is_loopback_host
+from synapse_cls.updates import Updater, remove_leftovers
 
 
 def resolve_api_token(
@@ -49,8 +51,8 @@ def run_api_server(
     vault_dir: Path | None,
     static_dir: Path | None,
     open_browser: bool = False,
-) -> None:
-    """Startet Uvicorn und blockiert bis zum Ende; schließt danach die Engine."""
+) -> bool:
+    """Startet Uvicorn, blockiert bis zum Ende und schließt die Engine; True bittet um einen Neustart."""
     import uvicorn
 
     from synapse_cls.api.app import create_app
@@ -63,6 +65,19 @@ def run_api_server(
         if "srv" in server_holder:
             server_holder["srv"].should_exit = True
 
+    restart_requested = threading.Event()
+
+    def request_restart() -> None:
+        restart_requested.set()
+        # Die Antwort an die Oberfläche soll noch ankommen.
+        timer = threading.Timer(0.3, request_shutdown)
+        timer.daemon = True
+        timer.start()
+
+    executable = Path(sys.executable) if getattr(sys, "frozen", False) else None
+    if executable is not None:
+        remove_leftovers(executable)
+
     try:
         app = create_app(
             engine,
@@ -73,6 +88,7 @@ def run_api_server(
             static_dir=static_dir,
             shutdown_callback=request_shutdown,
             launch_codes=codes,
+            updater=Updater(executable, on_restart=request_restart),
         )
         hint = launch_hint(
             host,
@@ -93,3 +109,4 @@ def run_api_server(
         if codes is not None:
             remove_instance(config_dir, codes)
         engine.close()
+    return restart_requested.is_set()
