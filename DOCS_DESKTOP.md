@@ -24,12 +24,12 @@ Die Anwendung trennt strikt zwischen:
 5. **Einstellungen (`SettingsWindow.tsx`)**:
    - Validierte Konfiguration (Adapter-Modus, Python-API-URL, **API-Token `SYNAPSE_API_TOKEN` nur im Arbeitsspeicher; beim Startlink `/#token=...` zusätzlich im `sessionStorage` dieses Tabs**, Auto-Connect, Aktualisierungsintervall, Pruning-Schwelle, Circuit-Breaker-Limit, WM-Kapazität, Export-Ordner, Benachrichtigungen, Fensterlayout-Speicherung) mit atomarer Persistenz in `.synapse-data/settings.json` und `localStorage` *(ohne Token-Speicherung auf Disk!)*.
 6. **Hilfe & Diagnose (`HelpDiagnosticsWindow.tsx`)**:
-   - Echtzeit-Systemdaten (OS, Architektur, CPU, RAM, Node.js, Python + Modul-Prüfung `synapse_cls`/`fastapi`/`mcp`), ausführbare Selbsttests, Fehler-Simulation, Dateimanager-Editor, Tastaturkürzel-Legende, **Glossar wichtiger Fachbegriffe** und **Claude / Antigravity / GitHub Setup-Generator (`v5.0.0`)**.
+   - Echtzeit-Systemdaten (OS, Architektur, CPU, RAM, Node.js, Python + Modul-Prüfung `synapse_cls`/`fastapi`/`mcp`), ausführbare Selbsttests, Fehler-Simulation, Dateimanager-Editor, Tastaturkürzel-Legende, **Glossar wichtiger Fachbegriffe**.
 
 ### Globale Tastaturkürzel (konfliktfrei)
 - **`Ctrl/Cmd + K`**: Command Palette (Schnellnavigation & Aktionen)
 - **`Alt + N`**: Neues ausgelöstes Hermes-Sitzungsfenster öffnen
-- **`Alt + 1..6`**: Fenster 1–6 direkt öffnen oder fokussieren (außerhalb von Eingabefeldern)
+- **`Alt + 1..7`**: Fenster 1–7 direkt öffnen oder fokussieren (außerhalb von Eingabefeldern)
 - **`Pfeiltasten` / `Home` / `End`**: Navigation in allen Tab-Leisten (`role="tablist"`)
 - **`F1`**: Hilfe & Diagnose öffnen
 - **`Escape`**: Modals, Command Palette, Kontextmenü oder Benachrichtigungen schließen (mit Focus-Return)
@@ -65,7 +65,7 @@ Die Anwendung trennt strikt zwischen:
 ## 4. Integration in Hermes, Claude Desktop & Antigravity
 
 - **Hermes Desktop**: Im Kopfmenü Adapter `Hermes Desktop` wählen. Mit `Alt + N` oder „Herauslösen“ öffnen sich parallele Sitzungsfenster mit `BroadcastChannel`-Synchronisation.
-- **Claude Desktop / Claude Code**: Im Fenster **Hilfe & Diagnose** den Setup-Generator nutzen und den erzeugten `claude_desktop_config.json`-Eintrag (`-m synapse_cls --mode mcp --db-path ...`) bzw. den CLI-Befehl übernehmen. Alternativ lädt `claude --plugin-dir plugins/synapse-cls` das Plugin mit Skills und MCP-Server (Details in `plugins/synapse-cls/README.md`).
+- **Claude Desktop / Claude Code**: Im Fenster **Integrationen** auf „Verbinden“ klicken bzw. für Claude Code den angezeigten Befehl kopieren. Alternativ lädt `claude --plugin-dir plugins/synapse-cls` das Plugin mit Skills und MCP-Server (Details in `plugins/synapse-cls/README.md`).
 - **Antigravity MCP-Plugin (`plugins/synapse-cls/`)**:
   ```bash
   node plugins/synapse-cls/scripts/install_plugin.mjs

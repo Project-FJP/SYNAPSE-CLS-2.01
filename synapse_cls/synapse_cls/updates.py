@@ -135,9 +135,16 @@ def restart(executable: Path, argv: Sequence[str]) -> None:
 
 
 class Updater:
-    def __init__(self, executable: Path | None, *, on_restart: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        executable: Path | None,
+        *,
+        on_restart: Callable[[], None] | None = None,
+        before_swap: Callable[[], object] | None = None,
+    ) -> None:
         self._executable = executable
         self._on_restart = on_restart
+        self._before_swap = before_swap
         # Daran erkennt die Oberfläche, dass nach dem Neustart ein anderer Prozess antwortet.
         self._instance = secrets.token_hex(8)
         self._lock = threading.Lock()
@@ -222,6 +229,8 @@ class Updater:
             self._download(release, staged)
             self._state = "verifying"
             _probe(staged, release.version)
+            if self._before_swap is not None:
+                self._before_swap()
             swap(executable, staged)
             self._state = "ready"
         except Exception as exc:

@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 CURRENT_SCHEMA_VERSION = 8
 OBSIDIAN_MEMORY_DIRNAME = "00_Synapse_Memory"
+DATABASE_ID_KEY = "database_id"
 MAX_BACKUP_COLLISION_ATTEMPTS = 1_000  # BOUND: prevents unbounded filename probing under same-second collisions
 BACKUP_SQLITE_TIMEOUT_SECONDS = 30.0
 SCHEMA_VERSION_TIMEOUT_SECONDS = 15.0
@@ -215,8 +216,10 @@ def create_online_backup(
     backup_dir: Path | str,
     *,
     keep_last: int = 14,
+    kind: str = "manual",
+    name: str | None = None,
 ) -> Path:
-    """Erstellt ein konsistentes Online-Backup einer aktiven SQLite-WAL-Datenbank."""
+    """Erstellt ein konsistentes Online-Backup; `keep_last` gilt je Art, damit sich die Arten nicht verdrängen."""
     if keep_last < 1:
         raise ValueError("keep_last muss >= 1 sein.")
 
@@ -228,10 +231,11 @@ def create_online_backup(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    final_path = (target_dir / f"synapse-{timestamp}.db").resolve()
-    if final_path.exists():
+    stem = "synapse" if kind == "manual" else f"synapse-{kind}"
+    final_path = (target_dir / (name or f"{stem}-{timestamp}.db")).resolve()
+    if name is None and final_path.exists():
         for suffix_idx in range(1, MAX_BACKUP_COLLISION_ATTEMPTS + 1):
-            candidate = (target_dir / f"synapse-{timestamp}-{suffix_idx}.db").resolve()
+            candidate = (target_dir / f"{stem}-{timestamp}-{suffix_idx}.db").resolve()
             if not candidate.exists():
                 final_path = candidate
                 break
@@ -271,7 +275,7 @@ def create_online_backup(
     os.replace(tmp_path, final_path)
 
     existing_backups = sorted(
-        (p for p in target_dir.glob("synapse-*.db") if p.is_file()),
+        (p for p in target_dir.glob(f"{stem}-[0-9]*.db") if p.is_file()),
         key=lambda p: (p.stat().st_mtime, p.name),
         reverse=True,
     )
@@ -453,6 +457,15 @@ def _safe_filename(label: str, fallback: str = "concept") -> str:
     if not cleaned or cleaned in {".", ".."}:
         cleaned = fallback
     return cleaned[:MAX_SAFE_FILENAME_LENGTH]
+
+
+def find_memory_dir(vault_root: Path) -> Path:
+    """SYNAPSE-Ordner im Vault; ein vorhandener eine Ebene tiefer gilt, statt daneben einen zweiten anzulegen."""
+    direct = vault_root / OBSIDIAN_MEMORY_DIRNAME
+    if direct.is_dir() or not vault_root.is_dir():
+        return direct
+    nested = sorted(p for p in vault_root.glob(f"[!.]*/{OBSIDIAN_MEMORY_DIRNAME}") if p.is_dir())
+    return nested[0] if nested else direct
 
 
 def _atomic_write_text(target: Path, content: str) -> None:

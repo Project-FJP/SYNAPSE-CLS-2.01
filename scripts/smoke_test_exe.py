@@ -110,7 +110,9 @@ def _sign_in(instance_file: Path, previous_secret: str = "") -> tuple[str, str]:
 
 def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
     """Startet wie beim Doppelklick; der Browser wird durch einen harmlosen Befehl ersetzt."""
-    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s'}
+    vault_dir = db_path.parent / "Mein Vault"
+    vault_dir.mkdir()
+    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "SYNAPSE_VAULT_DIR": str(vault_dir)}
     command = [exe, "--desktop", "--db-path", str(db_path)]
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     proc = subprocess.Popen(command, env=env)
@@ -120,6 +122,23 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("Desktop-Start meldet an", meaning["state"] == "missing", meaning)
         second = subprocess.run(command, env=env, timeout=TIMEOUT_S, check=False)
         check("Zweiter Start öffnet die laufende Oberfläche", second.returncode == 0)
+        backups = f"{url}/api/backups"
+        created = json.loads(_request(backups, {"action": "create"}, token))["backups"][0]
+        check("Sicherung enthält die Notiz", created["notes"] == 1, created)
+        _request(f"{url}/remember", {"agent_id": "hermes", "text": "Diese Notiz soll wieder verschwinden."}, token)
+        restored = json.loads(_request(backups, {"action": "restore", "name": created["name"]}, token))
+        kinds = {b["kind"]: b["notes"] for b in restored["backups"]}
+        check("Jetziger Stand vor dem Wiederherstellen gesichert", kinds.get("restore") == 2, restored)
+        check("Tägliche Sicherung angelegt", "daily" in kinds, restored)
+        episodes = _request(f"{url}/api/state", token=token)
+        check("Alter Stand wiederhergestellt", "wieder verschwinden" not in episodes)
+        context = subprocess.run(
+            [exe, "--mode", "context", "--db-path", str(db_path)], env=env, capture_output=True, timeout=TIMEOUT_S, check=False
+        )
+        check("Wissen für den Sitzungsbeginn", "9443" in context.stdout.decode("utf-8"), context)
+        vault = json.loads(_request(f"{url}/api/vault", {"action": "connect", "path": str(vault_dir)}, token))
+        files = list((vault_dir / "00_Synapse_Memory" / "notes").glob("*.md"))
+        check("Notiz liegt lesbar im Obsidian-Vault", len(files) == 1 and vault["error"] is None, vault)
         _request(f"{url}/api/shutdown", {}, token)
         proc.wait(timeout=30)
         check("Vermerk der Oberfläche entfernt", not instance_file.exists())
@@ -131,9 +150,9 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
 class McpProcess:
     """Startet die EXE als MCP-Server, wie Claude und Hermes es tun."""
 
-    def __init__(self, exe: str, env: dict[str, str], db_path: Path) -> None:
+    def __init__(self, command: list[str], env: dict[str, str]) -> None:
         self.proc = subprocess.Popen(
-            [exe, "--mode", "mcp", "--db-path", str(db_path)],
+            command,
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -178,8 +197,43 @@ class McpProcess:
         return json.dumps(self.call("tools/call", {"name": "recall", "arguments": arguments}))
 
 
+def _mcp_command(exe: str, db_path: Path) -> list[str]:
+    return [exe, "--mode", "mcp", "--db-path", str(db_path)]
+
+
+def test_integration(exe: str, env: dict[str, str], db_path: Path) -> None:
+    """Verbindet ein nachgestelltes Hermes und startet danach genau den eingetragenen Befehl."""
+    folder = db_path.parent / "hermes"
+    folder.mkdir()
+    config = folder / "config.yaml"
+    original = "# eigene Einstellungen\nmodel: gemma\n"
+    config.write_text(original, encoding="utf-8")
+    env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "HERMES_HOME": str(folder)}
+    proc = subprocess.Popen([exe, "--desktop", "--db-path", str(db_path)], env=env)
+    try:
+        url, token = _sign_in(Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json")
+        api = f"{url}/api/integrations"
+        changed = json.loads(_request(api, {"id": "hermes", "action": "connect"}, token))
+        check("Hermes verbunden", changed["state"] == "connected", changed)
+        check("Übrige Einstellungen erhalten", config.read_text(encoding="utf-8").startswith(original))
+        check("Sicherung angelegt", Path(changed["backup"]).read_text(encoding="utf-8") == original)
+        template = json.loads(_request(api, {"id": "json", "action": "template"}, token))
+        entry = json.loads(template["text"])["mcpServers"]["synapse-cls"]
+        kept = {"PATH": os.environ["PATH"]}
+        with McpProcess([entry["command"], *entry["args"]], kept | entry["env"]) as mcp:
+            answer = mcp.call("tools/call", {"name": "remember", "arguments": {"text": "Der Drucker steht im Keller."}})
+            check("Eingetragener Befehl startet und darf merken", not answer["result"].get("isError"), answer)
+        _request(api, {"id": "hermes", "action": "disconnect"}, token)
+        check("Hermes getrennt", "synapse" not in config.read_text(encoding="utf-8"))
+        _request(f"{url}/api/shutdown", {}, token)
+        proc.wait(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def test_mcp(exe: str, env: dict[str, str], db_path: Path) -> None:
-    with McpProcess(exe, env, db_path) as mcp:
+    with McpProcess(_mcp_command(exe, db_path), env) as mcp:
         tools = {t["name"] for t in mcp.call("tools/list")["result"]["tools"]}
         check("MCP Werkzeuge", {"remember", "recall"} <= tools, tools)
         result = mcp.recall()
@@ -229,7 +283,7 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
         "NO_PROXY": "127.0.0.1",
     }
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
-    with McpProcess(str(program), env, db_path) as mcp:
+    with McpProcess(_mcp_command(str(program), db_path), env) as mcp:
         proc = subprocess.Popen([program, "--desktop", "--db-path", str(db_path)], env=env)
         try:
             url, token = _sign_in(instance_file)
@@ -244,6 +298,8 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
                     raise SystemExit(f"FEHLER Update dauert zu lange: {status}")
                 time.sleep(0.5)
             check("Update eingesetzt", status["state"] == "ready", status)
+            saved = json.loads(_request(f"{url}/api/backups", token=token))["backups"]
+            check("Notizen vor dem Update gesichert", "update" in {b["kind"] for b in saved}, saved)
             check("EXE am selben Ort ausgetauscht", program.stat().st_ino != identity)
             result = mcp.recall()
             check("Laufender MCP-Prozess arbeitet nach dem Austausch weiter", "9443" in result, result)
@@ -272,6 +328,7 @@ def main() -> None:
             test_api(exe, env, Path(tmp) / "smoke.db")
             test_desktop(exe, env, Path(tmp) / "smoke.db")
             test_mcp(exe, env, Path(tmp) / "smoke.db")
+            test_integration(exe, env, Path(tmp) / "smoke.db")
             test_update(exe, env, Path(tmp) / "smoke.db")
         finally:
             os.chdir(Path(exe).parent)

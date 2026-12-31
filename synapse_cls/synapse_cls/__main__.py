@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import traceback
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from synapse_cls.api_server import resolve_api_token, run_api_server
+from synapse_cls.backups import Backups, DailyBackup
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
@@ -25,7 +27,9 @@ from synapse_cls.ops import (
     resolve_runtime_paths,
     run_schema_migrations,
 )
+from synapse_cls.session_context import session_context
 from synapse_cls.updates import AFTER_UPDATE_FLAG, restart
+from synapse_cls.vault import BackgroundVaultSync, VaultSync
 from synapse_cls.version import __version__
 
 
@@ -101,11 +105,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--mode",
-        choices=["api", "mcp", "selftest", "install-model"],
+        choices=["api", "mcp", "selftest", "install-model", "context"],
         default="api",
         help=(
-            "Startmodus: 'api' (FastAPI/Uvicorn), 'mcp' (FastMCP stdio), 'selftest' oder "
-            "'install-model' (lädt einmalig rund 210 MB für die Suche nach Bedeutung)."
+            "Startmodus: 'api' (FastAPI/Uvicorn), 'mcp' (FastMCP stdio), 'selftest', "
+            "'install-model' (lädt einmalig rund 210 MB für die Suche nach Bedeutung) oder "
+            "'context' (gibt Wissen für den Beginn einer Sitzung aus)."
         ),
     )
     parser.add_argument(
@@ -184,6 +189,14 @@ def _run(argv: Sequence[str]) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report.get("status") == "ok" else 1
 
+    if args.mode == "context":
+        try:
+            # Windows schriebe sonst in der Codepage der Konsole.
+            sys.stdout.buffer.write(session_context(Path(args.db_path)).encode())
+        except (OSError, sqlite3.Error) as exc:
+            print(f"Kein Wissen aus SYNAPSE: {exc}", file=sys.stderr)
+        return 0
+
     paths = resolve_runtime_paths(
         db_path=args.db_path,
         vault_dir=args.vault_dir.strip() or None,
@@ -230,7 +243,9 @@ def _run(argv: Sequence[str]) -> int:
 
         try:
             mcp_server = create_mcp_server(engine, vault_dir=vault_target)
-            mcp_server.run()
+            vault = VaultSync(engine, paths.config_dir)
+            with DailyBackup(Backups(engine, paths.backup_dir)), BackgroundVaultSync(vault):
+                mcp_server.run()
         finally:
             engine.close()
         return 0
@@ -241,6 +256,7 @@ def _run(argv: Sequence[str]) -> int:
         port=args.port,
         api_token=api_token,
         config_dir=paths.config_dir,
+        backup_dir=paths.backup_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
         open_browser=open_browser,

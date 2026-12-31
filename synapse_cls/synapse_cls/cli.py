@@ -30,10 +30,10 @@ from synapse_cls.eval.runner import format_eval_report_markdown, run_eval_suite
 from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
-    OBSIDIAN_MEMORY_DIRNAME,
     create_online_backup,
     dry_run_schema_migration,
     ensure_runtime_directories,
+    find_memory_dir,
     load_user_env,
     resolve_runtime_paths,
     run_schema_migrations,
@@ -136,6 +136,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         port=args.port,
         api_token=api_token,
         config_dir=paths.config_dir,
+        backup_dir=paths.backup_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
     )
@@ -322,7 +323,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         if paths.backup_dir.is_dir()
         else []
     )
-    memory_dir = paths.vault_dir / OBSIDIAN_MEMORY_DIRNAME
+    memory_dir = find_memory_dir(paths.vault_dir)
 
     mcp_agent_id_pinned = bool(os.environ.get("SYNAPSE_MCP_AGENT_ID", "").strip())
     warnings: list[str] = []

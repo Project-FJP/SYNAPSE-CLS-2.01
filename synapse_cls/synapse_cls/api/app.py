@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.routing import Match, Mount
 
+from synapse_cls.backups import BackupError, Backups
 from synapse_cls.bridges import (
     BridgeDirection,
     BridgeStateSummary,
@@ -50,6 +51,8 @@ from synapse_cls.core.temporal_models import (
 )
 from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
+from synapse_cls.hermes_memory import HermesMemory
+from synapse_cls.integrations import IntegrationError, Integrations
 from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import (
     ActionOutcomeResult,
@@ -82,6 +85,7 @@ from synapse_cls.ops import (
     sync_obsidian_vault,
 )
 from synapse_cls.updates import Updater
+from synapse_cls.vault import VaultError, VaultSync
 from synapse_cls.version import __version__
 
 _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
@@ -346,6 +350,25 @@ class MeaningRequest(BaseModel):
     enabled: bool
 
 
+class IntegrationRequest(BaseModel):
+    id: str = Field(max_length=40)
+    action: Literal["connect", "disconnect", "template"]
+
+
+class ClaudeContextRequest(BaseModel):
+    enabled: bool
+
+
+class BackupRequest(BaseModel):
+    action: Literal["create", "restore"]
+    name: str = Field(default="", max_length=80)
+
+
+class VaultRequest(BaseModel):
+    action: Literal["connect", "sync", "disconnect"]
+    path: str = Field(default="", max_length=1024)
+
+
 class UpdateRequest(BaseModel):
     action: Literal["check", "install", "restart"]
 
@@ -403,6 +426,8 @@ def create_app(
     shutdown_callback: Callable[[], None] | None = None,
     launch_codes: LaunchCodes | None = None,
     updater: Updater | None = None,
+    backups: Backups | None = None,
+    vault: VaultSync | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -436,6 +461,9 @@ def create_app(
     app.state.synapse_engine = engine
     meaning_setup = MeaningSetup(engine)
     app.state.meaning_setup = meaning_setup
+    integrations = Integrations(engine)
+    active_backups = backups or Backups(engine)
+    hermes_memory = HermesMemory(engine, integrations.hermes_memory_folder())
     active_updater = updater or Updater(None)
 
     def _is_public_ui_file(request: Request) -> bool:
@@ -562,6 +590,94 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return meaning_setup.status()
+
+    @app.get("/api/integrations")
+    def api_integrations(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        return integrations.overview()
+
+    @app.post("/api/integrations")
+    def api_change_integration(
+        req: IntegrationRequest, request: Request, synced_engine: SyncedEngine
+    ) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        step = {
+            "connect": integrations.connect,
+            "disconnect": integrations.disconnect,
+            "template": integrations.template,
+        }[req.action]
+        try:
+            return step(req.id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Unbekannte Integration.") from exc
+        except (IntegrationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/claude-context")
+    def api_claude_context(req: ClaudeContextRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        try:
+            return integrations.set_claude_context(req.enabled)
+        except (IntegrationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/hermes-memory")
+    def api_hermes_memory(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Erinnerungen von Hermes sind")
+        return hermes_memory.status()
+
+    @app.post("/api/hermes-memory")
+    def api_import_hermes_memory(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
+        _require_loopback_client(request, "Erinnerungen von Hermes sind")
+        try:
+            active_backups.create()
+        except BackupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return hermes_memory.import_new()
+
+    @app.get("/api/backups")
+    def api_backups() -> dict[str, Any]:
+        return active_backups.status()
+
+    @app.post("/api/backups")
+    def api_run_backup(req: BackupRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Sicherungen sind")
+        try:
+            if req.action == "create":
+                active_backups.create()
+            else:
+                active_backups.restore(req.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Diese Sicherung gibt es nicht mehr.") from exc
+        except BackupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_backups.status()
+
+    def _require_vault() -> VaultSync:
+        if vault is None:
+            raise HTTPException(status_code=404, detail="Der Obsidian-Abgleich ist hier nicht eingerichtet.")
+        return vault
+
+    @app.get("/api/vault")
+    def api_vault(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Vaults sind")
+        return _require_vault().status()
+
+    @app.post("/api/vault")
+    def api_change_vault(req: VaultRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Vaults sind")
+        active_vault = _require_vault()
+        try:
+            if req.action == "disconnect":
+                active_vault.disconnect()
+            else:
+                if req.action == "connect":
+                    # Danach können Dateien aus dem Vault Notizen ändern.
+                    active_vault.connect(req.path, before=active_backups.create)
+                active_vault.run(settle_s=0)
+        except (VaultError, BackupError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_vault.status()
 
     @app.get("/api/update")
     def api_update() -> dict[str, Any]:

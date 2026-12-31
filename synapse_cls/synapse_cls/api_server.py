@@ -5,10 +5,12 @@ import sys
 import threading
 from pathlib import Path
 
+from synapse_cls.backups import Backups, DailyBackup
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
+from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
 
 def resolve_api_token(
@@ -48,6 +50,7 @@ def run_api_server(
     port: int,
     api_token: str | None,
     config_dir: Path,
+    backup_dir: Path,
     vault_dir: Path | None,
     static_dir: Path | None,
     open_browser: bool = False,
@@ -78,6 +81,8 @@ def run_api_server(
     if executable is not None:
         remove_leftovers(executable)
 
+    backups = Backups(engine, backup_dir)
+    vault = VaultSync(engine, config_dir)
     try:
         app = create_app(
             engine,
@@ -88,7 +93,11 @@ def run_api_server(
             static_dir=static_dir,
             shutdown_callback=request_shutdown,
             launch_codes=codes,
-            updater=Updater(executable, on_restart=request_restart),
+            updater=Updater(
+                executable, on_restart=request_restart, before_swap=lambda: backups.create("update")
+            ),
+            backups=backups,
+            vault=vault,
         )
         hint = launch_hint(
             host,
@@ -104,7 +113,8 @@ def run_api_server(
         if codes is not None:
             url = f"http://{f'[{host}]' if ':' in host else host}:{port}"
             announce_when_ready(server, config_dir, url, codes, open_browser=open_browser)
-        server.run()
+        with DailyBackup(backups), BackgroundVaultSync(vault):
+            server.run()
     finally:
         if codes is not None:
             remove_instance(config_dir, codes)

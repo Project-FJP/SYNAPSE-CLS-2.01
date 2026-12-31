@@ -262,3 +262,19 @@ def test_running_program_survives_the_replacement_of_its_file(tmp_path: Path) ->
     assert run("keep").stdout.strip() == "42"
     # Gegenprobe: Ohne die Trennung scheitert das Nachladen wirklich.
     assert run("without").returncode != 0
+
+
+def test_notes_are_saved_before_the_swap_and_a_failed_backup_stops_it(server: ReleaseServer, exe: Path) -> None:
+    seen: list[bytes] = []
+
+    def save() -> None:
+        seen.append(exe.read_bytes())
+        raise RuntimeError("Datenträger voll")
+
+    updater = Updater(exe, on_restart=lambda: None, before_swap=save)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(updates, "_probe", lambda *_args: None)
+        status = _install(updater)
+    assert seen == [b"alte Version"]
+    assert status["state"] == "error" and "Datenträger voll" in status["error"]
+    assert exe.read_bytes() == b"alte Version"

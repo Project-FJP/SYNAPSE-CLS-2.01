@@ -15,9 +15,9 @@ from synapse_cls.core.errors import DuplicateEpisodeError, SecretDetectedError
 from synapse_cls.core.extensions import build_agent_briefing, export_knowledge_markdown
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.ops import (
-    OBSIDIAN_MEMORY_DIRNAME,
     _atomic_write_text,
     _safe_filename,
+    find_memory_dir,
     validate_vault_path,
 )
 
@@ -220,7 +220,7 @@ def sync_obsidian_delta(
             raise ValueError("VAULT_PATH_DENIED: Ungültiger oder leerer Vault-Pfad.")
         resolved_root = Path(raw_root).expanduser().resolve(strict=False)
 
-    memory_dir = (resolved_root / OBSIDIAN_MEMORY_DIRNAME).resolve()
+    memory_dir = find_memory_dir(resolved_root).resolve()
     if not memory_dir.is_relative_to(resolved_root):
         raise ValueError("VAULT_PATH_DENIED: Ungültiges Vault-Zielverzeichnis.")
 

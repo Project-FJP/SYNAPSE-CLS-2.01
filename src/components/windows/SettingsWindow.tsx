@@ -11,6 +11,8 @@ import {
   validateObservatorySettings,
 } from '../../core/settingsValidator';
 import type { HostAdapterMode, ObservatorySettings } from '../../core/types';
+import { BackupPanel } from '../BackupPanel';
+import { VaultPanel } from '../VaultPanel';
 import { MeaningSearchPanel } from '../MeaningSearchPanel';
 import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
@@ -113,6 +115,9 @@ export function SettingsWindow({
 
       <MeaningSearchPanel apiBase={panelApiBase} />
 
+      <VaultPanel apiBase={panelApiBase} />
+      <BackupPanel apiBase={panelApiBase} />
+
       <UpdatePanel apiBase={panelApiBase} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -130,29 +135,6 @@ export function SettingsWindow({
             <option value="standalone">Standalone Desktop</option>
             <option value="hermes">Hermes Desktop (Multi-Window)</option>
             <option value="claude">Claude Desktop / Claude Code (MCP)</option>
-          </select>
-        </div>
-
-        {/* Claude Config OS */}
-        <div className="flex flex-col gap-1">
-          <label htmlFor="setting-claude-os" className="text-[12px] font-medium text-on-surface">
-            Ziel-OS für Claude-Konfiguration
-          </label>
-          <select
-            id="setting-claude-os"
-            value={draft.claudeConfigTarget}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                claudeConfigTarget: e.target.value as ObservatorySettings['claudeConfigTarget'],
-              })
-            }
-            className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 text-[12px] text-on-surface"
-          >
-            <option value="auto">Automatisch erkennen</option>
-            <option value="windows">Windows 10/11</option>
-            <option value="macos">macOS</option>
-            <option value="linux">Linux (Beta)</option>
           </select>
         </div>
 

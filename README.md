@@ -2,13 +2,54 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.5.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.9.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.9.0`
+
+**Shared memory from the first message.**
+
+- *Integrationen → Erinnerungen aus Hermes* copies the sections of Hermes' `MEMORY.md` and `USER.md` into SYNAPSE as notes, after a backup. The files stay unchanged, chat logs are not read. Click again later to add new sections; a section you changed in Hermes is added beside the older note.
+- *Integrationen → Wissen am Sitzungsbeginn* adds a SessionStart hook to `~/.claude/settings.json`. Claude Code then starts every session with up to about 6,000 characters: facts about you first, then the newest notes. Notes from unverified sources stay out. The excerpt is sent to Anthropic, so this is off until you switch it on.
+- Every connected program now gets a short instruction from SYNAPSE when to recall and when to remember. Whether it is used depends on the program.
+
+## What's New in `v6.8.0`
+
+**Your knowledge in Obsidian.** Choose a vault under *Einstellungen → Wissen in Obsidian* and SYNAPSE keeps every note there as a readable Markdown file, with links between shared terms.
+
+- Changes flow both ways. Text you edit in the `notes` folder replaces the note, a new file there becomes a new note. SYNAPSE waits until a file has been left alone for 20 seconds.
+- Your own properties, file names and subfolders stay as they are. The facts below the marker line are generated and get overwritten.
+- If you and an agent changed the same note, SYNAPSE keeps its version and puts yours into the `conflicts` folder.
+- Deleting a file does not delete the note, the file comes back. Files outside `notes` and `conflicts` are never touched by this sync.
+- An existing `00_Synapse_Memory` folder one level below the vault is used instead of creating a second one.
+- The database is backed up before a vault is connected. Passwords and keys found in a file are not imported.
+- Files are not encrypted. If you sync the vault with a cloud service, your notes go there too.
+
+## What's New in `v6.7.0`
+
+**Backups you can restore with a click.** SYNAPSE now copies the database once a day while it runs (also when only Claude or Hermes started it), before every update, before every restore, and whenever you click *Jetzt sichern* under *Einstellungen → Sicherung*.
+
+- The last 14 daily backups and 5 of each other kind are kept. Every backup passes SQLite's integrity check before an older one is removed.
+- Restoring works while other programs use SYNAPSE; they see the restored notes with their next request. The present state is backed up first.
+- Permissions of agents stay as they are today, they are not taken back to the old state.
+- *Integrationen* now also finds the packaged Claude app on Windows, which keeps its settings under `%LOCALAPPDATA%\Claude-Data`.
+- Backups are stored on the same disk and are not encrypted. They do not protect against a broken disk. Notes you delete stay in older backups until those are rotated out.
+
+## What's New in `v6.6.0`
+
+**One menu for all integrations.** The new window *Integrationen* (`Alt+6`) finds Google Antigravity, Hermes Agent, Claude Desktop, Cursor, VS Code, Gemini CLI and LM Studio on your computer and registers SYNAPSE there as an MCP server with one click. The same place switches an entry that still starts another SYNAPSE installation, and removes it again.
+
+- Your other entries, settings and YAML comments stay as they are. Before each change the file is copied to `<file>.vor-synapse-<time>` beside it.
+- A file SYNAPSE cannot read without loss, for example JSON with comments, is never touched. Use a template instead.
+- Templates to copy exist for Claude Code, OpenAI Codex and any other MCP-capable program (JSON entry or plain command).
+- Every program gets its own agent identity. It may store and search notes, but not overwrite or delete them. Existing permissions are not changed.
+
+The old setup generator with sample paths is gone.
 
 ## What's New in `v6.5.0`
 
@@ -211,7 +252,7 @@ python -m synapse_cls --mode api --static-dir ./dist
 python -m synapse_cls --mode mcp --db-path ~/.local/share/synapse-cls/synapse.db
 ```
 
-To connect **Claude Desktop**, open **Hilfe & Diagnose → Setup-Generator** in the Observatory UI or add this entry to `claude_desktop_config.json`:
+To connect **Claude Desktop**, click **Integrationen → Claude Desktop → Verbinden** in the Observatory UI, or add this entry to `claude_desktop_config.json`:
 
 ```json
 {
@@ -299,6 +340,9 @@ npm run package:python
 | `GET` / `POST` | `/preset` | Inspects or switches memory behavior presets (`synapse_cls`, `mem0_add_update`, `graphiti_bitemporal`, `letta_sleep`) |
 | `GET` / `POST` | `/api/hypotheses` / `/api/hypotheses/{id}/review` | Lists or approves/rejects sleep-distilled semantic hypotheses |
 | `GET` | `/api/briefing`, `/api/export/markdown`, `/api/formatted-export` | Exports agent briefings, Markdown knowledge dumps, or TOON/YAML/JSON/Markdown payloads |
+| `GET`/`POST` | `/api/hermes-memory` | Status and import of Hermes' memory files (local requests only) |
+| `POST` | `/api/claude-context` | Switches the SessionStart hook of Claude Code on or off (local requests only) |
+| `GET`/`POST` | `/api/vault` | Status, connect, sync and disconnect of the Obsidian vault that holds every note (local requests only) |
 | `POST` | `/api/obsidian/sync` | Atomically syncs briefings, overview & concept notes (optional 2-way delta import) to `<SYNAPSE_VAULT_DIR>/00_Synapse_Memory/` |
 | `POST` / `GET` | `/api/bridges/agent-md/sync` / `/api/bridges/status` | Bidirectional delta sync for `CLAUDE.md`/`MEMORY.md`/`AGENTS.md` and persisted bridge manifest status |
 | `GET` / `PUT` | `/api/scopes/acls` & `GET /api/partitions/stats` | Inspects/upserts multi-tenant `ScopeACL` rules and RAM Partition-LRU telemetry |
