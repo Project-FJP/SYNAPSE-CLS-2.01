@@ -310,6 +310,7 @@ When binding outside loopback (e.g. `--host 0.0.0.0` or `docker-compose.yml`), `
 * Local Bridges, Briefing, Presets, Ops & Telemetry: `sync_agent_markdown`, `list_bridge_status`, `sync_obsidian_vault`, `get_agent_briefing`, `export_knowledge_markdown`, `set_memory_preset`, `trigger_sleep_consolidation`, `get_quantum_status`, `set_quantum_config`
 * Resources: `synapse://context/briefing` (`text/markdown`), `synapse://context/health` (`application/json`), `ui://synapse-cls/inspector.html` (`text/html;profile=mcp-app`)
 * Antigravity Installer: `node plugins/synapse-cls/scripts/install_plugin.mjs` (see `plugins/synapse-cls/README.md`)
+* Claude Code: `claude --plugin-dir plugins/synapse-cls` loads the same skills and MCP server
 
 ---
 

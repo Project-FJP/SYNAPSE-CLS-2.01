@@ -39,6 +39,29 @@ Copy `plugins/synapse-cls/mcp_config.template.json` to `mcp_config.json`, replac
 }
 ```
 
+## Use in Claude Code
+
+Claude Code reads `.claude-plugin/plugin.json` and `.mcp.json`. The Antigravity files (`plugin.json`, `mcp_config.json`) stay separate. Node.js is required here, because `.mcp.json` starts the server through `launch_mcp.mjs`.
+
+Load the plugin for one session (all platforms, run from the repo root):
+
+```bash
+claude --plugin-dir plugins/synapse-cls
+```
+
+Or link it once so that every session loads it (macOS/Linux):
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s "$PWD/plugins/synapse-cls" ~/.claude/skills/synapse-cls
+```
+
+Check the result with `/mcp`: `synapse-cls-memory` should be connected.
+
+- `.mcp.json` only pins `SYNAPSE_MCP_AGENT_ID="claude"`. Put your own paths into `~/.config/synapse-cls/.env`.
+- If you copy the plugin instead of linking it, set `SYNAPSE_REPO_ROOT` in that `.env` file. Otherwise the launcher cannot find the checkout.
+- Claude Code does not load `rules/AGENTS.md` from a plugin. Copy the rules into your `CLAUDE.md` if they should always apply.
+
 ## Configuration
 
 The launcher loads `~/.config/synapse-cls/.env` without overriding explicit environment variables, expands leading `~` for `SYNAPSE_*` path variables, checks `SYNAPSE_REPO_ROOT`, and verifies `import synapse_cls, mcp` before starting `python -m synapse_cls --mode mcp`.
@@ -50,7 +73,7 @@ The launcher loads `~/.config/synapse-cls/.env` without overriding explicit envi
 
 ## Included Rules, Skills & Resources
 
-- **Rules**: `rules/AGENTS.md` (plain Markdown, no frontmatter — always active when plugin is enabled).
+- **Rules**: `rules/AGENTS.md` (plain Markdown, no frontmatter — always active in Antigravity when plugin is enabled).
 - **Skills**:
   - `synapse-memory` — Complete practical guide (session start briefing, episode tagging, multi-hop reasoning, trust governance, safe unlearning).
   - `synapse-memory-workflow` — Concise recall-first workflow + `references/predicates-and-trust.md`.

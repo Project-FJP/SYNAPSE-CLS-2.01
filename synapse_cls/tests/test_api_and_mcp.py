@@ -493,6 +493,27 @@ def test_plugin_bundle_manifests_are_valid() -> None:
     assert (plugin_dir / "scripts" / "install_plugin.mjs").is_file()
 
 
+def test_plugin_bundle_loads_mcp_server_in_claude_code() -> None:
+    import json
+
+    repo_root = Path(__file__).resolve().parents[2]
+    plugin_dir = repo_root / "plugins" / "synapse-cls"
+    antigravity = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    for field in ("name", "version", "description", "repository"):
+        assert manifest[field] == antigravity[field]
+    # Claude Code expects an object here, Antigravity a plain string.
+    assert manifest["author"] == {"name": antigravity["author"]}
+
+    server = json.loads((plugin_dir / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["synapse-cls-memory"]
+    assert server["command"] == "node"
+    prefix = "${CLAUDE_PLUGIN_ROOT}/"
+    assert server["args"][0].startswith(prefix)
+    assert (plugin_dir / server["args"][0].removeprefix(prefix)).is_file()
+    # Empty placeholders could hide SYNAPSE_* variables exported in the user's shell.
+    assert server["env"] == {"SYNAPSE_MCP_AGENT_ID": "claude"}
+
+
 def test_fastapi_eval_endpoints_and_persistence(tmp_path: Path) -> None:
     pytest.importorskip("fastapi")
     pytest.importorskip("httpx")
