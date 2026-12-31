@@ -120,6 +120,16 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("Desktop-Start meldet an", meaning["state"] == "missing", meaning)
         second = subprocess.run(command, env=env, timeout=TIMEOUT_S, check=False)
         check("Zweiter Start öffnet die laufende Oberfläche", second.returncode == 0)
+        backups = f"{url}/api/backups"
+        created = json.loads(_request(backups, {"action": "create"}, token))["backups"][0]
+        check("Sicherung enthält die Notiz", created["notes"] == 1, created)
+        _request(f"{url}/remember", {"agent_id": "hermes", "text": "Diese Notiz soll wieder verschwinden."}, token)
+        restored = json.loads(_request(backups, {"action": "restore", "name": created["name"]}, token))
+        kinds = {b["kind"]: b["notes"] for b in restored["backups"]}
+        check("Jetziger Stand vor dem Wiederherstellen gesichert", kinds.get("restore") == 2, restored)
+        check("Tägliche Sicherung angelegt", "daily" in kinds, restored)
+        episodes = _request(f"{url}/api/state", token=token)
+        check("Alter Stand wiederhergestellt", "wieder verschwinden" not in episodes)
         _request(f"{url}/api/shutdown", {}, token)
         proc.wait(timeout=30)
         check("Vermerk der Oberfläche entfernt", not instance_file.exists())
@@ -279,6 +289,8 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
                     raise SystemExit(f"FEHLER Update dauert zu lange: {status}")
                 time.sleep(0.5)
             check("Update eingesetzt", status["state"] == "ready", status)
+            saved = json.loads(_request(f"{url}/api/backups", token=token))["backups"]
+            check("Notizen vor dem Update gesichert", "update" in {b["kind"] for b in saved}, saved)
             check("EXE am selben Ort ausgetauscht", program.stat().st_ino != identity)
             result = mcp.recall()
             check("Laufender MCP-Prozess arbeitet nach dem Austausch weiter", "9443" in result, result)

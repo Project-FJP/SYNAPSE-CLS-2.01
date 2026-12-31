@@ -2,13 +2,23 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.6.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.7.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.7.0`
+
+**Backups you can restore with a click.** SYNAPSE now copies the database once a day while it runs (also when only Claude or Hermes started it), before every update, before every restore, and whenever you click *Jetzt sichern* under *Einstellungen → Sicherung*.
+
+- The last 14 daily backups and 5 of each other kind are kept. Every backup passes SQLite's integrity check before an older one is removed.
+- Restoring works while other programs use SYNAPSE; they see the restored notes with their next request. The present state is backed up first.
+- Permissions of agents stay as they are today, they are not taken back to the old state.
+- *Integrationen* now also finds the packaged Claude app on Windows, which keeps its settings under `%LOCALAPPDATA%\Claude-Data`.
+- Backups are stored on the same disk and are not encrypted. They do not protect against a broken disk. Notes you delete stay in older backups until those are rotated out.
 
 ## What's New in `v6.6.0`
 

@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.routing import Match, Mount
 
+from synapse_cls.backups import BackupError, Backups
 from synapse_cls.bridges import (
     BridgeDirection,
     BridgeStateSummary,
@@ -352,6 +353,11 @@ class IntegrationRequest(BaseModel):
     action: Literal["connect", "disconnect", "template"]
 
 
+class BackupRequest(BaseModel):
+    action: Literal["create", "restore"]
+    name: str = Field(default="", max_length=80)
+
+
 class UpdateRequest(BaseModel):
     action: Literal["check", "install", "restart"]
 
@@ -409,6 +415,7 @@ def create_app(
     shutdown_callback: Callable[[], None] | None = None,
     launch_codes: LaunchCodes | None = None,
     updater: Updater | None = None,
+    backups: Backups | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -443,6 +450,7 @@ def create_app(
     meaning_setup = MeaningSetup(engine)
     app.state.meaning_setup = meaning_setup
     integrations = Integrations(engine)
+    active_backups = backups or Backups(engine)
     active_updater = updater or Updater(None)
 
     def _is_public_ui_file(request: Request) -> bool:
@@ -591,6 +599,24 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unbekannte Integration.") from exc
         except (IntegrationError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/backups")
+    def api_backups() -> dict[str, Any]:
+        return active_backups.status()
+
+    @app.post("/api/backups")
+    def api_run_backup(req: BackupRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Sicherungen sind")
+        try:
+            if req.action == "create":
+                active_backups.create()
+            else:
+                active_backups.restore(req.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Diese Sicherung gibt es nicht mehr.") from exc
+        except BackupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_backups.status()
 
     @app.get("/api/update")
     def api_update() -> dict[str, Any]:

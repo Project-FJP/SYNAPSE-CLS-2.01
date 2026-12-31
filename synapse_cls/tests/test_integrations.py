@@ -264,6 +264,14 @@ def test_windows_locations(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     store = tmp_path / "Local" / "Packages" / "Claude_pzs8sxrjxfjjc" / "LocalCache" / "Roaming" / "Claude"
     store.mkdir(parents=True)
     assert locate["claude-desktop"](places)[0] == store / "claude_desktop_config.json"
+    data = tmp_path / "Local" / "Claude-Data" / "anthropicpbc.claude_abc"
+    data.mkdir(parents=True)
+    assert locate["claude-desktop"](places)[0] == data / "claude_desktop_config.json"
+    old = _write(tmp_path / "Roaming" / "Claude" / "claude_desktop_config.json", "{}")
+    os.utime(old, (1, 1))
+    assert locate["claude-desktop"](places)[0] == old
+    current = _write(data / "claude_desktop_config.json", "{}")
+    assert locate["claude-desktop"](places)[0] == current
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "eigen"))
     assert locate["hermes"](places)[0] == tmp_path / "eigen" / "config.yaml"
 
