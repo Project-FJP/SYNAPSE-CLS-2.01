@@ -132,6 +132,10 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("Tägliche Sicherung angelegt", "daily" in kinds, restored)
         episodes = _request(f"{url}/api/state", token=token)
         check("Alter Stand wiederhergestellt", "wieder verschwinden" not in episodes)
+        context = subprocess.run(
+            [exe, "--mode", "context", "--db-path", str(db_path)], env=env, capture_output=True, timeout=TIMEOUT_S, check=False
+        )
+        check("Wissen für den Sitzungsbeginn", "9443" in context.stdout.decode("utf-8"), context)
         vault = json.loads(_request(f"{url}/api/vault", {"action": "connect", "path": str(vault_dir)}, token))
         files = list((vault_dir / "00_Synapse_Memory" / "notes").glob("*.md"))
         check("Notiz liegt lesbar im Obsidian-Vault", len(files) == 1 and vault["error"] is None, vault)

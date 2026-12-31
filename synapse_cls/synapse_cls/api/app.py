@@ -51,6 +51,7 @@ from synapse_cls.core.temporal_models import (
 )
 from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
+from synapse_cls.hermes_memory import HermesMemory
 from synapse_cls.integrations import IntegrationError, Integrations
 from synapse_cls.meaning_setup import MeaningSetup
 from synapse_cls.models import (
@@ -354,6 +355,10 @@ class IntegrationRequest(BaseModel):
     action: Literal["connect", "disconnect", "template"]
 
 
+class ClaudeContextRequest(BaseModel):
+    enabled: bool
+
+
 class BackupRequest(BaseModel):
     action: Literal["create", "restore"]
     name: str = Field(default="", max_length=80)
@@ -458,6 +463,7 @@ def create_app(
     app.state.meaning_setup = meaning_setup
     integrations = Integrations(engine)
     active_backups = backups or Backups(engine)
+    hermes_memory = HermesMemory(engine, integrations.hermes_memory_folder())
     active_updater = updater or Updater(None)
 
     def _is_public_ui_file(request: Request) -> bool:
@@ -606,6 +612,28 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unbekannte Integration.") from exc
         except (IntegrationError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/claude-context")
+    def api_claude_context(req: ClaudeContextRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        try:
+            return integrations.set_claude_context(req.enabled)
+        except (IntegrationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/hermes-memory")
+    def api_hermes_memory(request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Erinnerungen von Hermes sind")
+        return hermes_memory.status()
+
+    @app.post("/api/hermes-memory")
+    def api_import_hermes_memory(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
+        _require_loopback_client(request, "Erinnerungen von Hermes sind")
+        try:
+            active_backups.create()
+        except BackupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return hermes_memory.import_new()
 
     @app.get("/api/backups")
     def api_backups() -> dict[str, Any]:

@@ -2,15 +2,20 @@ import { useCallback, useEffect, useState } from 'react';
 import { getBackendJson, postBackendJson } from '../../engine/apiClient';
 import {
   describeChange,
+  describeContext,
+  describeHermesMemory,
   describeProgram,
   type ChangedProgram,
+  type ClaudeContext,
   type FilledTemplate,
+  type HermesMemoryStatus,
   type IntegrationAction,
   type IntegrationOverview,
   type IntegrationProgram,
 } from '../../engine/integrations';
 
 const PATH = '/api/integrations';
+const HERMES_PATH = '/api/hermes-memory';
 const COPIED = 'Vorlage kopiert.';
 const BUTTON =
   'px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer';
@@ -23,6 +28,7 @@ interface IntegrationsWindowProps {
 
 export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   const [overview, setOverview] = useState<IntegrationOverview | null>(null);
+  const [hermes, setHermes] = useState<HermesMemoryStatus | null>(null);
   const [template, setTemplate] = useState<FilledTemplate | null>(null);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,12 +46,16 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   }, []);
 
   const load = useCallback(async () => {
-    if (apiBase) setOverview(await getBackendJson<IntegrationOverview>(apiBase, PATH));
+    if (apiBase) {
+      setOverview(await getBackendJson<IntegrationOverview>(apiBase, PATH));
+      setHermes(await getBackendJson<HermesMemoryStatus>(apiBase, HERMES_PATH));
+    }
     return null;
   }, [apiBase]);
 
   useEffect(() => {
     setOverview(null);
+    setHermes(null);
     setTemplate(null);
     void run(load);
   }, [load, run]);
@@ -62,6 +72,22 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
       );
       return describeChange(changed, action);
     });
+
+  const switchContext = (enabled: boolean) =>
+    run(async () => {
+      const claude_context = await postBackendJson<ClaudeContext>(apiBase, '/api/claude-context', { enabled });
+      setOverview((prev) => prev && { ...prev, claude_context });
+      return null;
+    });
+
+  const importHermes = () =>
+    run(async () => {
+      setHermes(await postBackendJson<HermesMemoryStatus>(apiBase, HERMES_PATH, {}));
+      return null;
+    });
+
+  const context = overview && describeContext(overview.claude_context);
+  const contextAction = context?.action;
 
   const showTemplate = (id: string) =>
     run(async () => {
@@ -137,6 +163,62 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
           })}
         </ul>
       </section>
+
+      {context && (
+        <section aria-labelledby="integration-context" className="flex flex-col gap-2">
+          <h3 id="integration-context" className="text-[13px] font-semibold text-on-surface">
+            Wissen am Sitzungsbeginn (Claude Code)
+          </h3>
+          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
+              <p className="text-[12px] text-on-surface break-words">{context.text}</p>
+              <p className="text-[11px] text-on-surface-variant">
+                Claude Code bekommt dann in jeder neuen Sitzung einen Auszug mit Angaben zu dir und den neuesten Notizen.
+                Dieser Auszug geht dabei an Anthropic.
+              </p>
+            </div>
+            {contextAction && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void switchContext(contextAction.enabled)}
+                className={BUTTON}
+              >
+                {contextAction.label}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {hermes && (hermes.found > 0 || hermes.problems.length > 0) && (
+        <section aria-labelledby="integration-hermes" className="flex flex-col gap-2">
+          <h3 id="integration-hermes" className="text-[13px] font-semibold text-on-surface">
+            Erinnerungen aus Hermes
+          </h3>
+          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
+              <p className="text-[12px] text-on-surface break-words">{describeHermesMemory(hermes)}</p>
+              <p className="text-[11px] text-on-surface-variant">
+                Danach kennen auch die anderen verbundenen Programme diese Angaben. Die Dateien von Hermes bleiben
+                unverändert, Chatverläufe werden nicht gelesen.
+              </p>
+              {hermes.problems.length > 0 && (
+                <ul className="text-[12px] text-on-surface list-disc pl-4 break-words">
+                  {hermes.problems.map((problem) => (
+                    <li key={problem}>{problem}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            {hermes.new > 0 && (
+              <button type="button" disabled={busy} onClick={() => void importHermes()} className={BUTTON}>
+                In SYNAPSE übernehmen
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       <section aria-labelledby="integration-templates" className="flex flex-col gap-2">
         <h3 id="integration-templates" className="text-[13px] font-semibold text-on-surface">

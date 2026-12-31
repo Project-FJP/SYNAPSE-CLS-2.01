@@ -362,3 +362,33 @@ def test_paths_come_from_the_open_database(engine: SynapseEngine) -> None:
     menu = Integrations(engine)
     assert menu._paths.db_path == engine.storage.db_path
     assert menu._paths.config_dir == resolve_runtime_paths().config_dir
+
+
+def test_claude_code_reads_knowledge_at_session_start(
+    menu: Integrations, places: Places, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert menu.overview()["claude_context"]["state"] == "missing"
+    own = {"matcher": "startup", "hooks": [{"type": "command", "command": "mein-skript"}]}
+    original = {"model": "opus", "hooks": {"SessionStart": [own], "Stop": []}}
+    path = _write(places.home / ".claude" / "settings.json", json.dumps(original))
+    assert menu.overview()["claude_context"]["state"] == "off"
+
+    assert menu.set_claude_context(True)["state"] == "on"
+    menu.set_claude_context(True)
+    groups = json.loads(path.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+    assert groups[0] == own and len(groups) == 2
+    (hook,) = groups[1]["hooks"]
+    assert hook["command"] == sys.executable and hook["args"][-4:-1] == ["--mode", "context", "--db-path"]
+
+    assert menu.set_claude_context(False)["state"] == "off"
+    assert json.loads(path.read_text(encoding="utf-8")) == original
+    assert json.loads(_backups(path)[0].read_text(encoding="utf-8")) == original
+
+
+def test_claude_code_settings_with_an_unexpected_shape_stay(menu: Integrations, places: Places) -> None:
+    path = _write(places.home / ".claude" / "settings.json", '{"hooks": {"SessionStart": "x"}}')
+    assert menu.overview()["claude_context"]["state"] == "unreadable"
+    with pytest.raises(IntegrationError, match="unerwarteten Aufbau"):
+        menu.set_claude_context(True)
+    assert path.read_text(encoding="utf-8") == '{"hooks": {"SessionStart": "x"}}'
