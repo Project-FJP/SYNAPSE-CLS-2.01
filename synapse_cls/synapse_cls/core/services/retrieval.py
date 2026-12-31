@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from synapse_cls.core.fast_extractor import expand_aliases
 from synapse_cls.core.formatter import format_memory_output
+from synapse_cls.core.relevance import Relevance, assess_relevance
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.sdr import unpack_bits
 from synapse_cls.core.semantic import SemanticNodeRecord
@@ -126,6 +127,45 @@ class RetrievalService:
                 )
                 tx.after_commit(lambda eid=ep_id, idx=index: idx.remove(RecordType.EPISODIC, eid))
                 tx.after_commit(lambda eid=ep_id, wm=working_memory: wm.evict(eid))
+
+    @staticmethod
+    def _record_relevance(
+        *,
+        query_text: str | None,
+        query_triples: Sequence[SemanticTriple] | None,
+        query_symbol_bits: set[int],
+        record_text: str,
+        record_triples: Sequence[SemanticTriple],
+        record_bits: set[int],
+    ) -> Relevance | None:
+        """Bewertet, wie gut ein Eintrag Fragetext und Symbole belegt (None: Anfrage ohne Inhalt)."""
+        query = query_text or " ".join(
+            f"{t.subject} {t.predicate} {t.object}" for t in query_triples or ()
+        )
+        evidence = " ".join(
+            (record_text, *(f"{t.subject} {t.predicate} {t.object}" for t in record_triples))
+        )
+        text_level = assess_relevance(query, evidence, [t.subject for t in record_triples])
+        if not query_symbol_bits:
+            # Reine Füllwortfragen ("Wer ist das?") belegen nichts; ohne Text entscheidet der Kontext.
+            return Relevance.NONE if text_level is None and query.strip() else text_level
+
+        symbol_ratio = len(query_symbol_bits & record_bits) / float(len(query_symbol_bits))
+        if symbol_ratio >= 0.6:
+            symbol_level = Relevance.FULL
+        elif symbol_ratio >= 0.3:
+            symbol_level = Relevance.PARTIAL
+        else:
+            symbol_level = Relevance.NONE
+        if text_level is None:
+            return symbol_level
+        if text_level is Relevance.NONE:
+            # Ein exakt genanntes Symbol identifiziert den Eintrag, belegt aber nicht die Frage selbst.
+            return Relevance.PARTIAL if symbol_level is Relevance.FULL else Relevance.NONE
+        if symbol_level is Relevance.FULL and not record_text:
+            # Nach der Textkompression fehlt der Beleg für einzelne Wörter; Subjekt und Symbol genügen.
+            return Relevance.FULL
+        return text_level
 
     def retrieve_and_reconstruct(
         self,
@@ -261,7 +301,7 @@ class RetrievalService:
                     rows = rconn.execute(
                         f"""
                         SELECT e.episode_id, e.agent_id, e.user_id, e.sdr_blob, e.context_meta_json,
-                               e.canonical_triples, e.trust_bucket, e.status,
+                               e.canonical_triples, e.raw_summary_ref, e.trust_bucket, e.status,
                                e.content_hash, e.created_at,
                                e.valid_from_iso, e.valid_until_iso, e.superseded_at_iso,
                                e.expires_at_iso, e.soft_deleted_at_iso,
@@ -401,6 +441,7 @@ class RetrievalService:
                             "triples": ep_triples_tuple,
                             "bits": {int(b) for b in unpack_bits(sdr_bytes, eng.config.total_bits)},
                             "session_id": ctx_raw.get("session_id"),
+                            "text": str(row["raw_summary_ref"] or ""),
                         }
 
                 if filter_sem and sem_ids:
@@ -611,7 +652,35 @@ class RetrievalService:
                 )
                 weighted_ranked.append(((rtype, rid), base_score * rw))
 
-        weighted_ranked.sort(key=lambda kv: (-kv[1], kv[0][0].value, kv[0][1]))
+        relevance: dict[tuple[RecordType, str], Relevance | None] = {}
+        for (rtype, rid), _score in weighted_ranked:
+            if rtype is RecordType.EPISODIC:
+                ep = verified_episodes[rid]
+                rec_text, rec_triples, rec_bits = ep["text"], ep["triples"], ep["bits"]
+            else:
+                node = partition.semantic_memory.get_node(rid)
+                if node is None:
+                    continue
+                rec_text, rec_bits = node.label, set(node.prototype_bits)
+                rec_triples = (
+                    allowed_sem_triples.get(rid, ()) if filter_sem else node.canonical_triples
+                )
+            relevance[(rtype, rid)] = self._record_relevance(
+                query_text=query_text,
+                query_triples=triples,
+                query_symbol_bits=query_symbol_set if symbols else set(),
+                record_text=rec_text,
+                record_triples=rec_triples,
+                record_bits=rec_bits,
+            )
+        best_relevance = max((r for r in relevance.values() if r is not None), default=None)
+        if best_relevance:
+            weighted_ranked = [
+                kv for kv in weighted_ranked if relevance.get(kv[0]) is not Relevance.NONE
+            ]
+        weighted_ranked.sort(
+            key=lambda kv: (-(relevance.get(kv[0]) or 0), -kv[1], kv[0][0].value, kv[0][1])
+        )
 
         collected_triples: list[SemanticTriple] = []
         provenance_list: list[ProvenanceRecord] = []
@@ -732,14 +801,22 @@ class RetrievalService:
             primary_trust_rank = TrustBucket.UNVERIFIED_CHAT.rank
             primary_has_open_conflict = False
 
+        primary_relevance: Relevance | None = None
+        if primary_episode is not None:
+            primary_relevance = relevance.get((RecordType.EPISODIC, primary_episode["episode_id"]))
+        elif primary_semantic is not None:
+            primary_relevance = relevance.get((RecordType.SEMANTIC, primary_semantic.node_id))
+
         if not provenance_list or (
             primary_has_open_conflict
+            or primary_relevance is Relevance.NONE
             or primary_trust_rank <= TrustBucket.UNVERIFIED_CHAT.rank
             or gap_ratio > eng.config.gap_ratio_probable_max
         ):
             verdict = ConfidenceVerdict.REKONSTRUIERT_UNSICHER
         elif (
             not derived_from_semantic_only
+            and primary_relevance is not Relevance.PARTIAL
             and gap_ratio <= eng.config.gap_ratio_secured_max
         ):
             verdict = ConfidenceVerdict.GESICHERT

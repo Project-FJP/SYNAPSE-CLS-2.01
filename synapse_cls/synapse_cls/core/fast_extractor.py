@@ -167,6 +167,36 @@ _TECH_TERMS: tuple[str, ...] = (
     "DuckDB",
 )
 
+# Wörter, die nie Teil eines Subjekts sind und die Rückwärtssuche vor einem Verb beenden
+_SUBJECT_STOP: frozenset[str] = SUBJECT_IGNORE | OBJECT_STOPLIST | frozenset(
+    """
+    this that these those our my your his her its their it he she we they i you there
+    which who what where when how also now today currently on at to by from with for as if then
+    dieser diese dieses unser unsere unserer mein meine meiner dein deine sein seine ihr ihre
+    er sie es wir ich du den dem des dort hier welcher welche welches wer was wo wann wie
+    auch aktuell derzeit aus durch dass wenn dann
+    new old both all remember note neue neuer neues neuen alte alter altes beide alle merke notiz
+    port-wechsel portwechsel
+    """.split()  # noqa: SIM905
+)
+_CLAUSE_END_RE = re.compile(
+    r"[.!?;,](?=\s|$)|\n|\s(?:and|und|but|aber|while|während)(?=\s)", re.IGNORECASE
+)
+_VERB_RE = re.compile(
+    r"(?<![\w\-])(?:uses?|runs?|listens?|exposes?|binds?|operates?|serves?|moved|switched|changed|"
+    r"is|are|was|were|has|have|had|lives?|sits?|"
+    r"nutzt|nutzen|benutzt|verwendet|verwenden|läuft|laufen|lauscht|hört|belegt|"
+    r"ist|sind|war|waren|hat|haben|hatte|steht|stehen|liegt|liegen|wechselt|wechselte)(?![\w\-])",
+    re.IGNORECASE,
+)
+_SUBJECT_AFTER_RE = re.compile(
+    r"(?<!\w)(?:(?:by|von|durch)(?:\s+(?:the|our|dem|der|den|unserem|unserer))?|vom)\s+(?P<agent>[^\n]+)"
+    r"|^\s+(?:the|our|der|die|das|unser|unsere)\s+(?P<inverted>[^\n]+)",
+    re.IGNORECASE,
+)
+_NOUN_TOKEN_RE = re.compile(r"[^\W\d][\w\-]*")
+_TECH_TERMS_FOLDED: frozenset[str] = frozenset(t.casefold() for t in _TECH_TERMS)
+
 # Vorkompilierte Extraktionsregeln (System 1, < 1 ms)
 RE_IP = re.compile(
     r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b"
@@ -292,19 +322,72 @@ class DeterministicExtractor:
         return "".join(chars)
 
     @staticmethod
-    def _extract_subject(text: str, default_subject: str) -> str:
-        for match in RE_SERVICE.finditer(text):
-            raw_cand = match.group(1).strip()
-            if not raw_cand:
-                continue
-            words = raw_cand.split()
-            filtered = [w for w in words if w.casefold() not in SUBJECT_IGNORE]
-            if not filtered:
-                continue
+    def _capitalized_subject(clause: str, *, allow_tech: bool) -> str | None:
+        for match in RE_SERVICE.finditer(clause):
+            filtered = [w for w in match.group(1).split() if w.casefold() not in _SUBJECT_STOP]
             candidate = " ".join(filtered[:2])
-            if len(candidate) >= 2 and candidate.casefold() not in SUBJECT_IGNORE:
-                return candidate
-        return default_subject
+            if len(candidate) < 2:
+                continue
+            starts_clause = not clause[: match.start()].strip()
+            if (
+                not allow_tech
+                and not starts_clause
+                and candidate.casefold() in _TECH_TERMS_FOLDED
+            ):
+                continue
+            return candidate
+        return None
+
+    @staticmethod
+    def _take_nouns(tokens: Sequence[str]) -> list[str]:
+        nouns: list[str] = []
+        for tok in tokens:
+            word = tok.strip("\"'`()[]:")
+            if (
+                len(nouns) == 3
+                or not _NOUN_TOKEN_RE.fullmatch(word)
+                or word.casefold() in _SUBJECT_STOP
+                or _VERB_RE.fullmatch(word)
+            ):
+                break
+            nouns.append(word)
+        return nouns
+
+    @classmethod
+    def _grammatical_subject(cls, clause: str) -> str | None:
+        """Sucht das Subjekt am Verb: "the login service uses", "läuft der Login-Dienst", "used by X"."""
+        verb = _VERB_RE.search(clause)
+        if verb is None:
+            return None
+        before = cls._take_nouns(clause[: verb.start()].split()[::-1])
+        if before:
+            return " ".join(reversed(before))
+        after = _SUBJECT_AFTER_RE.search(clause[verb.end() :])
+        if after is not None:
+            nouns = cls._take_nouns((after.group("agent") or after.group("inverted")).split())
+            if nouns:
+                return " ".join(nouns)
+        return None
+
+    @classmethod
+    def _clause_subjects(cls, text: str) -> list[tuple[int, str | None]]:
+        """Liefert (Satzteil-Ende, Subjekt); Satzteile ohne eigenes Subjekt erben das vorherige."""
+        bounds = [m.span() for m in _CLAUSE_END_RE.finditer(text)]
+        subjects: list[tuple[int, str | None]] = []
+        start = 0
+        current: str | None = None
+        for end, next_start in (*bounds, (len(text), len(text))):
+            clause = text[start:end]
+            found = cls._grammatical_subject(clause)
+            verb = _VERB_RE.search(clause)
+            # "... und steht in Berlin": Das Verb eröffnet den Satzteil, das Subjekt steht davor.
+            inherits = current is not None and verb is not None and not clause[: verb.start()].strip()
+            if found is None and not inherits:
+                found = cls._capitalized_subject(clause, allow_tech=current is None)
+            current = found or current
+            subjects.append((end, current))
+            start = next_start
+        return subjects
 
     def extract(
         self,
@@ -334,7 +417,10 @@ class DeterministicExtractor:
             )
 
         clipped = unicodedata.normalize("NFKC", text[: self.max_input_chars])
-        primary_subject = self._extract_subject(clipped, default_subject=default_subject)
+        clause_subjects = self._clause_subjects(clipped)
+
+        def subject_at(pos: int) -> str | None:
+            return next((subj for end, subj in clause_subjects if pos <= end), None)
 
         occupied_spans: list[tuple[int, int]] = []
         triples: list[TemporalSemanticTriple] = []
@@ -353,22 +439,28 @@ class DeterministicExtractor:
                 symbols.append(clean)
             alias_seed_tokens.append(clean)
 
-        def add_hint(subj: str, pred: str, old_obj: str) -> None:
+        def add_hint(subj: str | None, pred: str, old_obj: str) -> None:
+            if subj is None:
+                return
             key = (subj.casefold(), pred.casefold(), old_obj.casefold())
             if old_obj and key not in seen_hints:
                 seen_hints.add(key)
                 superseded_hints.append((subj, pred, old_obj))
 
         def add_triple(
-            subj: str,
+            subj: str | None,
             pred: str,
             obj: str,
             *,
             negated: bool = False,
             functional: bool | None = None,
         ) -> None:
-            s_clean = subj.strip()
             p_clean = pred.strip().lower()
+            is_func = is_functional_predicate(p_clean) if functional is None else functional
+            # Ein einwertiger Fakt ohne erkanntes Subjekt würde den eines anderen Dienstes ersetzen.
+            if subj is None and is_func:
+                return
+            s_clean = (subj or default_subject).strip()
             o_clean = obj.strip().rstrip(".,;)")
             if (
                 not s_clean
@@ -377,7 +469,6 @@ class DeterministicExtractor:
                 or o_clean.casefold() in OBJECT_STOPLIST
             ):
                 return
-            is_func = is_functional_predicate(p_clean) if functional is None else functional
             dedup_key = (s_clean.casefold(), p_clean, o_clean.casefold(), negated)
             if dedup_key in seen_triples:
                 return
@@ -402,8 +493,11 @@ class DeterministicExtractor:
             )
             alias_seed_tokens.extend((s_clean, o_clean))
 
-        if primary_subject != default_subject:
-            add_symbol(f"service:{primary_subject.casefold()}")
+        first_subject = self._capitalized_subject(clipped, allow_tech=True) or next(
+            (subj for _, subj in clause_subjects if subj), None
+        )
+        if first_subject is not None:
+            add_symbol(f"service:{first_subject.casefold()}")
 
         # 1. URLs zuerst extrahieren und maskieren
         url_spans: list[tuple[int, int]] = []
@@ -412,7 +506,7 @@ class DeterministicExtractor:
             url_spans.append(m.span())
             occupied_spans.append(m.span())
             add_symbol(f"url:{url_val}")
-            add_triple(primary_subject, "has_url", url_val)
+            add_triple(subject_at(m.start()), "has_url", url_val)
 
         text_no_urls = self._mask_spans(clipped, url_spans)
 
@@ -423,7 +517,7 @@ class DeterministicExtractor:
             ip_spans.append(m.span())
             occupied_spans.append(m.span())
             add_symbol(f"ip:{ip_val}")
-            add_triple(primary_subject, "has_ip", ip_val)
+            add_triple(subject_at(m.start()), "has_ip", ip_val)
 
         text_masked = self._mask_spans(text_no_urls, ip_spans)
 
@@ -432,7 +526,7 @@ class DeterministicExtractor:
             ticket = m.group(1)
             occupied_spans.append(m.span())
             add_symbol(f"ticket:{ticket}")
-            add_triple(primary_subject, "references_ticket", ticket)
+            add_triple(subject_at(m.start()), "references_ticket", ticket)
 
         # 4. Umgebungsvariablen (nur mit _ oder $, nie AUTH aus AUTH-123)
         for m in RE_ENV.finditer(text_masked):
@@ -440,7 +534,7 @@ class DeterministicExtractor:
             if env_name and env_name not in ENV_IGNORE:
                 occupied_spans.append(m.span())
                 add_symbol(f"env:{env_name}")
-                add_triple(primary_subject, "uses_env", env_name)
+                add_triple(subject_at(m.start()), "uses_env", env_name)
 
         # 5. Dateipfade (Original-Case erhalten, kein tcp/ip oder und/oder)
         for m in RE_PATH.finditer(text_masked):
@@ -449,7 +543,7 @@ class DeterministicExtractor:
                 continue
             occupied_spans.append(m.span(1))
             add_symbol(f"path:{path_val}")
-            add_triple(primary_subject, "has_path", path_val)
+            add_triple(subject_at(m.start()), "has_path", path_val)
 
         # 6. Port-Regeln VOR Tech-Regeln mit Span-Overlap-Schutz & superseded_hints
         for m in RULE_PORT.finditer(text_masked):
@@ -466,8 +560,8 @@ class DeterministicExtractor:
                 new_p, old_p = m.group(7), m.group(8)
             occupied_spans.append(span)
             add_symbol(f"port:{new_p}")
-            add_triple(primary_subject, "uses_port", new_p, functional=True)
-            add_hint(primary_subject, "uses_port", old_p)
+            add_triple(subject_at(span[0]), "uses_port", new_p, functional=True)
+            add_hint(subject_at(span[0]), "uses_port", old_p)
 
         for m in RE_PORT.finditer(text_masked):
             span = m.span()
@@ -477,7 +571,7 @@ class DeterministicExtractor:
             if port_val:
                 occupied_spans.append(span)
                 add_symbol(f"port:{port_val}")
-                add_triple(primary_subject, "uses_port", port_val, functional=True)
+                add_triple(subject_at(span[0]), "uses_port", port_val, functional=True)
 
         # 7. Versionen (nach IP/URL/Path-Maskierung)
         for m in RE_VERSION.finditer(text_masked):
@@ -487,7 +581,7 @@ class DeterministicExtractor:
             ver = m.group(0).lstrip("vV")
             occupied_spans.append(span)
             add_symbol(f"version:{ver}")
-            add_triple(primary_subject, "has_version", ver)
+            add_triple(subject_at(span[0]), "has_version", ver)
 
         # 8. Negationen & Ersetzungen (replaces / no_longer_uses)
         for m in RULE_REPLACES.finditer(text_masked):
@@ -504,7 +598,7 @@ class DeterministicExtractor:
                 s_val = " ".join(m.group("neg_subj").split()[:2])
                 o_val = m.group("neg_obj")
                 if s_val.casefold() in SUBJECT_IGNORE:
-                    s_val = primary_subject
+                    s_val = subject_at(span[0]) or default_subject
                 if o_val.casefold() not in OBJECT_STOPLIST:
                     occupied_spans.append(span)
                     add_triple(s_val, "no_longer_uses", o_val, negated=True, functional=False)
@@ -518,10 +612,10 @@ class DeterministicExtractor:
             prefix_ctx = text_masked[max(0, span[0] - 48) : span[0]]
             occupied_spans.append(span)
             if _NEGATION_WINDOW_RE.search(prefix_ctx):
-                add_triple(primary_subject, "no_longer_uses", tech, negated=True, functional=False)
+                add_triple(subject_at(span[0]), "no_longer_uses", tech, negated=True, functional=False)
             else:
                 add_symbol(f"tech:{tech.casefold()}")
-                add_triple(primary_subject, "uses_tech", tech, functional=False)
+                add_triple(subject_at(span[0]), "uses_tech", tech, functional=False)
 
         # 10. Ort / Eigentümer / Key=Value (= oder ->, niemals :)
         for m in RULE_LOCATED.finditer(text_masked):
@@ -532,7 +626,7 @@ class DeterministicExtractor:
             if loc.casefold() not in OBJECT_STOPLIST:
                 occupied_spans.append(span)
                 add_symbol(f"loc:{loc}")
-                add_triple(primary_subject, "located_in", loc, functional=True)
+                add_triple(subject_at(span[0]), "located_in", loc, functional=True)
 
         for m in RULE_OWNS.finditer(text_masked):
             span = m.span()
