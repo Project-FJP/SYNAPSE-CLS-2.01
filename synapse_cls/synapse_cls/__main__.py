@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import os
 import sys
@@ -72,7 +73,7 @@ def run_selftest() -> dict[str, Any]:
             unlearned = engine.unlearn_tag(agent_id="system_admin", tag="selftest")
             return {
                 "status": "ok",
-                "version": "5.0.0",
+                "version": importlib.metadata.version("synapse-cls"),
                 "semantic_backend": engine.encoder.semantic_encoder.backend_name,
                 "accepted": rem.accepted,
                 "recall_verdict": recall.verdict.value,
@@ -89,7 +90,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     paths = resolve_runtime_paths()
     parser = argparse.ArgumentParser(
         prog="synapse-cls",
-        description="SYNAPSE-CLS v5.0 Daemon (FastAPI REST, MCP Server & Offline Selftest)",
+        description="SYNAPSE-CLS Daemon (FastAPI REST, MCP Server & Offline Selftest)",
     )
     parser.add_argument(
         "--mode",
