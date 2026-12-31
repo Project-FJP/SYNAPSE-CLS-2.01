@@ -2,13 +2,24 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.5.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.6.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.6.0`
+
+**One menu for all integrations.** The new window *Integrationen* (`Alt+6`) finds Google Antigravity, Hermes Agent, Claude Desktop, Cursor, VS Code, Gemini CLI and LM Studio on your computer and registers SYNAPSE there as an MCP server with one click. The same place switches an entry that still starts another SYNAPSE installation, and removes it again.
+
+- Your other entries, settings and YAML comments stay as they are. Before each change the file is copied to `<file>.vor-synapse-<time>` beside it.
+- A file SYNAPSE cannot read without loss, for example JSON with comments, is never touched. Use a template instead.
+- Templates to copy exist for Claude Code, OpenAI Codex and any other MCP-capable program (JSON entry or plain command).
+- Every program gets its own agent identity. It may store and search notes, but not overwrite or delete them. Existing permissions are not changed.
+
+The old setup generator with sample paths is gone.
 
 ## What's New in `v6.5.0`
 
@@ -211,7 +222,7 @@ python -m synapse_cls --mode api --static-dir ./dist
 python -m synapse_cls --mode mcp --db-path ~/.local/share/synapse-cls/synapse.db
 ```
 
-To connect **Claude Desktop**, open **Hilfe & Diagnose → Setup-Generator** in the Observatory UI or add this entry to `claude_desktop_config.json`:
+To connect **Claude Desktop**, click **Integrationen → Claude Desktop → Verbinden** in the Observatory UI, or add this entry to `claude_desktop_config.json`:
 
 ```json
 {

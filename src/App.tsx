@@ -6,6 +6,7 @@ import {
   Layers,
   LayoutGrid,
   LifeBuoy,
+  Plug,
   Moon,
   Network,
   PanelTop,
@@ -25,6 +26,7 @@ import { DesktopShell } from './components/DesktopShell';
 import { WindowFrame } from './components/WindowFrame';
 import { DashboardWindow } from './components/windows/DashboardWindow';
 import { DetachedSessionWindow } from './components/windows/DetachedSessionWindow';
+import { IntegrationsWindow } from './components/windows/IntegrationsWindow';
 import { HelpDiagnosticsWindow } from './components/windows/HelpDiagnosticsWindow';
 import { LogTerminalWindow } from './components/windows/LogTerminalWindow';
 import { MainObservatoryWindow, type ObservatorySubView } from './components/windows/MainObservatoryWindow';
@@ -623,7 +625,7 @@ export default function App() {
     [updateWindows, viewport]
   );
 
-  // Global Keyboard Shortcuts (conflict-free: Ctrl/Cmd+K, Alt+N, Alt+1..6, F1, Escape)
+  // Global Keyboard Shortcuts (conflict-free: Ctrl/Cmd+K, Alt+N, Alt+1..7, F1, Escape)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -661,9 +663,9 @@ export default function App() {
         }
         return;
       }
-      if (!isEditable && e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+      if (!isEditable && e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
         e.preventDefault();
-        const ids = ['main', 'dashboard', 'sessions', 'logs', 'settings', 'diagnostics'];
+        const ids = ['main', 'dashboard', 'sessions', 'logs', 'settings', 'integrations', 'diagnostics'];
         const nextId = ids[Number(e.key) - 1];
         if (nextId) updateWindows((prev) => openOrFocusWindow(prev, nextId, viewport));
       }
@@ -1373,6 +1375,10 @@ export default function App() {
         />
       )}
 
+      {win.kind === 'integrations' && (
+        <IntegrationsWindow apiBase={backend.mode === 'connected' ? backend.apiBase : null} />
+      )}
+
       {win.kind === 'diagnostics' && (
         <HelpDiagnosticsWindow
           systemInfo={systemInfo}
@@ -1479,12 +1485,22 @@ export default function App() {
       onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'settings', viewport)),
     },
     {
+      id: 'nav-integrations',
+      label: 'Integrationen öffnen',
+      description: 'SYNAPSE mit Antigravity, Hermes, Claude und anderen Programmen verbinden',
+      category: 'Navigation',
+      shortcut: 'Alt+6',
+      keywords: ['mcp', 'antigravity', 'hermes', 'claude', 'cursor', 'verbinden'],
+      icon: Plug,
+      onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'integrations', viewport)),
+    },
+    {
       id: 'nav-diagnostics',
-      label: 'Hilfe, Diagnose & MCP-Setup',
-      description: 'Selbsttests, Dateisystem-Inspektor, Glossar und MCP-Konfiguration',
+      label: 'Hilfe & Diagnose',
+      description: 'Selbsttests, Dateisystem-Inspektor und Glossar',
       category: 'Navigation',
       shortcut: 'F1',
-      keywords: ['hilfe', 'mcp', 'glossar', 'diagnose', 'claude'],
+      keywords: ['hilfe', 'glossar', 'diagnose'],
       icon: LifeBuoy,
       onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport)),
     },

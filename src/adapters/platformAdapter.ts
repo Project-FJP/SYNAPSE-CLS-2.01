@@ -1,5 +1,4 @@
 import type { HostAdapterMode } from '../core/types';
-import { buildClaudeDesktopConfig, getClaudePaths, getDefaultRepoPath, type TargetOS } from '../engine/setupGenerator';
 
 export interface HostPlatformAdapter {
   id: HostAdapterMode;
@@ -11,7 +10,6 @@ export interface HostPlatformAdapter {
   transportProtocol: string;
   detectHostEnvironment: () => string;
   buildPopoutUrl: (windowId: string, sessionId?: string) => string;
-  getIntegrationHint: (os: TargetOS, repoPath?: string) => string;
 }
 
 function getCurrentOriginSafe(): string {
@@ -39,8 +37,6 @@ export const HOST_ADAPTERS: Record<HostAdapterMode, HostPlatformAdapter> = {
       if (sessionId) url.searchParams.set('session', sessionId);
       return url.toString();
     },
-    getIntegrationHint: (os) =>
-      `Direktstart über lokalen Desktop-Launcher (${os === 'windows' ? 'SYNAPSE-Observatory.bat' : 'start.sh'}) auf Port 3000.`,
   },
   hermes: {
     id: 'hermes',
@@ -62,8 +58,6 @@ export const HOST_ADAPTERS: Record<HostAdapterMode, HostPlatformAdapter> = {
       if (sessionId) url.searchParams.set('session', sessionId);
       return url.toString();
     },
-    getIntegrationHint: () =>
-      'In Hermes Desktop lassen sich Sitzungen direkt über "Herauslösen" oder Alt+N in eigene Fenster auslagern und synchron halten.',
   },
   claude: {
     id: 'claude',
@@ -81,14 +75,5 @@ export const HOST_ADAPTERS: Record<HostAdapterMode, HostPlatformAdapter> = {
       if (sessionId) url.searchParams.set('session', sessionId);
       return url.toString();
     },
-    getIntegrationHint: (os, repoPath) => {
-      const paths = getClaudePaths(os);
-      const effectivePath = repoPath || getDefaultRepoPath(os);
-      return `Konfigurationsdatei: ${paths.configPath} · MCP-Server verweist auf ${effectivePath}`;
-    },
   },
 };
-
-export function getClaudeDesktopConfigForOs(os: TargetOS, repoPath?: string): string {
-  return buildClaudeDesktopConfig(os, repoPath || getDefaultRepoPath(os), true);
-}

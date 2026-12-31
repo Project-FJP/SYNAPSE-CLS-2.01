@@ -133,29 +133,6 @@ export function SettingsWindow({
           </select>
         </div>
 
-        {/* Claude Config OS */}
-        <div className="flex flex-col gap-1">
-          <label htmlFor="setting-claude-os" className="text-[12px] font-medium text-on-surface">
-            Ziel-OS für Claude-Konfiguration
-          </label>
-          <select
-            id="setting-claude-os"
-            value={draft.claudeConfigTarget}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                claudeConfigTarget: e.target.value as ObservatorySettings['claudeConfigTarget'],
-              })
-            }
-            className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 text-[12px] text-on-surface"
-          >
-            <option value="auto">Automatisch erkennen</option>
-            <option value="windows">Windows 10/11</option>
-            <option value="macos">macOS</option>
-            <option value="linux">Linux (Beta)</option>
-          </select>
-        </div>
-
         {/* Backend URL */}
         <div className="flex flex-col gap-1 md:col-span-2">
           <label htmlFor="setting-backend-url" className="text-[12px] font-medium text-on-surface">

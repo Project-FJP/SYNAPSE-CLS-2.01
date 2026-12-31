@@ -7,6 +7,7 @@ import {
   Layers,
   LayoutGrid,
   LifeBuoy,
+  Plug,
   Network,
   PanelTop,
   PlusSquare,
@@ -53,6 +54,7 @@ const WINDOW_ICON: Record<WindowKind, React.ComponentType<{ className?: string }
   sessions: Network,
   logs: Terminal,
   settings: Settings,
+  integrations: Plug,
   diagnostics: LifeBuoy,
   detached_session: Layers,
 };
@@ -63,6 +65,7 @@ const SHORT_LABELS: Record<string, string> = {
   sessions: 'Sitzungen & Agenten',
   logs: 'Log & Terminal',
   settings: 'Einstellungen',
+  integrations: 'Integrationen',
   diagnostics: 'Hilfe & Diagnose',
 };
 

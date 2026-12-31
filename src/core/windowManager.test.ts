@@ -17,10 +17,10 @@ import {
 
 const VIEWPORT = { width: 1380, height: 780 };
 
-test('createDefaultWindows initializes all 6 required windows with 1 focused main window open', () => {
+test('createDefaultWindows initializes all 7 required windows with 1 focused main window open', () => {
   const wins = createDefaultWindows(VIEWPORT);
   const ids = wins.map((w) => w.id);
-  assert.deepEqual(ids, ['main', 'dashboard', 'sessions', 'logs', 'settings', 'diagnostics']);
+  assert.deepEqual(ids, ['main', 'dashboard', 'sessions', 'logs', 'settings', 'integrations', 'diagnostics']);
   assert.equal(wins.filter((w) => w.isOpen).length, 1);
   assert.equal(wins.find((w) => w.id === 'main')?.isOpen, true);
 });
@@ -77,7 +77,7 @@ test('minimize, maximize, close, tile, and cascade transitions work cleanly', ()
   ).windows;
   allSeven = tileOpenWindows(allSeven, { width: 1440, height: 812 });
   const tiled = allSeven.filter((w) => w.isOpen && !w.isMinimized);
-  assert.equal(tiled.length, 7);
+  assert.equal(tiled.length, 8);
   for (let i = 0; i < tiled.length; i += 1) {
     for (let j = i + 1; j < tiled.length; j += 1) {
       const a = tiled[i];

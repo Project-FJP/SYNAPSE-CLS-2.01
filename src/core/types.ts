@@ -6,6 +6,7 @@ export type WindowKind =
   | 'sessions'
   | 'logs'
   | 'settings'
+  | 'integrations'
   | 'diagnostics'
   | 'detached_session';
 
@@ -40,7 +41,6 @@ export interface ObservatorySettings {
   logRetentionLimit: number;
   exportSubdir: string;
   hermesMultiWindow: boolean;
-  claudeConfigTarget: 'auto' | 'macos' | 'windows' | 'linux';
 }
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
