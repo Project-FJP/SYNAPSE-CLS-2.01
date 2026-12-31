@@ -434,7 +434,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
         </div>
       )}
 
-      {/* Tab 4: GitHub Release v6.1.0 */}
+      {/* Tab 4: GitHub Release v6.2.0 */}
       {activeTab === 'github' && (
         <div
           id="setup-panel-github"
@@ -490,7 +490,7 @@ export function ClaudeSetupPanel({ onNotify }: ClaudeSetupPanelProps) {
             </div>
           </div>
 
-          {/* Right: Topics & Release Notes v6.1.0 */}
+          {/* Right: Topics & Release Notes v6.2.0 */}
           <div className="xl:col-span-6 flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">

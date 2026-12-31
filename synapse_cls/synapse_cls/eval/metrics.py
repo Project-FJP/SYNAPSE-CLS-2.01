@@ -125,6 +125,33 @@ class IsolationEvalResult(BaseModel):
     p95_ms: float = Field(ge=0.0)
 
 
+class RetrievalSystemResult(BaseModel):
+    """Ergebnis eines Systems; alle Anteile beziehen sich auf die jeweilige Fragenart."""
+
+    model_config = ConfigDict(frozen=True)
+
+    system: Literal["synapse", "bm25_plain", "bm25_stemmed"]
+    direct_hit_at_1: float = Field(ge=0.0, le=1.0)
+    direct_hit_at_3: float = Field(ge=0.0, le=1.0)
+    paraphrase_hit_at_1: float = Field(ge=0.0, le=1.0)
+    paraphrase_hit_at_3: float = Field(ge=0.0, le=1.0)
+    unrelated_rejected: float = Field(ge=0.0, le=1.0)
+    false_rejections: float = Field(ge=0.0, le=1.0)
+    p50_ms: float = Field(ge=0.0)
+    p95_ms: float = Field(ge=0.0)
+
+
+class RetrievalBaselineResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    notes: int = Field(ge=0)
+    direct_questions: int = Field(ge=0)
+    paraphrase_questions: int = Field(ge=0)
+    unrelated_questions: int = Field(ge=0)
+    semantic_backend: str
+    systems: tuple[RetrievalSystemResult, ...]
+
+
 class EvalReport(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -134,4 +161,5 @@ class EvalReport(BaseModel):
     core_ablation: dict[str, Any] | None = None
     bitemporal: BitemporalEvalResult | None = None
     isolation: IsolationEvalResult | None = None
+    retrieval_baseline: RetrievalBaselineResult | None = None
     passed: bool

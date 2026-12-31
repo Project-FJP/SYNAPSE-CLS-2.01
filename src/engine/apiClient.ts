@@ -84,6 +84,15 @@ function normalizeApiBase(apiBase: string): string {
   return apiBase.replace(/\/+$/, '');
 }
 
+/** Nur an den eigenen Rechner darf das Token automatisch gehen. */
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function setBackendApiToken(token: string): void {
   sessionApiToken = token.trim();
 }

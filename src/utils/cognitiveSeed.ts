@@ -654,6 +654,7 @@ export function buildLocalEvalReport(
   const includeCore = suite === 'core_ablation' || suite === 'all';
   const includeBitemporal = suite === 'bitemporal' || suite === 'all';
   const includeIsolation = suite === 'isolation' || suite === 'all';
+  const includeRetrieval = suite === 'retrieval_baseline' || suite === 'all';
   const baseline = {
     variant_name: 'baseline_core',
     hit_at_1: 1.0,
@@ -768,6 +769,50 @@ export function buildLocalEvalReport(
             cold_reload_count: 12,
             cold_reload_ms: 94.3,
             p95_ms: 111.2,
+          }
+        : null,
+      retrieval_baseline: includeRetrieval
+        ? {
+            notes: 24,
+            direct_questions: 16,
+            paraphrase_questions: 12,
+            unrelated_questions: 8,
+            semantic_backend: 'char_ngram_fallback',
+            systems: [
+              {
+                system: 'synapse',
+                direct_hit_at_1: 1.0,
+                direct_hit_at_3: 1.0,
+                paraphrase_hit_at_1: 0.0833,
+                paraphrase_hit_at_3: 0.0833,
+                unrelated_rejected: 1.0,
+                false_rejections: 0.0,
+                p50_ms: 2.4,
+                p95_ms: 3.5,
+              },
+              {
+                system: 'bm25_plain',
+                direct_hit_at_1: 1.0,
+                direct_hit_at_3: 1.0,
+                paraphrase_hit_at_1: 0.1667,
+                paraphrase_hit_at_3: 0.25,
+                unrelated_rejected: 0.0,
+                false_rejections: 0.0,
+                p50_ms: 0.01,
+                p95_ms: 0.02,
+              },
+              {
+                system: 'bm25_stemmed',
+                direct_hit_at_1: 1.0,
+                direct_hit_at_3: 1.0,
+                paraphrase_hit_at_1: 0.0833,
+                paraphrase_hit_at_3: 0.0833,
+                unrelated_rejected: 1.0,
+                false_rejections: 0.0,
+                p50_ms: 0.12,
+                p95_ms: 0.16,
+              },
+            ],
           }
         : null,
     },

@@ -6,6 +6,7 @@ import {
   MAX_REQUEST_TIMEOUT_MS,
   classifyBackendError,
   getBackendApiToken,
+  isLoopbackUrl,
   getBackendJson,
   postBackendJson,
   probeBackendHealth,
@@ -199,4 +200,13 @@ test('apiClient rejects invalid timeoutMs boundaries fail-fast', async () => {
     RangeError
   );
   await assert.rejects(() => getBackendJson('http://127.0.0.1:9', '/x', Number.NaN), RangeError);
+});
+
+test('isLoopbackUrl accepts only the own machine', () => {
+  for (const url of ['http://127.0.0.1:8000', 'http://localhost:8000', 'http://[::1]:8000']) {
+    assert.equal(isLoopbackUrl(url), true, url);
+  }
+  for (const url of ['http://127.0.0.1.example', 'http://192.168.1.5:8000', 'https://localhost@evil.example', 'x']) {
+    assert.equal(isLoopbackUrl(url), false, url);
+  }
 });

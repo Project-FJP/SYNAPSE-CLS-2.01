@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -33,9 +34,12 @@ def test_selftest(exe: str, env: dict[str, str]) -> None:
     check("selftest", out.returncode == 0 and b'"status": "ok"' in out.stdout, out.stderr[-2000:])
 
 
-def _request(url: str, body: dict[str, Any] | None = None) -> str:
+def _request(url: str, body: dict[str, Any] | None = None, token: str = "") -> str:
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=10) as res:
         return res.read().decode("utf-8")
 
@@ -60,12 +64,23 @@ def test_api(exe: str, env: dict[str, str], db_path: Path) -> None:
                 time.sleep(0.5)
         check("API /health", health["status"] == "ok", health)
         check("Observatory-Oberfläche", '<div id="root">' in _request(f"{base}/"))
-        _request(f"{base}/remember", {"agent_id": "hermes", "text": "The login service uses port 9443."})
+        try:
+            _request(f"{base}/api/state")
+            status = 200
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+        check("API ohne Token gesperrt", status == 401, status)
+        env_text = (Path(env["SYNAPSE_CONFIG_DIR"]) / ".env").read_text(encoding="utf-8")
+        token = env_text.split("SYNAPSE_API_TOKEN=", 1)[1].split()[0]
+        note = {"agent_id": "hermes", "text": "The login service uses port 9443."}
+        _request(f"{base}/remember", note, token)
         recall = json.loads(
-            _request(f"{base}/recall", {"query_text": "Which port does the login service use?"})
+            _request(
+                f"{base}/recall", {"query_text": "Which port does the login service use?"}, token
+            )
         )
         check("API merken und abrufen", recall["semantic_triples"][0]["object"] == "9443", recall)
-        _request(f"{base}/api/shutdown", {})
+        _request(f"{base}/api/shutdown", {}, token)
         proc.wait(timeout=30)
         check("API beendet sich", True)
     finally:

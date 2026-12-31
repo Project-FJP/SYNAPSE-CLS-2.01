@@ -1,7 +1,7 @@
 {
   "name": "synapse-cls-observatory",
   "private": true,
-  "version": "6.1.0",
+  "version": "6.2.0",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('fs'); for (const p of ['dist','server.js']) fs.rmSync(p,{recursive:true,force:true});\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/core/settingsValidator.test.ts src/core/windowManager.test.ts src/engine/apiClient.test.ts src/engine/observatoryDataSource.test.ts src/engine/synapseEngine.test.ts src/engine/setupGenerator.test.ts src/utils/cognitiveSeed.test.ts src/server/osBridge.test.ts",
+    "test": "tsx --test src/core/settingsValidator.test.ts src/core/windowManager.test.ts src/engine/apiClient.test.ts src/engine/launchToken.test.ts src/engine/observatoryDataSource.test.ts src/engine/synapseEngine.test.ts src/engine/setupGenerator.test.ts src/utils/cognitiveSeed.test.ts src/server/osBridge.test.ts",
     "package:python": "node -e \"const {spawnSync}=require('child_process'); const cmd=process.platform==='win32'?'python':'python3'; const r=spawnSync(cmd,['scripts/package_synapse_cls.py','--verify'],{stdio:'inherit'}); process.exit(r.status??1);\""
   },
   "dependencies": {

@@ -5,6 +5,7 @@ import random
 import tempfile
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,15 +14,19 @@ from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.errors import GovernanceDeniedError
 from synapse_cls.core.extensions import multi_hop_reason, resolve_conflict
 from synapse_cls.core.scope import ScopeContext
+from synapse_cls.eval.baseline import BM25Baseline
 from synapse_cls.eval.metrics import (
     BitemporalEvalResult,
     EvidenceGateDecision,
     IsolationEvalResult,
+    RetrievalBaselineResult,
+    RetrievalSystemResult,
     VariantEvalMetrics,
     hit_at_k,
     percentile,
     reciprocal_rank,
 )
+from synapse_cls.eval.retrieval_dataset import NOTES, QUESTIONS
 from synapse_cls.models import ConfidenceVerdict, SemanticTriple
 
 
@@ -890,3 +895,77 @@ def run_isolation_suite(seed: int = 42) -> IsolationEvalResult:
             )
         finally:
             engine.close()
+
+
+def _rank_with_synapse(engine: SynapseEngine, text: str) -> tuple[list[str], bool]:
+    """Liefert die gefundenen Notizen und ob SYNAPSE die Antwort als unsicher einstuft."""
+    result = engine.recall(query_text=text, top_k=3)
+    note_ids = {note.note_id for note in NOTES}
+    ranked = list(dict.fromkeys(p.record_id for p in result.provenance if p.record_id in note_ids))
+    return ranked[:3], result.verdict is ConfidenceVerdict.REKONSTRUIERT_UNSICHER
+
+
+def _measure_system(
+    system: Literal["synapse", "bm25_plain", "bm25_stemmed"],
+    answer: Callable[[str], tuple[list[str], bool]],
+) -> RetrievalSystemResult:
+    hits: defaultdict[str, list[float]] = defaultdict(list)
+    latencies: list[float] = []
+    for question in QUESTIONS:
+        started = time.perf_counter()
+        ranked, rejected = answer(question.text)
+        latencies.append((time.perf_counter() - started) * 1000.0)
+        if question.answer_id is None:
+            hits["unrelated_rejected"].append(float(rejected))
+            continue
+        for k in (1, 3):
+            hits[f"{question.kind}_hit_at_{k}"].append(hit_at_k(ranked, {question.answer_id}, k))
+        if question.kind == "direct":
+            hits["false_rejections"].append(float(rejected))
+    shares = {name: round(sum(values) / len(values), 4) for name, values in hits.items()}
+    return RetrievalSystemResult(
+        system=system,
+        p50_ms=percentile(latencies, 50.0),
+        p95_ms=percentile(latencies, 95.0),
+        **shares,
+    )
+
+
+def run_retrieval_baseline_suite() -> RetrievalBaselineResult:
+    """Vergleicht SYNAPSE auf Klartext-Notizen mit einer gewöhnlichen Stichwortsuche.
+
+    Als Ablehnung zählt bei SYNAPSE das Urteil UNSICHER, bei BM25 eine leere Trefferliste.
+    """
+    notes = {note.note_id: note.text for note in NOTES}
+
+    def keyword_search(index: BM25Baseline) -> Callable[[str], tuple[list[str], bool]]:
+        def answer(text: str) -> tuple[list[str], bool]:
+            ranked = index.search(text, top_k=3)
+            return ranked, not ranked
+
+        return answer
+
+    with tempfile.TemporaryDirectory(prefix="synapse_eval_baseline_") as tmp_dir:
+        engine = SynapseEngine(Path(tmp_dir) / "baseline.db", config=SynapseConfig())
+        try:
+            engine.initialize(hydrate=True)
+            for note_id, text in notes.items():
+                engine.remember(agent_id="hermes", episode_id=note_id, text=text)
+            systems = (
+                _measure_system("synapse", lambda text: _rank_with_synapse(engine, text)),
+                _measure_system("bm25_plain", keyword_search(BM25Baseline(notes))),
+                _measure_system("bm25_stemmed", keyword_search(BM25Baseline(notes, stemmed=True))),
+            )
+            backend = engine.encoder.semantic_encoder.backend_name
+        finally:
+            engine.close()
+
+    kinds = [question.kind for question in QUESTIONS]
+    return RetrievalBaselineResult(
+        notes=len(notes),
+        direct_questions=kinds.count("direct"),
+        paraphrase_questions=kinds.count("paraphrase"),
+        unrelated_questions=kinds.count("unrelated"),
+        semantic_backend=backend,
+        systems=systems,
+    )

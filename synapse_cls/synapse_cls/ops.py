@@ -4,6 +4,7 @@ import ipaddress
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import tempfile
 from collections.abc import Sequence
@@ -173,6 +174,29 @@ def ensure_runtime_directories(paths: RuntimePaths) -> None:
     paths.db_path.parent.mkdir(parents=True, exist_ok=True)
     paths.backup_dir.mkdir(parents=True, exist_ok=True)
     paths.vault_dir.mkdir(parents=True, exist_ok=True)
+
+
+def ensure_api_token(config_dir: Path) -> str:
+    """Liefert das gespeicherte API-Token oder legt eines in `<config_dir>/.env` (0600) an."""
+    env_file = config_dir / ".env"
+    existing = env_file.read_text(encoding="utf-8") if env_file.is_file() else ""
+    for line in existing.splitlines():
+        key, _, value = line.partition("=")
+        stored = value.strip().strip("\"'")
+        if key.strip() == "SYNAPSE_API_TOKEN" and stored:
+            return stored
+
+    token = secrets.token_urlsafe(32)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    separator = "\n" if existing and not existing.endswith("\n") else ""
+    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+        try:
+            os.chmod(env_file, 0o600)
+        except OSError as exc:
+            logger.debug("Could not apply chmod 0o600 to %s: %s", env_file, exc)
+        handle.write(f"{separator}SYNAPSE_API_TOKEN={token}\n")
+    return token
 
 
 def is_loopback_host(host: str) -> bool:

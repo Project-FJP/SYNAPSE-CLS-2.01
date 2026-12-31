@@ -60,13 +60,16 @@ import {
 } from './core/windowManager';
 import {
   classifyBackendError,
+  getBackendApiToken,
   getBackendJson,
+  isLoopbackUrl,
   postBackendJson,
   probeBackendHealth,
   putBackendJson,
   setBackendApiToken,
   type BackendConnectionStatus,
 } from './engine/apiClient';
+import { takeLaunchToken } from './engine/launchToken';
 import { createObservatoryDataSource } from './engine/observatoryDataSource';
 import type { AgentPolicyRecord, ProceduralPolicySummaryRecord } from './types/synapse';
 import { osClient } from './engine/osClient';
@@ -112,6 +115,10 @@ function buildInitialTimeSeries(state: SynapseObservatoryState): TimeSeriesPoint
     };
   });
 }
+
+// Vor dem ersten Rendern, damit die Eingabefelder das Token schon kennen.
+const launchToken = takeLaunchToken(window.location, window.history, window.sessionStorage);
+if (launchToken) setBackendApiToken(launchToken.token);
 
 export default function App() {
   const [viewport, setViewport] = useState<ViewportBounds>(() => getViewportBounds());
@@ -391,7 +398,11 @@ export default function App() {
       setBackendApiToken(tokenOverride);
     }
     try {
-      const health = await probeBackendHealth(cleanBase, tokenOverride);
+      if (!getBackendApiToken() && isLoopbackUrl(cleanBase)) {
+        const issued = await osClient.getBackendToken().catch(() => null);
+        if (issued?.token) setBackendApiToken(issued.token);
+      }
+      const health = await probeBackendHealth(cleanBase);
       const [liveState, recentRes, agentsRes, policiesRes] = await Promise.allSettled([
         getBackendJson<{
           semantic_backend?: string;
@@ -524,9 +535,9 @@ export default function App() {
   const autoConnectTriggeredRef = useRef(false);
   useEffect(() => {
     if (autoConnectTriggeredRef.current) return;
-    if (!settings.autoConnectBackend) return;
+    if (!launchToken && !settings.autoConnectBackend) return;
     autoConnectTriggeredRef.current = true;
-    void syncFromBackend(settings.backendUrl);
+    void syncFromBackend(launchToken?.apiBase ?? settings.backendUrl);
   }, [settings.autoConnectBackend, settings.backendUrl, syncFromBackend]);
 
   const handleManualRefresh = useCallback(() => {
