@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
 
 ENTRY_NAME = "synapse-cls"
+# Nach "compact" ist der Auszug vom Anfang aus dem Verlauf verschwunden, bei "resume" steht er noch darin.
+_CONTEXT_MATCHER = "startup|clear|compact"
 _PROGRAM_NAMES = {"synapse-cls", "synapse-cls-mcp"}
 
 
@@ -108,6 +110,11 @@ def _gemini_cli(places: Places) -> tuple[Path, list[Path]]:
     return file, [file]
 
 
+def _claude_code_settings(places: Places) -> Path:
+    custom = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    return (Path(custom).expanduser() if custom else places.home / ".claude") / "settings.json"
+
+
 PROGRAMS: tuple[Program, ...] = (
     Program(
         "antigravity", "Google Antigravity", "antigravity", "mcpServers",
@@ -180,6 +187,10 @@ def _is_synapse(name: str, entry: Any) -> bool:
         or program.lower().removesuffix(".exe") in _PROGRAM_NAMES
         or any(arg in {"synapse_cls", "synapse_cls.mcp.server"} or arg.endswith("launch_mcp.mjs") for arg in args)
     )
+
+
+def _is_context_hook(hook: Any) -> bool:
+    return _is_synapse("", hook) and "context" in _args(hook)
 
 
 def _database(entry: Mapping[str, Any], default: Path) -> Path:
@@ -284,6 +295,7 @@ class Integrations:
     def overview(self) -> dict[str, Any]:
         return {
             "programs": [self._describe(program) for program in PROGRAMS],
+            "claude_context": self._describe_context(),
             "templates": [{"id": t.id, "name": t.name, "hint": t.hint} for t in TEMPLATES],
         }
 
@@ -344,6 +356,63 @@ class Integrations:
         else:
             text = "\n".join([_shell_line(command), "", *(f"{key}={value}" for key, value in entry["env"].items())])
         return {"id": template.id, "name": template.name, "hint": template.hint, "text": text}
+
+    def hermes_memory_folder(self) -> Path:
+        return _hermes(self._places)[0].parent / "memories"
+
+    def set_claude_context(self, enabled: bool) -> dict[str, Any]:
+        """Lässt Claude Code zu Beginn jeder Sitzung Wissen aus SYNAPSE lesen oder nimmt das zurück."""
+        with self._lock:
+            path = _claude_code_settings(self._places)
+            if not path.parent.is_dir():
+                raise IntegrationError("Claude Code wurde auf diesem Rechner nicht gefunden.")
+            config = _ConfigFile(path)
+            groups = self._session_hooks(config)
+            for group in groups:
+                if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                    group["hooks"] = [hook for hook in group["hooks"] if not _is_context_hook(hook)]
+            groups = [g for g in groups if not isinstance(g, dict) or g.get("hooks") != []]
+            if enabled:
+                groups.append({"matcher": _CONTEXT_MATCHER, "hooks": [self._context_hook()]})
+            hooks = config.data.setdefault("hooks", {})
+            if groups:
+                hooks["SessionStart"] = groups
+            else:
+                hooks.pop("SessionStart", None)
+                if not hooks:
+                    del config.data["hooks"]
+            backup = self._save(config)
+            return {**self._describe_context(), "backup": str(backup) if backup else None}
+
+    def _describe_context(self) -> dict[str, Any]:
+        path = _claude_code_settings(self._places)
+        state, detail = "missing", None
+        if path.parent.is_dir():
+            try:
+                found = [
+                    hook
+                    for group in self._session_hooks(_ConfigFile(path))
+                    if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+                    for hook in group["hooks"]
+                    if _is_context_hook(hook)
+                ]
+                state = "off" if not found else "on" if found == [self._context_hook()] else "other"
+            except (IntegrationError, OSError) as exc:
+                state, detail = "unreadable", str(exc)
+        return {"state": state, "detail": detail, "config_path": str(path)}
+
+    def _context_hook(self) -> dict[str, Any]:
+        entry = self._entry("")
+        args = ["context" if arg == "mcp" else arg for arg in entry["args"]]
+        return {"type": "command", "command": entry["command"], "args": args, "timeout": 30}
+
+    @staticmethod
+    def _session_hooks(config: _ConfigFile) -> list[Any]:
+        hooks = config.data.get("hooks", {})
+        groups = hooks.get("SessionStart", []) if isinstance(hooks, dict) else None
+        if not isinstance(groups, list):
+            raise IntegrationError(f"{config.path}: hooks hat einen unerwarteten Aufbau.")
+        return list(groups)
 
     def _program(self, program_id: str) -> Program:
         program = next((p for p in PROGRAMS if p.id == program_id), None)
