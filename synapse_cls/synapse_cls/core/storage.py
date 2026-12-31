@@ -433,6 +433,9 @@ class WriteTransactionContext:
         self.ca3_staged_evictions.clear()
 
 
+_REPLACE_TIMEOUT_S = 30.0  # BOUND: sqlite3 wiederholt ein belegtes Ziel sonst endlos
+
+
 class SQLiteWALManager:
     """Single-Writer / Multi-Reader WAL-Manager für synapse.db."""
 
@@ -840,6 +843,24 @@ class SQLiteWALManager:
                 tx._discard_callbacks()
                 raise
             tx._run_post_commit()
+
+    def replace_content(self, source: Path) -> None:
+        """Ersetzt den gesamten Inhalt in einer Transaktion; andere Verbindungen und Prozesse sehen danach den neuen."""
+        deadline = time.monotonic() + _REPLACE_TIMEOUT_S
+
+        def give_up(_status: int, _remaining: int, _total: int) -> None:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Die Datenbank ist gerade durch ein anderes Programm belegt.")
+
+        with self._write_lock:
+            # Eigene Verbindung: Nur fremde Schreibvorgänge ändern data_version, woran die Engine den Wechsel erkennt.
+            src = sqlite3.connect(source)
+            dst = sqlite3.connect(self.db_path, timeout=self.config.busy_timeout_ms / 1000.0)
+            try:
+                src.backup(dst, progress=give_up)
+            finally:
+                dst.close()
+                src.close()
 
     def get_data_version(self) -> int:
         with self._write_lock:

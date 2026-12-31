@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from synapse_cls.api_server import resolve_api_token, run_api_server
+from synapse_cls.backups import Backups, DailyBackup
 from synapse_cls.config import SynapseConfig
 from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
@@ -230,7 +231,8 @@ def _run(argv: Sequence[str]) -> int:
 
         try:
             mcp_server = create_mcp_server(engine, vault_dir=vault_target)
-            mcp_server.run()
+            with DailyBackup(Backups(engine, paths.backup_dir)):
+                mcp_server.run()
         finally:
             engine.close()
         return 0
@@ -241,6 +243,7 @@ def _run(argv: Sequence[str]) -> int:
         port=args.port,
         api_token=api_token,
         config_dir=paths.config_dir,
+        backup_dir=paths.backup_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
         open_browser=open_browser,

@@ -136,6 +136,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         port=args.port,
         api_token=api_token,
         config_dir=paths.config_dir,
+        backup_dir=paths.backup_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
     )

@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError
 
+from synapse_cls.backups import Backups, DailyBackup
 from synapse_cls.bridges import (
     BridgeDirection,
     list_bridge_states,
@@ -1640,7 +1641,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ws_target = Path(ws_env).expanduser().resolve() if ws_env else None
     try:
         mcp_server = create_mcp_server(engine, vault_dir=vault_target, workspace_dir=ws_target)
-        mcp_server.run()
+        with DailyBackup(Backups(engine, paths.backup_dir)):
+            mcp_server.run()
     finally:
         engine.close()
     return 0

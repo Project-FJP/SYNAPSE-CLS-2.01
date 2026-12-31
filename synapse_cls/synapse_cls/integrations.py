@@ -73,12 +73,17 @@ class Program(NamedTuple):
 
 
 def _claude_desktop(places: Places) -> tuple[Path, list[Path]]:
-    folder = places.roaming / "Claude"
+    name = "claude_desktop_config.json"
+    folders = [places.roaming / "Claude"]
     if places.platform == "win32":
-        # Die Fassung aus dem Store liest eine umgeleitete Kopie des Ordners, nicht %APPDATA%.
-        redirected = sorted(places.local.glob("Packages/Claude_*/LocalCache/Roaming/Claude"))
-        folder = redirected[0] if redirected else folder
-    return folder / "claude_desktop_config.json", [folder]
+        # Paketierte Fassungen lesen einen eigenen Ordner, nicht %APPDATA%; der alte bleibt oft daneben liegen.
+        packaged = ("Claude-Data/anthropicpbc.claude_*", "Packages/Claude_*/LocalCache/Roaming/Claude")
+        folders = [f for pattern in packaged for f in sorted(places.local.glob(pattern))] + folders
+    configs = [folder / name for folder in folders if (folder / name).is_file()]
+    if configs:
+        return max(configs, key=lambda path: path.stat().st_mtime), folders
+    folder = next((folder for folder in folders if folder.is_dir()), folders[-1])
+    return folder / name, [folder]
 
 
 def _antigravity(places: Places) -> tuple[Path, list[Path]]:
