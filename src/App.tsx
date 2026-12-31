@@ -1366,7 +1366,7 @@ export default function App() {
       {win.kind === 'settings' && (
         <SettingsWindow
           settings={settings}
-          meaningApiBase={backend.mode === 'connected' ? backend.apiBase : null}
+          panelApiBase={backend.mode === 'connected' ? backend.apiBase : null}
           saving={savingSettings}
           onSaveSettings={handleSaveSettings}
           onReloadSettings={handleReloadSettings}

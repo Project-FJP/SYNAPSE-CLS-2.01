@@ -81,6 +81,8 @@ from synapse_cls.ops import (
     resolve_allowed_vault_dirs,
     sync_obsidian_vault,
 )
+from synapse_cls.updates import Updater
+from synapse_cls.version import __version__
 
 _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
@@ -344,6 +346,10 @@ class MeaningRequest(BaseModel):
     enabled: bool
 
 
+class UpdateRequest(BaseModel):
+    action: Literal["check", "install", "restart"]
+
+
 def _extract_bearer_token(auth_header: str | None) -> str | None:
     if not auth_header:
         return None
@@ -360,6 +366,12 @@ def _parse_cors_origins() -> list[str]:
         return list(_DEFAULT_CORS_ORIGINS)
     origins = [item.strip() for item in raw.split(",") if item.strip()]
     return origins or list(_DEFAULT_CORS_ORIGINS)
+
+
+def _require_loopback_client(request: Request, what: str) -> None:
+    client_host = request.client.host if request.client else ""
+    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        raise HTTPException(status_code=403, detail=f"{what} nur über Loopback (localhost) zulässig.")
 
 
 def _is_local_url(url: str) -> bool:
@@ -390,6 +402,7 @@ def create_app(
     static_dir: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
     launch_codes: LaunchCodes | None = None,
+    updater: Updater | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -419,10 +432,11 @@ def create_app(
         finally:
             engine.stop_sleep_scheduler()
 
-    app = FastAPI(title="SYNAPSE-CLS API", version="6.4.0", lifespan=lifespan)
+    app = FastAPI(title="SYNAPSE-CLS API", version=__version__, lifespan=lifespan)
     app.state.synapse_engine = engine
     meaning_setup = MeaningSetup(engine)
     app.state.meaning_setup = meaning_setup
+    active_updater = updater or Updater(None)
 
     def _is_public_ui_file(request: Request) -> bool:
         """Nur vorhandene UI-Dateien, deren Pfad zu keiner API-Route gehört, sind ohne Token lesbar."""
@@ -506,7 +520,7 @@ def create_app(
                 return {"status": "ok", "auth_required": True}
         return {
             "status": "ok",
-            "version": "6.4.0",
+            "version": __version__,
             "auth_enabled": auth_enabled,
             "auth_required": auth_enabled,
             "preset": synced_engine.config.preset.name,
@@ -548,6 +562,24 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return meaning_setup.status()
+
+    @app.get("/api/update")
+    def api_update() -> dict[str, Any]:
+        return active_updater.status()
+
+    @app.post("/api/update")
+    def api_run_update(req: UpdateRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Updates sind")
+        step = {
+            "check": active_updater.check,
+            "install": active_updater.install,
+            "restart": active_updater.request_restart,
+        }[req.action]
+        try:
+            step()
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return active_updater.status()
 
     @app.get("/api/auth/check")
     def api_auth_check() -> dict[str, Any]:
@@ -1253,12 +1285,7 @@ def create_app(
 
     @app.post("/api/shutdown")
     def api_shutdown(request: Request, synced_engine: SyncedEngine) -> dict[str, Any]:
-        client_host = request.client.host if request.client else ""
-        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
-            raise HTTPException(
-                status_code=403,
-                detail="Graceful Shutdown ist nur über Loopback (localhost) zulässig.",
-            )
+        _require_loopback_client(request, "Graceful Shutdown ist")
 
         def _trigger_graceful_exit() -> None:
             try:

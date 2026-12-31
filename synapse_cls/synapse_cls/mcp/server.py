@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import html
-import importlib.metadata
 import json
 import os
 import sys
@@ -46,6 +45,7 @@ from synapse_cls.ops import (
     run_schema_migrations,
 )
 from synapse_cls.ops import sync_obsidian_vault as _ops_sync_obsidian_vault
+from synapse_cls.version import __version__
 
 OutputFormat = Literal["auto", "markdown", "yaml", "json", "toon"]
 FormatPurpose = Literal[
@@ -92,13 +92,6 @@ _SIMILARITY_NOTICE = (
     "The first record is close in meaning to the query, but closeness does not prove that it answers the query. "
     "Read its text before using it."
 )
-
-
-def _get_package_version() -> str:
-    try:
-        return importlib.metadata.version("synapse-cls")
-    except importlib.metadata.PackageNotFoundError:
-        return "6.4.0"
 
 
 class _FallbackToolError(RuntimeError):
@@ -1001,7 +994,7 @@ class SynapseMCPTools:
         pending_conflicts = sum(1 for c in open_conflicts if c.resolution_state.value == "OPEN")
         return {
             "status": "ok",
-            "version": _get_package_version(),
+            "version": __version__,
             "db_path": str(self.engine.storage.db_path),
             "preset": self.engine.config.preset.name,
             "semantic_backend": self.engine.encoder.semantic_encoder.backend_name,

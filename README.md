@@ -2,13 +2,20 @@
 
 **Sparse Yielding Neuromorphic-Adaptive Predictive Semantic-Episodic Complementary Learning System**
 
-**Release:** `v6.4.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
+**Release:** `v6.5.0` Local-First Cognitive Architecture, Bi-Temporal Memory, Tenant/ACL Isolation, Local Bridges & Observatory Desktop
 
 SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-learning architecture for AI agents. Instead of relying on static vector databases or naive RAG pipelines, it combines **Complementary Learning Systems (CLS)**, **8,192-bit Sparse Distributed Representations (SDRs)**, **quantum-inspired unitary phasor algebra**, **neuromodulated plasticity**, **source monitoring**, and **4%-guarded synaptic pruning** to enable continual adaptation without catastrophic forgetting or silent hallucinations.
 
 > **Engineering Stance:** SYNAPSE-CLS uses neuroscience and quantum-inspired linear algebra as algorithmic tools, not as a 1:1 biophysical simulation. It is built for **adaptability, sub-5ms sparse retrieval, auditability, and deterministic unlearning**.
 
 ---
+
+## What's New in `v6.5.0`
+
+* **Updates with one click (Windows EXE):** *Einstellungen → Programm-Update* looks for a new release, checks its SHA-256 checksum, starts it once as a test and then replaces `synapse-cls.exe` in place. Name and folder stay the same, so Claude and Hermes keep finding it; they use the new version after their next start. SYNAPSE contacts GitHub only when you click. The checksum detects damaged downloads, not a compromised GitHub account.
+* **Independent of the repository name:** The update check uses the fixed repository number, so renaming the repository does not break it.
+
+The step from 6.4.0 to 6.5.0 is the last one by hand, because 6.4.0 does not know this function yet.
 
 ## What's New in `v6.4.0`
 
@@ -104,7 +111,7 @@ Existing databases are indexed on first open; run `synapse-ctl backup` before up
 
 ```text
 .
-├── synapse_cls/                         # Primary modular Python package (v6.4.0, Python >=3.12)
+├── synapse_cls/                         # Primary modular Python package (Python >=3.12)
 │   ├── pyproject.toml                   # Metadata, dependencies, [api,mcp,meaning,semantic,llm,dev,all], CLI script
 │   ├── synapse_cls/
 │   │   ├── __init__.py                  # Public exports (SynapseEngine, SynapseConfig, models, bridges, ops)

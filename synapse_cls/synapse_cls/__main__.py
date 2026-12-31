@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.metadata
 import json
 import os
 import sys
@@ -17,6 +16,7 @@ from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.core.extensions import multi_hop_reason
 from synapse_cls.core.meaning import runtime_available, runtime_config
 from synapse_cls.desktop import free_port, is_double_click, link_to_running_instance, show
+from synapse_cls.frozen import keep_modules_loadable
 from synapse_cls.meaning_setup import install_meaning_model
 from synapse_cls.models import ContextMetadata, SemanticTriple
 from synapse_cls.ops import (
@@ -25,6 +25,8 @@ from synapse_cls.ops import (
     resolve_runtime_paths,
     run_schema_migrations,
 )
+from synapse_cls.updates import AFTER_UPDATE_FLAG, restart
+from synapse_cls.version import __version__
 
 
 def _resolve_static_dir(explicit: str | None) -> Path | None:
@@ -77,7 +79,7 @@ def run_selftest() -> dict[str, Any]:
             unlearned = engine.unlearn_tag(agent_id="system_admin", tag="selftest")
             return {
                 "status": "ok",
-                "version": importlib.metadata.version("synapse-cls"),
+                "version": __version__,
                 "semantic_backend": engine.encoder.semantic_encoder.backend_name,
                 "meaning_runtime": runtime_available(),
                 "accepted": rem.accepted,
@@ -111,6 +113,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Öffnet die Oberfläche angemeldet im Browser; Standard beim Doppelklick auf die EXE.",
     )
+    parser.add_argument(AFTER_UPDATE_FLAG, action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--db-path",
         default=str(paths.db_path),
@@ -153,11 +156,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     interactive = sys.stdin is not None and sys.stdin.isatty()
-    if not is_double_click(raw_argv, frozen=bool(getattr(sys, "frozen", False)), interactive=interactive):
+    frozen = bool(getattr(sys, "frozen", False))
+    if frozen:
+        keep_modules_loadable()
+    if is_double_click(raw_argv, frozen=frozen, interactive=interactive):
+        raw_argv = ["--desktop"]
+    elif not (interactive and AFTER_UPDATE_FLAG in raw_argv):
         return _run(raw_argv)
-    # Nach einem Doppelklick schließt sich das Fenster sofort; ein Fehler muss vorher lesbar sein.
+    # Nach Doppelklick oder Update schließt sich das Fenster sofort; ein Fehler muss vorher lesbar sein.
     try:
-        code = _run(["--desktop"])
+        code = _run(raw_argv)
     except Exception as exc:
         traceback.print_exc()
         print(f"\nSYNAPSE konnte nicht starten: {exc}", file=sys.stderr)
@@ -185,13 +193,18 @@ def _run(argv: Sequence[str]) -> int:
     if args.mode == "install-model":
         return install_meaning_model(paths)
 
+    open_browser = False
     if args.desktop and args.mode == "api":
         link = link_to_running_instance(paths.config_dir)
         if link is not None:
             print("SYNAPSE läuft bereits, die Oberfläche wird geöffnet.", file=sys.stderr)
             show(link)
             return 0
-        args.port = free_port(args.host, args.port)
+        wanted = args.port
+        # Nach einem Update gibt der alte Prozess den Port erst mit Verzögerung frei.
+        args.port = free_port(args.host, wanted, patience_s=15.0 if args.after_update else 0.0)
+        # Der offene Tab lädt sich selbst neu, solange die Adresse gleich bleibt.
+        open_browser = not args.after_update or args.port != wanted
 
     api_token: str | None = None
     if args.mode == "api":
@@ -222,7 +235,7 @@ def _run(argv: Sequence[str]) -> int:
             engine.close()
         return 0
 
-    run_api_server(
+    wants_restart = run_api_server(
         engine,
         host=args.host,
         port=args.port,
@@ -230,8 +243,11 @@ def _run(argv: Sequence[str]) -> int:
         config_dir=paths.config_dir,
         vault_dir=vault_target,
         static_dir=_resolve_static_dir(args.static_dir),
-        open_browser=args.desktop,
+        open_browser=open_browser,
     )
+    if wants_restart:
+        kept = [arg for arg in argv if arg != AFTER_UPDATE_FLAG]
+        restart(Path(sys.executable), [*kept, "--port", str(args.port), AFTER_UPDATE_FLAG])
     return 0
 
 
