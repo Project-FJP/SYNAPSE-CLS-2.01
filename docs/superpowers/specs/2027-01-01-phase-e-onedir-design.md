@@ -34,8 +34,11 @@ Hermes und Claude (2,9 s bis zur Antwort auf `tools/list`). Als Programmordner g
 ## Randbedingungen
 
 - `--mode mcp` unverändert; Konsolen-EXE (kein `--windowed`), kein `--splash`; `--mode api` bleibt.
-- Die installierte EXE `C:\Users\Frani\SYNAPSE-6.3.0\synapse-cls.exe` und die gemeinsame Datenbank nie anfassen;
-  Tests und Probeläufe nur in Temp-Ordnern mit `SYNAPSE_CONFIG_DIR`, `SYNAPSE_DATA_DIR`, `--db-path`.
+- MCP lädt beim Start `__main__`, `api_server`, `desktop`, `frozen` und `updates`. Neue Module (`update_archive`,
+  `zipfile`) importiert `updates.py` darum nur innerhalb der Funktionen, die sie brauchen; der Modulsatz von MCP
+  bleibt gleich.
+- Die installierte EXE auf dem PC des Nutzers und die gemeinsame Datenbank nie anfassen; Tests und Probeläufe nur in
+  Temp-Ordnern mit `SYNAPSE_CONFIG_DIR`, `SYNAPSE_DATA_DIR`, `--db-path`.
 - Alte Updater (bis v6.9.0) suchen nur das Asset `synapse-cls.exe` und tauschen genau eine Datei.
 - Windows (gemessen): Eine laufende EXE lässt sich umbenennen, nicht überschreiben. Geladene DLLs und offene Dateien
   sperren ihren Ordner gegen Umbenennen; ohne offene Datei klappt es.
@@ -126,6 +129,13 @@ Eine ZIP einsetzen (derselbe Ablauf für Update und Umstellung):
 Damit die Tests auch unter Linux laufen, ist die Entscheidung „ZIP benutzen“ eine eigene Funktion, die Tests ersetzen
 können; der Name der EXE in der ZIP folgt dem heutigen `ASSET`-Namen der Plattform.
 
+### Konsole (`desktop.owns_console`)
+
+Eine Einzeldatei läuft als zwei Prozesse; darum zählt heute der Elternprozess (der Entpacker) als eigener, wenn
+SYNAPSE prüft, ob die Konsole nur ihm gehört. Im Programmordner gibt es nur einen Prozess: Der Elternprozess wäre etwa
+das `cmd.exe`, aus dem jemand SYNAPSE ohne Argumente startet, und SYNAPSE blendete dessen Konsole aus. Künftig zählt
+der Elternprozess nur bei der Einzeldatei (`contents_dir() is None`).
+
 ### Aufräumen (`remove_leftovers`, beim Start von Desktop und API wie heute)
 
 - Wie heute: `synapse-cls.old-*.exe`, verwaiste `synapse-cls.new-*.exe` (älter als 24 h); neu auch
@@ -175,6 +185,7 @@ können; der Name der EXE in der ZIP folgt dem heutigen `ASSET`-Namen der Plattf
 - Echter PyInstaller-Test wie `test_running_program_survives_the_replacement_of_its_file`, aber mit `--onedir
   --contents-directory` (läuft auch unter Linux in CI).
 - Oberfläche: Texte für `migrates` und `unpacking`.
+- Konsole: Doppelklick (nur eigene Prozesse) gegen Start aus einer fremden Konsole, für beide Formen.
 
 ### Doku
 
@@ -188,7 +199,8 @@ README: Abschnitt „Updates with one click“ und der Release-Abschnitt (Progra
 - MCP-Prüfung für beide: stdout nur JSON-RPC, `initialize` und `tools/list` mit 23 Werkzeugen.
 - Messung am selben PC, Median aus 5 Läufen nach einem Aufwärmlauf: Fenster, Oberfläche, MCP-Start; Vergleich mit
   Phase D. Erwartet ≈ 0,9 s / 1,7 s / 1,2 s.
-- Im Desktop-Modus des Programmordners ist die Konsole ausgeblendet.
+- Im Desktop-Modus des Programmordners ist die Konsole nach einem Doppelklick ausgeblendet; startet man ihn aus
+  einer anderen Konsole, bleibt diese sichtbar.
 - Commits auf `desktop/phase-e-onedir`, kein Push, kein PR ohne Rückfrage.
 
 ## Festlegungen, die ich getroffen habe
