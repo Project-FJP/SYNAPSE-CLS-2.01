@@ -285,6 +285,8 @@ class DesktopApp:
         self._base_url: str | None = None
         self._codes: LaunchCodes | None = None
         self._boot_thread: threading.Thread | None = None
+        self._pending_status: str | None = None
+        self._main_loaded = False
         self._closing = False
         self._menus_enabled: set[str] = set()
 
@@ -346,14 +348,32 @@ class DesktopApp:
             thread.join(timeout)
 
     def status(self, text: str) -> None:
+        """Neuer Text im Ladebildschirm. Wartet nicht auf die Seite: Der Server-Start darf dafür nicht stehen bleiben.
+
+        Ist der Ladebildschirm noch nicht geladen, zeigt `_watch` den Text, sobald er es ist.
+        """
         window = self._main
         if window is None or self._base_url is not None:
             return
+        # Eigenes Merkmal statt events.loaded: pywebview setzt das erst nach dem Start der Ereignis-Threads. Unter der
+        # Sperre zeigt den Text so sicher einer von beiden, dieser Aufruf oder _watch.
+        with self._lock:
+            self._pending_status = text
+            loaded = self._main_loaded
+        if loaded:
+            self._show_status(window)
+
+    def _show_status(self, window: Any) -> None:
+        text = self._pending_status
+        if text is None or self._base_url is not None:
+            return
+        # run_js statt evaluate_js: braucht pywebviews Brücke nicht, das Skript stammt vom Ladebildschirm selbst.
         with contextlib.suppress(Exception):
-            if window.events.loaded.wait(5):
-                window.evaluate_js(f"window.__synapseStatus && window.__synapseStatus({json.dumps(text)})")
+            window.run_js(f"window.__synapseStatus && window.__synapseStatus({json.dumps(text)})")
 
     def fail(self, message: str) -> None:
+        # Sonst schriebe _watch den letzten Ladehinweis über die Fehlermeldung, sobald die Fehlerseite geladen ist.
+        self._pending_status = None
         window = self._main
         if window is not None:
             with contextlib.suppress(Exception):
@@ -408,6 +428,10 @@ class DesktopApp:
             if not self._debug and uid not in self._menus_enabled:
                 self._menus_enabled.add(uid)
                 _with_webview(window, _enable_default_menus)
+            if track_state:
+                with self._lock:
+                    self._main_loaded = True
+                self._show_status(window)
 
         window.events.shown += on_shown
         window.events.loaded += on_loaded

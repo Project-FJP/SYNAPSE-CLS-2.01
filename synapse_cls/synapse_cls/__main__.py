@@ -11,7 +11,10 @@ import threading
 import traceback
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from synapse_cls.core.engine import SynapseEngine
 
 
 def _starts_desktop(argv: Sequence[str]) -> bool:
@@ -24,7 +27,8 @@ def _starts_desktop(argv: Sequence[str]) -> bool:
 
 
 def _preload_window_runtime() -> None:
-    """Lädt .NET und WinForms im Hintergrund, während unten das Paket importiert wird: Das Fenster erscheint früher.
+    """Lädt .NET und WinForms im Hintergrund, während der Start bis zum Fenster weiterläuft: Das Fenster wartet sonst
+    als Erstes darauf.
 
     Nur Laufzeit und Assembly, nicht pywebviews WinForms-Modul: Ohne WebView2 schaltete das auf MSHTML um.
     """
@@ -45,26 +49,21 @@ def _preload_window_runtime() -> None:
 if __name__ == "__main__" and sys.platform == "win32" and _starts_desktop(sys.argv[1:]):
     _preload_window_runtime()
 
+# Hier nur Module, die selbst nur die Standardbibliothek laden (das Paket lädt seine öffentlichen Namen verzögert).
+# Die Engine (numpy, pydantic), der Server und die übrigen schweren Teile laden die Funktionen unten erst, wenn ein
+# Modus sie braucht: So steht das Fenster der Desktop-App, bevor sie geladen sind. MCP lädt sie in _run, bevor der
+# Server das erste Protokollbyte schreibt.
 from synapse_cls import desktop
 from synapse_cls.api_server import ServerHooks, resolve_api_token, run_api_server
-from synapse_cls.backups import Backups, DailyBackup
-from synapse_cls.config import SynapseConfig
-from synapse_cls.core.engine import SynapseEngine
-from synapse_cls.core.extensions import multi_hop_reason
-from synapse_cls.core.meaning import runtime_available, runtime_config
 from synapse_cls.desktop import free_port, is_double_click, link_to_running_instance, show
 from synapse_cls.frozen import keep_modules_loadable
-from synapse_cls.meaning_setup import install_meaning_model
-from synapse_cls.models import ContextMetadata, SemanticTriple
 from synapse_cls.ops import (
     ensure_runtime_directories,
     load_user_env,
     resolve_runtime_paths,
     run_schema_migrations,
 )
-from synapse_cls.session_context import session_context
 from synapse_cls.updates import AFTER_UPDATE_FLAG, restart
-from synapse_cls.vault import BackgroundVaultSync, VaultSync
 from synapse_cls.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -89,6 +88,12 @@ def _resolve_static_dir(explicit: str | None) -> Path | None:
 
 def run_selftest() -> dict[str, Any]:
     """Führt einen deterministischen Offline-Selbsttest gegen das Paket synapse_cls durch."""
+    from synapse_cls.config import SynapseConfig
+    from synapse_cls.core.engine import SynapseEngine
+    from synapse_cls.core.extensions import multi_hop_reason
+    from synapse_cls.core.meaning import runtime_available
+    from synapse_cls.models import ContextMetadata, SemanticTriple
+
     with tempfile.TemporaryDirectory(prefix="synapse-cls-selftest-") as tmpdir:
         db_path = Path(tmpdir) / "selftest.db"
         engine = SynapseEngine(db_path=db_path, config=SynapseConfig())
@@ -238,6 +243,8 @@ def _run(argv: Sequence[str]) -> int:
         return 0 if report.get("status") == "ok" else 1
 
     if args.mode == "context":
+        from synapse_cls.session_context import session_context
+
         try:
             # Windows schriebe sonst in der Codepage der Konsole.
             sys.stdout.buffer.write(session_context(Path(args.db_path)).encode())
@@ -252,6 +259,8 @@ def _run(argv: Sequence[str]) -> int:
     ensure_runtime_directories(paths)
 
     if args.mode == "install-model":
+        from synapse_cls.meaning_setup import install_meaning_model
+
         return install_meaning_model(paths)
 
     if args.mode == "desktop" and args.browser:
@@ -289,6 +298,9 @@ def _run(argv: Sequence[str]) -> int:
             print(f"Fehler: {exc}", file=sys.stderr)
             return 2
 
+    from synapse_cls.core.engine import SynapseEngine
+    from synapse_cls.core.meaning import runtime_config
+
     engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
     run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
     engine.initialize(hydrate=True)
@@ -296,7 +308,9 @@ def _run(argv: Sequence[str]) -> int:
     vault_target = paths.vault_dir if args.vault_dir.strip() or os.environ.get("SYNAPSE_VAULT_DIR", "").strip() else None
 
     if args.mode == "mcp":
+        from synapse_cls.backups import Backups, DailyBackup
         from synapse_cls.mcp.server import create_mcp_server
+        from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
         try:
             mcp_server = create_mcp_server(engine, vault_dir=vault_target)
@@ -322,6 +336,27 @@ def _run(argv: Sequence[str]) -> int:
         kept = [arg for arg in argv if arg != AFTER_UPDATE_FLAG]
         restart(Path(sys.executable), [*kept, "--port", str(args.port), AFTER_UPDATE_FLAG])
     return 0
+
+
+def _prewarm_boot_modules() -> threading.Thread:
+    """Importiert im Hintergrund, was boot() gleich braucht: Engine (numpy, pydantic) und Server (uvicorn, FastAPI).
+
+    RATIONALE: Das Fenster wartet zuerst rund 200 ms auf .NET, ohne Python zu rechnen; die Importe nutzen diese Zeit.
+    Nicht mit numpy beginnen: Dessen Import rechnet selbst viel und hielte das Fenster gemessen um 200 ms auf.
+    """
+
+    def load() -> None:
+        try:
+            import uvicorn  # noqa: F401
+
+            import synapse_cls.api.app  # noqa: F401
+            import synapse_cls.core.engine  # noqa: F401
+        except Exception:  # boot() importiert selbst noch einmal und zeigt den Fehler im Fenster
+            logger.debug("Vorladen der Servermodule fehlgeschlagen", exc_info=True)
+
+    thread = threading.Thread(target=load, name="prewarm-boot", daemon=True)
+    thread.start()
+    return thread
 
 
 def _run_desktop(args: argparse.Namespace, argv: Sequence[str], paths: Any) -> int | None:
@@ -362,6 +397,8 @@ def _run_desktop(args: argparse.Namespace, argv: Sequence[str], paths: Any) -> i
         # Ein anderer Doppelklick startet gerade; sein Fenster ist schon zu sehen.
         desktop.wait_for_running_window(paths.config_dir, timeout_s=30.0)
         return 0
+    # Ab hier startet dieser Prozess die App: Die schweren Module laden, während das Fenster auf .NET wartet.
+    prewarm = _prewarm_boot_modules()
 
     static_dir = _resolve_static_dir(args.static_dir)
     if static_dir is None:
@@ -390,6 +427,12 @@ def _run_desktop(args: argparse.Namespace, argv: Sequence[str], paths: Any) -> i
     def boot() -> None:
         engine: SynapseEngine | None = None
         try:
+            # Nie zwei Threads, die zugleich dieselben Paketmodule importieren (zirkuläre Importe!): erst das Vorladen
+            # abwarten. Die Importe unten sind danach schon erledigt.
+            prewarm.join()
+            from synapse_cls.core.engine import SynapseEngine
+            from synapse_cls.core.meaning import runtime_config
+
             engine = SynapseEngine(db_path=paths.db_path, config=runtime_config(paths.data_dir))
             run_schema_migrations(engine.storage, backup_dir=paths.backup_dir)
             engine.initialize(hydrate=True)

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -139,6 +141,83 @@ def test_window_runtime_is_preloaded_only_for_desktop_starts() -> None:
     assert _starts_desktop(["--mode", "selftest"]) is False
     assert _starts_desktop(["--desktop"]) is False
     assert _starts_desktop(["--mode", "desktop", "--browser"]) is False
+
+
+def test_entry_point_leaves_engine_and_server_for_later() -> None:
+    """Startzeit: Einstieg und Argumente laden weder Engine (numpy, pydantic) noch Server noch pywebview.
+
+    Die Desktop-App zeigt ihr Fenster, während diese Module laden; MCP lädt sie in _run, bevor es antwortet.
+    """
+    import subprocess
+
+    heavy = ("numpy", "pydantic", "fastapi", "uvicorn", "synapse_cls.core.engine", "synapse_cls.api.app", "webview")
+    code = f"import sys, synapse_cls.__main__ as m; m._parse_args([]); print([n for n in {heavy!r} if n in sys.modules])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120)
+    assert out.stdout.strip() == "[]"
+
+
+def test_package_names_load_on_first_use() -> None:
+    """`import synapse_cls` lädt seine öffentlichen Namen erst beim Zugriff (PEP 562); erreichbar bleiben alle."""
+    import synapse_cls
+    from synapse_cls.core.engine import SynapseEngine as engine_class
+
+    assert synapse_cls.SynapseEngine is engine_class
+    assert all(getattr(synapse_cls, name) is not None for name in synapse_cls.__all__)
+    assert set(synapse_cls.__all__) <= set(dir(synapse_cls))
+    with pytest.raises(AttributeError):
+        _ = synapse_cls.GibtEsNicht
+
+
+class _Handlers:
+    """Wie ein pywebview-Ereignis: `+=` hängt an; fire() ruft hier gleich im Test-Thread auf."""
+
+    def __init__(self) -> None:
+        self.funcs: list[Callable[[], None]] = []
+
+    def __iadd__(self, func: Callable[[], None]) -> _Handlers:
+        self.funcs.append(func)
+        return self
+
+    def fire(self) -> None:
+        for func in self.funcs:
+            func()
+
+
+class _FakeWindow:
+    uid = "master"
+
+    def __init__(self) -> None:
+        names = ("shown", "loaded", "minimized", "maximized", "restored", "moved", "resized", "closing", "closed")
+        self.events = SimpleNamespace(**{name: _Handlers() for name in names})
+        self.scripts: list[str] = []
+        self.pages: list[str] = []
+
+    def run_js(self, script: str) -> None:
+        self.scripts.append(script)
+
+    def load_html(self, html: str) -> None:
+        self.pages.append(html)
+
+
+def test_loading_hint_does_not_hold_up_the_start(tmp_path: Path) -> None:
+    """Der Server-Start wartet nicht auf den Ladebildschirm: Den letzten Hinweis zeigt das Fenster, sobald es geladen ist."""
+    from synapse_cls.desktop_window import DesktopApp
+
+    app = DesktopApp(tmp_path, tmp_path / "webview")
+    window = _FakeWindow()
+    app._main = window
+    app._watch(window, track_state=True)
+
+    app.status("Oberfläche wird geladen …")
+    assert window.scripts == []
+    window.events.loaded.fire()
+    assert window.scripts == [f"window.__synapseStatus && window.__synapseStatus({json.dumps('Oberfläche wird geladen …')})"]
+    app.status("Gleich da")
+    assert window.scripts[-1].endswith(f"({json.dumps('Gleich da')})")
+
+    app.fail("kaputt")
+    window.events.loaded.fire()  # Fehlerseite geladen: Kein alter Hinweis überschreibt die Meldung.
+    assert len(window.scripts) == 2 and "kaputt" in window.pages[-1]
 
 
 def test_ui_scale_is_clamped_for_the_webview_zoom() -> None:

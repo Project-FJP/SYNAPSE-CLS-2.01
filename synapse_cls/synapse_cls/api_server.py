@@ -6,13 +6,16 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from synapse_cls.backups import Backups, DailyBackup
-from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
-from synapse_cls.vault import BackgroundVaultSync, VaultSync
+
+if TYPE_CHECKING:
+    # Die Desktop-App braucht resolve_api_token und ServerHooks, bevor ihr Fenster steht; die Engine (numpy,
+    # pydantic) lädt erst run_api_server.
+    from synapse_cls.core.engine import SynapseEngine
 
 
 @dataclass
@@ -82,6 +85,8 @@ def run_api_server(
     import uvicorn
 
     from synapse_cls.api.app import create_app
+    from synapse_cls.backups import Backups, DailyBackup
+    from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
     # Nur mit Oberfläche und Token auf dem eigenen Rechner lässt sich die Instanz per Doppelklick öffnen.
     codes = LaunchCodes() if static_dir and api_token and is_loopback_host(host) else None
