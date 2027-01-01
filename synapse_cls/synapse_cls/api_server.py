@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
+from synapse_cls.frozen import contents_dir
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
 
@@ -106,8 +107,9 @@ def run_api_server(
         timer.start()
 
     executable = Path(sys.executable) if getattr(sys, "frozen", False) else None
+    contents = contents_dir() if executable is not None else None
     if executable is not None:
-        remove_leftovers(executable)
+        remove_leftovers(executable, contents)
 
     backups = Backups(engine, backup_dir)
     vault = VaultSync(engine, config_dir)
@@ -122,7 +124,10 @@ def run_api_server(
             shutdown_callback=request_shutdown,
             launch_codes=codes,
             updater=Updater(
-                executable, on_restart=request_restart, before_swap=lambda: backups.create("update")
+                executable,
+                contents=contents,
+                on_restart=request_restart,
+                before_swap=lambda: backups.create("update"),
             ),
             backups=backups,
             vault=vault,

@@ -131,15 +131,28 @@ def _replace(source: Path, target: Path) -> None:
     os.replace(source, target)
 
 
-def remove_leftovers(executable: Path) -> None:
-    """Löscht frühere Versionen; was noch läuft, sperrt Windows, und der nächste Start versucht es erneut."""
+def remove_leftovers(executable: Path, contents: Path | None = None) -> None:
+    """Löscht frühere Versionen; was noch läuft, sperrt Windows, und der nächste Start versucht es erneut.
+
+    Dazu gehören abgebrochene Downloads (EXE und ZIP, nach 24 h) und Versionsordner `_internal-*`, die niemand mehr
+    benutzt; `contents` ist der eigene. `--mode mcp` ruft das nie auf.
+    """
     for path in executable.parent.glob(f"{executable.stem}.old-*{executable.suffix}"):
         with contextlib.suppress(OSError):
             path.unlink()
-    for path in executable.parent.glob(f"{executable.stem}.new-*{executable.suffix}"):
-        with contextlib.suppress(OSError):
-            if time.time() - path.stat().st_mtime > _ABANDONED_AFTER_S:
-                path.unlink()
+    for pattern in (f"{executable.stem}.new-*{executable.suffix}", f"{executable.stem}.new-*.zip"):
+        for path in executable.parent.glob(pattern):
+            with contextlib.suppress(OSError):
+                if time.time() - path.stat().st_mtime > _ABANDONED_AFTER_S:
+                    path.unlink()
+    # RATIONALE: Ob ein Ordner noch benutzt wird, verrät nur Windows (es verweigert dann das Umbenennen). Anderswo
+    # legt SYNAPSE keine Versionsordner an und lässt fremde darum in Ruhe.
+    if _uses_zip():
+        from synapse_cls import update_archive
+
+        update_archive.remove_unused_folders(
+            executable.parent, contents, __version__, abandoned_after_s=_ABANDONED_AFTER_S
+        )
 
 
 def restart(executable: Path, argv: Sequence[str]) -> None:

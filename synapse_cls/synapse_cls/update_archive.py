@@ -10,10 +10,13 @@ import re
 import secrets
 import shutil
 import time
-import zipfile
 import zlib
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    # Nur für Typangaben: Das Aufräumen beim Start von Desktop und API braucht zipfile nicht.
+    import zipfile
 
 FOLDER_PREFIX = "_internal-"
 MAX_ENTRIES = 20_000

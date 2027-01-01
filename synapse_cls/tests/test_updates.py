@@ -210,13 +210,37 @@ def test_failed_swap_restores_the_old_file(exe: Path) -> None:
 
 
 def test_leftovers_are_removed_but_a_running_download_stays(exe: Path) -> None:
-    names = {"old": ".old-1", "abandoned": ".new-1", "running": ".new-2"}
-    paths = {key: exe.with_name(f"{exe.stem}{name}{exe.suffix}") for key, name in names.items()}
+    names = {
+        "old": f".old-1{exe.suffix}",
+        "abandoned": f".new-1{exe.suffix}",
+        "running": f".new-2{exe.suffix}",
+        "abandoned_zip": ".new-3.zip",
+        "running_zip": ".new-4.zip",
+    }
+    paths = {key: exe.with_name(f"{exe.stem}{name}") for key, name in names.items()}
     for path in paths.values():
         path.write_bytes(b"x")
-    os.utime(paths["abandoned"], (1, 1))
+    for key in ("abandoned", "abandoned_zip"):
+        os.utime(paths[key], (1, 1))
     remove_leftovers(exe)
-    assert sorted(exe.parent.iterdir()) == sorted([exe, paths["running"]])
+    assert sorted(exe.parent.iterdir()) == sorted([exe, paths["running"], paths["running_zip"]])
+
+
+def test_leftovers_include_unused_version_folders(exe: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(updates, "_uses_zip", lambda: True)
+    own = exe.parent / f"_internal-{__version__}"
+    own.mkdir()
+    (exe.parent / "_internal-0.0.1").mkdir()
+    remove_leftovers(exe, own)
+    assert sorted(p.name for p in exe.parent.iterdir()) == sorted([exe.name, own.name])
+
+
+def test_other_systems_leave_version_folders_alone(exe: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nur Windows sperrt einen benutzten Ordner gegen Umbenennen; anderswo ließe sich Benutzung nicht erkennen.
+    monkeypatch.setattr(updates, "_uses_zip", lambda: False)
+    (exe.parent / "_internal-0.0.1").mkdir()
+    remove_leftovers(exe, None)
+    assert (exe.parent / "_internal-0.0.1").is_dir()
 
 
 def test_update_api_needs_token_and_a_local_caller(tmp_path: Path) -> None:
