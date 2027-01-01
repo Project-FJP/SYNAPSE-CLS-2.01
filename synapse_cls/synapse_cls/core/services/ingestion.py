@@ -550,6 +550,8 @@ class IngestionService:
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
     ) -> RememberResult:
+        if not ((text or "").strip() or (raw_summary_ref or "").strip() or symbols or triples):
+            raise ValueError("Nothing to remember: pass the note in 'text' (or 'symbols' / 'triples').")
         eng = self._engine
         norm_valid_from = normalize_iso_utc(valid_from_iso)
         norm_valid_to = normalize_iso_utc(valid_to_iso)

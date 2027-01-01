@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Match, Mount
 
 from synapse_cls.backups import BackupError, Backups
@@ -98,6 +98,9 @@ _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
 
 
 class RememberRequest(BaseModel):
+    # Ein vertippter Feldname soll auffallen, statt Inhalt still zu verlieren.
+    model_config = ConfigDict(extra="forbid")
+
     agent_id: str
     tenant_id: str = "default"
     project_id: str = "default"
@@ -121,6 +124,9 @@ class RememberRequest(BaseModel):
 
 
 class RecallRequest(BaseModel):
+    # Ein vertippter Feldname soll auffallen, statt Inhalt still zu verlieren.
+    model_config = ConfigDict(extra="forbid")
+
     query_text: str | None = None
     symbols: list[str] | dict[str, Any] | None = None
     triples: list[SemanticTriple] | None = None
