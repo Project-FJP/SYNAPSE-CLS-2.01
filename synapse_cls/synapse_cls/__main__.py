@@ -26,12 +26,16 @@ def _starts_desktop(argv: Sequence[str]) -> bool:
     return (modes[-1] if modes else "desktop") == "desktop"
 
 
+_window_runtime: threading.Thread | None = None
+
+
 def _preload_window_runtime() -> None:
     """Lädt .NET und WinForms im Hintergrund, während der Start bis zum Fenster weiterläuft: Das Fenster wartet sonst
     als Erstes darauf.
 
     Nur Laufzeit und Assembly, nicht pywebviews WinForms-Modul: Ohne WebView2 schaltete das auf MSHTML um.
     """
+    global _window_runtime
 
     def load() -> None:
         try:
@@ -42,7 +46,19 @@ def _preload_window_runtime() -> None:
         except Exception:  # der eigentliche Start meldet Fehler selbst
             pass
 
-    threading.Thread(target=load, name="preload-window-runtime", daemon=True).start()
+    _window_runtime = threading.Thread(target=load, name="preload-window-runtime", daemon=True)
+    _window_runtime.start()
+
+
+def _wait_for_window_runtime(timeout_s: float = 30.0) -> None:
+    """Wartet, bis das Vorladen von .NET fertig ist, bevor dieser Thread selbst .NET benutzt.
+
+    RATIONALE: pythonnet verträgt keine zwei Threads, die zugleich Assemblies laden und .NET-Typen anlegen. Gemessen:
+    Lud pywebview WinForms, während das Vorladen noch lief, brach der Start ohne Fenster mit InternalPythonnetException
+    ab (Build ohne setuptools: 13 von 16 Starts). Das Fenster braucht .NET ohnehin als Erstes; Warten kostet nichts.
+    """
+    if _window_runtime is not None:
+        _window_runtime.join(timeout_s)
 
 
 # Nie im MCP-Modus: Dort bleibt alles wie es ist (stdout gehört dem Protokoll, keine neuen Importe).
@@ -463,6 +479,7 @@ def _run_desktop(args: argparse.Namespace, argv: Sequence[str], paths: Any) -> i
         # Der Server endete von selbst (Beenden in der Oberfläche oder Update): Fenster schließen.
         app.close_all()
 
+    _wait_for_window_runtime()
     app.run(boot)
     hooks.stop()
     app.join_boot(timeout=30.0)

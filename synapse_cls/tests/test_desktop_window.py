@@ -143,6 +143,25 @@ def test_window_runtime_is_preloaded_only_for_desktop_starts() -> None:
     assert _starts_desktop(["--mode", "desktop", "--browser"]) is False
 
 
+def test_window_waits_until_dotnet_is_preloaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pythonnet verträgt keine zwei Threads, die zugleich .NET laden: Vor dem Fenster wartet der Start das Vorladen ab."""
+    import inspect
+    import threading
+    import time
+
+    import synapse_cls.__main__ as entry
+
+    done = threading.Event()
+    preload = threading.Thread(target=lambda: (time.sleep(0.2), done.set()))
+    preload.start()
+    monkeypatch.setattr(entry, "_window_runtime", preload)
+    entry._wait_for_window_runtime()
+    assert done.is_set()
+
+    source = inspect.getsource(entry._run_desktop)
+    assert source.index("_wait_for_window_runtime()") < source.index("app.run(boot)")
+
+
 def test_entry_point_leaves_engine_and_server_for_later() -> None:
     """Startzeit: Einstieg und Argumente laden weder Engine (numpy, pydantic) noch Server noch pywebview.
 
