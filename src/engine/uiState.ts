@@ -70,6 +70,10 @@ function lastSynced(storage: UiStorage): string | null {
  *
  * Gibt die Funktion zum Anhalten zurück. null heißt: Die Oberfläche lädt neu, oder der Server führt keine Werte (dann
  * bleibt es beim Speicher allein).
+ *
+ * shortcut: Abgeglichen wird der ganze Stand, nicht je Schlüssel. Eine Änderung aus der letzten Sekunde vor dem
+ * Schließen fehlt darum nach einem Portwechsel, und sie geht verloren, sobald dort etwas anderes geändert wird. Auf
+ * Abgleich je Schlüssel umstellen, wenn das vorkommt.
  */
 export async function startUiStateSync(
   server: UiStateServer,
