@@ -159,7 +159,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                 key={key}
                 type="button"
                 onClick={() => handleSelectScenario(key)}
-                className={`px-3 py-1 rounded-full border font-mono text-caption whitespace-nowrap transition-colors duration-120 ${
+                className={`px-3 py-1 rounded-full border font-mono text-caption whitespace-nowrap transition-colors ${
                   isActive
                     ? 'bg-primary-container border-primary text-on-primary-container'
                     : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-outline'
@@ -174,7 +174,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
         <button
           type="button"
           onClick={handleRunSimulation}
-          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors duration-120 hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Play className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Run Trace Simulation</span>

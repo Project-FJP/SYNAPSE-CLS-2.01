@@ -3,6 +3,7 @@ import { CheckCircle2, FileText, FolderOpen, Play, Save, ShieldAlert } from 'luc
 import type { DiagnosticCheckResult, OsFileEntry, SystemInfoSnapshot } from '../../core/types';
 import { osClient } from '../../engine/osClient';
 import { SYNAPSE_GLOSSARY } from '../TermHint';
+import { BusyButton } from '../Busy';
 
 interface HelpDiagnosticsWindowProps {
   systemInfo: SystemInfoSnapshot | null;
@@ -99,15 +100,16 @@ export function HelpDiagnosticsWindow({
             >
               Systemdaten laden
             </button>
-            <button
+            <BusyButton
               type="button"
-              disabled={runningDiagnostics}
+              busy={runningDiagnostics}
+              busyLabel="Prüfe …"
+              icon={<Play className="w-3.5 h-3.5" aria-hidden="true" />}
               onClick={onRunDiagnostics}
               className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium disabled:opacity-50"
             >
-              <Play className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{runningDiagnostics ? 'Prüfe...' : 'Selbsttest starten'}</span>
-            </button>
+              Selbsttest starten
+            </BusyButton>
           </div>
         </div>
 

@@ -13,6 +13,7 @@ import {
   type IntegrationOverview,
   type IntegrationProgram,
 } from '../../engine/integrations';
+import { BusyText } from '../Busy';
 
 const PATH = '/api/integrations';
 const HERMES_PATH = '/api/hermes-memory';
@@ -122,7 +123,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
         role="status"
         className={`text-label break-words ${message?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
-        {message?.text ?? (overview ? '' : busy ? 'Suche nach Programmen ...' : '')}
+        {message?.text ?? (overview ? '' : busy ? <BusyText text="Suche nach Programmen …" /> : '')}
       </p>
 
       <section aria-labelledby="integration-programs" className="flex flex-col gap-2">

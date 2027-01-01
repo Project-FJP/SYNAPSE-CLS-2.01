@@ -20,6 +20,16 @@ test('Status-Punkt: getrennt nennt im eigenen Fenster keine Verbindungsschritte'
   assert.match(summarizeConnection(false, 'offline', 0, false).detail, /Einstellungen/);
 });
 
+test('Status-Punkt: „Verbindet …“ nur, solange keine Verbindung steht', () => {
+  const starting = summarizeConnection(false, 'offline', 0, true, true);
+  assert.equal(starting.state, 'connecting');
+  assert.equal(starting.label, 'Verbindet …');
+  assert.doesNotMatch(starting.detail, /Einstellungen/);
+  // Neu verbinden bei bestehender Verbindung: bleibt „Verbunden“, der Punkt pulsiert nicht.
+  assert.equal(summarizeConnection(true, 'offline', 0, true, true).state, 'connected');
+  assert.equal(summarizeConnection(false, 'offline', 0, true, false).state, 'disconnected');
+});
+
 test('Meldungen: Erfolg 4 s, Warnung 6 s, Fehler bleibt bis zum Schließen', () => {
   assert.equal(toastLifetimeMs('success'), 4000);
   assert.equal(toastLifetimeMs('info'), 4000);

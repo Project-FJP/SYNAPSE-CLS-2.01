@@ -388,14 +388,19 @@ class DesktopApp:
 
         def on_minimized() -> None:
             self._minimized.add(uid)
+            _notify_hidden(window, hidden=True)
 
         def on_maximized() -> None:
             self._maximized.add(uid)
-            self._minimized.discard(uid)
+            if uid in self._minimized:
+                self._minimized.discard(uid)
+                _notify_hidden(window, hidden=False)
 
         def on_restored() -> None:
             self._maximized.discard(uid)
-            self._minimized.discard(uid)
+            if uid in self._minimized:
+                self._minimized.discard(uid)
+                _notify_hidden(window, hidden=False)
 
         def on_loaded() -> None:
             # Browser-Menüs nur in Textfeldern (Ausschneiden/Kopieren/Einfügen); den Rest unterdrückt die
@@ -580,6 +585,17 @@ def _with_webview(window: Any, action: Callable[[Any], None]) -> bool:
         logger.debug("WebView2-Einstellung nicht übernommen", exc_info=True)
         return False
     return True
+
+
+def hidden_script(hidden: bool) -> str:
+    """Skript für die Oberfläche: minimiert halten Daueranimationen an (siehe src/adapters/windowVisibility.ts)."""
+    return f"window.dispatchEvent(new CustomEvent('synapse:window-hidden',{{detail:{'true' if hidden else 'false'}}}))"
+
+
+def _notify_hidden(window: Any, *, hidden: bool) -> None:
+    """WebView2 meldet der Seite ein minimiertes Fenster nicht zuverlässig; ohne Warten auf das Ergebnis."""
+    script = hidden_script(hidden)
+    _with_webview(window, lambda control: control.ExecuteScriptAsync(script))
 
 
 def _enable_default_menus(control: Any) -> None:

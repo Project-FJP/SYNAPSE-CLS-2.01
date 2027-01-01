@@ -18,6 +18,7 @@ import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
 import { DisplaySettingsPanel } from '../DisplaySettingsPanel';
 import { isDesktopShell } from '../../adapters/shell';
+import { BusyButton } from '../Busy';
 
 interface SettingsWindowProps {
   settings: ObservatorySettings;
@@ -184,15 +185,16 @@ export function SettingsWindow({
             <span className="text-label text-on-surface-variant">
               Wird aus Sicherheitsgründen nicht in localStorage oder auf der Festplatte gespeichert.
             </span>
-            <button
+            <BusyButton
               type="button"
               onClick={() => void handleTestConnection()}
-              disabled={testingConnection}
+              busy={testingConnection}
+              busyLabel="Prüfe …"
+              icon={<PlugZap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
               className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container-low border border-outline-variant text-label font-medium text-on-surface hover:border-primary disabled:opacity-50"
             >
-              <PlugZap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>{testingConnection ? 'Prüfe...' : 'Verbindung testen'}</span>
-            </button>
+              Verbindung testen
+            </BusyButton>
           </div>
         </div>
 
@@ -378,14 +380,15 @@ export function SettingsWindow({
           </button>
         </div>
 
-        <button
+        <BusyButton
           type="submit"
-          disabled={saving}
+          busy={saving}
+          busyLabel="Speichere …"
+          icon={<Save className="w-3.5 h-3.5" aria-hidden="true" />}
           className="inline-flex items-center gap-2 px-4 py-1 rounded-md bg-primary text-on-primary text-label font-medium hover:bg-on-primary-container disabled:opacity-50"
         >
-          <Save className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{saving ? 'Speichere...' : 'Einstellungen speichern'}</span>
-        </button>
+          Einstellungen speichern
+        </BusyButton>
       </div>
     </form>
   );

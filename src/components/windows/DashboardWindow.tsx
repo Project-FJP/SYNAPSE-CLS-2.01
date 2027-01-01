@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import type { TimeSeriesPoint } from '../../core/types';
 import type { SynapseObservatoryState, VerificationStatus } from '../../engine/synapseEngine';
 import { TermHint } from '../TermHint';
+import { FlashOnChange } from '../LiveValue';
 
 interface DashboardWindowProps {
   state: SynapseObservatoryState;
@@ -53,6 +54,8 @@ export function DashboardWindow({
   const seriesSlice = timeSeries.slice(-windowSize);
   const width = 460;
   const height = 110;
+  // Eindeutige, in url(#…) gültige ID für die Maske des Aufzeichnens.
+  const revealId = `chart-reveal-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const maxLatency = Math.max(20, ...seriesSlice.map((p) => p.retrievalLatencyMs));
   const maxErr = Math.max(0.25, ...seriesSlice.map((p) => p.predictionError));
 
@@ -149,23 +152,27 @@ export function DashboardWindow({
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Gefilterte Traces</div>
           <div className="font-mono text-metric text-on-surface tabular-nums">
-            {filteredEpisodes.length} / {state.episodes.length}
+            <FlashOnChange value={`${filteredEpisodes.length}/${state.episodes.length}`}>
+              {filteredEpisodes.length} / {state.episodes.length}
+            </FlashOnChange>
           </div>
         </div>
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Ø Recall-Latenz</div>
-          <div className="font-mono text-metric text-primary tabular-nums">{avgLatency} ms</div>
+          <div className="font-mono text-metric text-primary tabular-nums">
+            <FlashOnChange value={avgLatency}>{avgLatency} ms</FlashOnChange>
+          </div>
         </div>
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Durchsatz</div>
           <div className="font-mono text-metric text-verified tabular-nums">
-            {latestThroughput} ops/s
+            <FlashOnChange value={latestThroughput}>{latestThroughput} ops/s</FlashOnChange>
           </div>
         </div>
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Konflikte</div>
           <div className="font-mono text-metric text-probable tabular-nums">
-            {state.conflictCount}
+            <FlashOnChange value={state.conflictCount}>{state.conflictCount}</FlashOnChange>
           </div>
         </div>
       </div>
@@ -207,8 +214,16 @@ export function DashboardWindow({
           <line x1="0" y1="28" x2={width} y2="28" className="stroke-outline-variant" strokeWidth="1" />
           <line x1="0" y1="56" x2={width} y2="56" className="stroke-outline-variant" strokeWidth="1" />
           <line x1="0" y1="84" x2={width} y2="84" className="stroke-outline-variant" strokeWidth="1" />
-          {latencyPath && <path d={latencyPath} fill="none" className="stroke-series-1" strokeWidth="2" />}
-          {errorPath && <path d={errorPath} fill="none" className="stroke-series-2" strokeWidth="1.75" strokeDasharray="4 3" />}
+          {/* Zeichnet sich beim ersten Anzeigen einmal von links auf (400 ms); neue Werte erscheinen sofort. */}
+          <defs>
+            <clipPath id={revealId}>
+              <rect className="chart-reveal" x="0" y="0" width={width} height={height} />
+            </clipPath>
+          </defs>
+          <g clipPath={`url(#${revealId})`} className="chart-lines">
+            {latencyPath && <path d={latencyPath} fill="none" className="stroke-series-1" strokeWidth="2" />}
+            {errorPath && <path d={errorPath} fill="none" className="stroke-series-2" strokeWidth="1.75" strokeDasharray="4 3" />}
+          </g>
         </svg>
       </section>
 

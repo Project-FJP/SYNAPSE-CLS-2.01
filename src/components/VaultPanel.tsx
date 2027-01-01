@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeVault, type VaultStatus } from '../engine/vault';
+import { BusyText } from './Busy';
 
 const PATH = '/api/vault';
 const BUTTON =
@@ -70,7 +71,7 @@ export function VaultPanel({ apiBase }: VaultPanelProps) {
         role="status"
         className={`text-label break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
-        {shown?.text ?? (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.')}
+        {shown?.text ?? (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.')}
       </p>
       {status && status.problems.length > 0 && (
         <ul className="text-label text-on-surface list-disc pl-4 break-words max-h-40 overflow-y-auto">

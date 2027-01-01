@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cascadeWindows,
+  clampWindowPosition,
+  clampWindowSize,
   closeWindow,
   createDefaultWindows,
   focusWindow,
@@ -124,4 +126,27 @@ test('mergePersistedWindows restores saved bounds clamped to current viewport', 
   assert.equal(settings.isOpen, true);
   assert.equal(settings.x, 300);
   assert.equal(settings.y, 120);
+});
+
+test('Ziehen und Aufziehen: Vorschau (clampWindowPosition/-Size) endet genau dort, wo der Zustand landet', () => {
+  const base = createDefaultWindows(VIEWPORT);
+  const main = base.find((w) => w.id === 'main')!;
+  for (const [x, y] of [
+    [-200, 9999],
+    [40, 60],
+    [5000, -30],
+  ] as const) {
+    const preview = clampWindowPosition(main, x, y, VIEWPORT);
+    const moved = moveWindow(base, 'main', x, y, VIEWPORT).find((w) => w.id === 'main')!;
+    assert.deepEqual(preview, { x: moved.x, y: moved.y }, `Lage ${x}/${y}`);
+  }
+  for (const [w, h] of [
+    [120, 80],
+    [900.4, 500.6],
+    [9999, 9999],
+  ] as const) {
+    const preview = clampWindowSize(main, w, h, VIEWPORT);
+    const resized = resizeWindow(base, 'main', w, h, VIEWPORT).find((x) => x.id === 'main')!;
+    assert.deepEqual(preview, { width: resized.width, height: resized.height }, `Größe ${w}×${h}`);
+  }
 });

@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, Clock, Trash2, X } from 'lucide-react';
+import { DURATION_MS, pose, TIMING_MS, tween } from '../core/motion';
+import { useMotionPrefs } from './MotionPrefs';
 import type { HardGuards, SynapseObservatoryState } from '../engine/synapseEngine';
 import { TermHint } from './TermHint';
 
@@ -18,6 +22,8 @@ export function ConsolidationPruning({
   onToggleGuard,
   onCascadePurge,
 }: ConsolidationPruningProps) {
+  const { reduced } = useMotionPrefs();
+  const revealId = `chart-reveal-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [tagInput, setTagInput] = useState('retention_tag: pii_user42');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmText, setConfirmText] = useState('');
@@ -140,21 +146,29 @@ export function ConsolidationPruning({
                 <line x1="0" y1="75" x2="480" y2="75" className="stroke-outline-variant" strokeWidth="1" />
                 <line x1="0" y1="120" x2="480" y2="120" className="stroke-outline" strokeWidth="1" />
 
-                <rect x="12" y="96" width="24" height="24" rx="2" className="fill-probable" opacity="0.85" />
-                <rect x="44" y="82" width="24" height="38" rx="2" className="fill-probable" opacity="0.85" />
-                <rect x="76" y="70" width="24" height="50" rx="2" className="fill-probable" opacity="0.85" />
-                <rect x="108" y="88" width="24" height="32" rx="2" className="fill-probable" opacity="0.85" />
+                {/* Balken zeichnen sich beim ersten Anzeigen einmal von links auf (400 ms). */}
+                <defs>
+                  <clipPath id={revealId}>
+                    <rect className="chart-reveal" x="0" y="0" width="480" height="150" />
+                  </clipPath>
+                </defs>
+                <g clipPath={`url(#${revealId})`} className="chart-lines">
+                  <rect x="12" y="96" width="24" height="24" rx="2" className="fill-probable" opacity="0.85" />
+                  <rect x="44" y="82" width="24" height="38" rx="2" className="fill-probable" opacity="0.85" />
+                  <rect x="76" y="70" width="24" height="50" rx="2" className="fill-probable" opacity="0.85" />
+                  <rect x="108" y="88" width="24" height="32" rx="2" className="fill-probable" opacity="0.85" />
 
-                <rect x="148" y="64" width="24" height="56" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="180" y="52" width="24" height="68" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="212" y="42" width="24" height="78" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="244" y="28" width="24" height="92" rx="2" className="fill-series-1" opacity="0.9" />
-                <rect x="276" y="20" width="24" height="100" rx="2" className="fill-series-1" opacity="0.95" />
-                <rect x="308" y="34" width="24" height="86" rx="2" className="fill-series-1" opacity="0.9" />
-                <rect x="340" y="48" width="24" height="72" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="372" y="58" width="24" height="62" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="404" y="72" width="24" height="48" rx="2" className="fill-series-1" opacity="0.85" />
-                <rect x="436" y="86" width="24" height="34" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="148" y="64" width="24" height="56" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="180" y="52" width="24" height="68" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="212" y="42" width="24" height="78" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="244" y="28" width="24" height="92" rx="2" className="fill-series-1" opacity="0.9" />
+                  <rect x="276" y="20" width="24" height="100" rx="2" className="fill-series-1" opacity="0.95" />
+                  <rect x="308" y="34" width="24" height="86" rx="2" className="fill-series-1" opacity="0.9" />
+                  <rect x="340" y="48" width="24" height="72" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="372" y="58" width="24" height="62" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="404" y="72" width="24" height="48" rx="2" className="fill-series-1" opacity="0.85" />
+                  <rect x="436" y="86" width="24" height="34" rx="2" className="fill-series-1" opacity="0.85" />
+                </g>
 
                 <line x1="140" y1="8" x2="140" y2="128" className="stroke-quarantined" strokeWidth="2" strokeDasharray="4 3" />
                 <rect x="102" y="-2" width="76" height="20" rx="4" className="fill-quarantined-container stroke-quarantined" strokeWidth="1" />
@@ -208,7 +222,7 @@ export function ConsolidationPruning({
                       aria-checked={enabled}
                       aria-label={g.title}
                       onClick={() => onToggleGuard(g.key)}
-                      className={`w-10 h-5 rounded-full p-1 flex items-center transition-colors duration-120 shrink-0 ${
+                      className={`w-10 h-5 rounded-full p-1 flex items-center transition-colors shrink-0 ${
                         enabled ? 'bg-primary justify-end' : 'bg-surface-container-high justify-start'
                       }`}
                     >
@@ -289,7 +303,7 @@ export function ConsolidationPruning({
                 setConfirmText('');
                 setConfirmOpen(true);
               }}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-quarantined text-on-quarantined text-label font-medium transition-colors duration-120 hover:bg-on-quarantined-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-quarantined"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-quarantined text-on-quarantined text-label font-medium transition-colors hover:bg-on-quarantined-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-quarantined"
             >
               <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Kaskadierend löschen &amp; prüfen</span>
@@ -328,87 +342,100 @@ export function ConsolidationPruning({
         </article>
       </section>
 
-      {/* Accessible Confirmation Modal before Unlearning */}
-      {confirmOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="unlearn-confirm-title"
-          className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-4"
-          onClick={closeModal}
-        >
-          <div
-            className="w-full max-w-md rounded-lg bg-surface-container border border-quarantined shadow-3 p-5 flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2 text-quarantined">
-                <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
-                <h3 id="unlearn-confirm-title" className="text-body font-semibold text-on-surface">
-                  Löschvorgang bestätigen (Unlearning)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Dialog schließen"
-                className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface"
+      {/* Bestätigung vor dem Löschen: am body eingehängt (kein transform eines Fensters verschiebt ihn),
+          erscheint wie die Befehlspalette, mittig; schließt in 100 ms. */}
+      {createPortal(
+        <AnimatePresence>
+          {confirmOpen && (
+            <motion.div
+              key="unlearn-confirm"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="unlearn-confirm-title"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: tween(DURATION_MS.fast, 'out', reduced) }}
+              exit={{ opacity: 0, transition: tween(TIMING_MS.overlayOut, 'in', reduced) }}
+              className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-4"
+              onClick={closeModal}
+            >
+              <motion.div
+                initial={pose({ opacity: 0, y: -8, scale: 0.98 }, reduced)}
+                animate={{ ...pose({ opacity: 1, y: 0, scale: 1 }, reduced), transition: tween(TIMING_MS.overlayIn, 'out', reduced) }}
+                exit={{ ...pose({ opacity: 0, scale: 0.98 }, reduced), transition: tween(TIMING_MS.overlayOut, 'in', reduced) }}
+                className="w-full max-w-md rounded-lg bg-surface-container border border-quarantined shadow-3 p-5 flex flex-col gap-4"
+                onClick={(e) => e.stopPropagation()}
               >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2 text-quarantined">
+                    <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    <h3 id="unlearn-confirm-title" className="text-body font-semibold text-on-surface">
+                      Löschvorgang bestätigen (Unlearning)
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    aria-label="Dialog schließen"
+                    className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
 
-            <p className="text-label text-on-surface-variant leading-5">
-              Dieser Vorgang löscht alle Einträge mit dem Tag{' '}
-              <code className="font-mono text-quarantined px-1 py-1 rounded bg-quarantined-container">
-                {cleanTag}
-              </code>{' '}
-              {isLive
-                ? 'dauerhaft in der SQLite-Datenbank (POST /unlearn).'
-                : 'in der lokalen Demo-Sandbox.'}{' '}
-              Geschätzter Umfang: <strong className="text-on-surface">{blastEpisodes}</strong> Episoden, ca.{' '}
-              <strong className="text-on-surface">{blastNodes}</strong> Knoten und{' '}
-              <strong className="text-on-surface">{blastEdges}</strong> Kanten.
-            </p>
+                <p className="text-label text-on-surface-variant leading-5">
+                  Dieser Vorgang löscht alle Einträge mit dem Tag{' '}
+                  <code className="font-mono text-quarantined px-1 py-1 rounded bg-quarantined-container">
+                    {cleanTag}
+                  </code>{' '}
+                  {isLive
+                    ? 'dauerhaft in der SQLite-Datenbank (POST /unlearn).'
+                    : 'in der lokalen Demo-Sandbox.'}{' '}
+                  Geschätzter Umfang: <strong className="text-on-surface">{blastEpisodes}</strong> Episoden, ca.{' '}
+                  <strong className="text-on-surface">{blastNodes}</strong> Knoten und{' '}
+                  <strong className="text-on-surface">{blastEdges}</strong> Kanten.
+                </p>
 
-            <div className="flex flex-col gap-1">
-              <label htmlFor="unlearn-confirm-input" className="text-label text-on-surface-variant">
-                Zur Bestätigung bitte den Tag <strong className="font-mono text-on-surface">{cleanTag}</strong> eintippen:
-              </label>
-              <input
-                ref={confirmInputRef}
-                id="unlearn-confirm-input"
-                type="text"
-                autoComplete="off"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && canConfirm) handleConfirmPurge();
-                }}
-                placeholder={cleanTag}
-                className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface focus:border-quarantined focus:outline-none"
-              />
-            </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="unlearn-confirm-input" className="text-label text-on-surface-variant">
+                    Zur Bestätigung bitte den Tag <strong className="font-mono text-on-surface">{cleanTag}</strong> eintippen:
+                  </label>
+                  <input
+                    ref={confirmInputRef}
+                    id="unlearn-confirm-input"
+                    type="text"
+                    autoComplete="off"
+                    value={confirmText}
+                    onChange={(e) => setConfirmText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && canConfirm) handleConfirmPurge();
+                    }}
+                    placeholder={cleanTag}
+                    className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface focus:border-quarantined focus:outline-none"
+                  />
+                </div>
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={closeModal}
-                className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
-              >
-                Abbrechen
-              </button>
-              <button
-                type="button"
-                disabled={!canConfirm}
-                onClick={handleConfirmPurge}
-                className="px-3 py-1 rounded-md bg-quarantined text-on-quarantined text-label font-medium disabled:opacity-40"
-              >
-                Endgültig löschen
-              </button>
-            </div>
-          </div>
-        </div>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
+                  >
+                    Abbrechen
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canConfirm}
+                    onClick={handleConfirmPurge}
+                    className="px-3 py-1 rounded-md bg-quarantined text-on-quarantined text-label font-medium disabled:opacity-40"
+                  >
+                    Endgültig löschen
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body
       )}
     </div>
   );

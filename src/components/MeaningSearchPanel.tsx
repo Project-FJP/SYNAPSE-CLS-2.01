@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeMeaning, type MeaningStatus } from '../engine/meaningSearch';
+import { BusyText } from './Busy';
 
 const PATH = '/api/meaning';
 const POLL_MS = 1_000;
@@ -50,10 +51,10 @@ export function MeaningSearchPanel({ apiBase }: MeaningSearchPanelProps) {
   }
 
   const isError = requestError !== null || view?.tone === 'error';
-  const text =
+  const text: ReactNode =
     requestError ??
     view?.text ??
-    (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.');
+    (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.');
 
   return (
     <section

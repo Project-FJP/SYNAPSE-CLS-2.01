@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AppWindow,
@@ -25,6 +26,8 @@ import { AREA_ORDER, WINDOW_SHORT_LABELS } from '../core/windowLabels';
 import type { AppNotificationItem, DesktopWindowState, HostAdapterMode, WindowKind } from '../core/types';
 import { Toaster } from './Toaster';
 import { summarizeConnection, type ConnectionState, type ToastItem } from '../core/shellStatus';
+import { DURATION_MS, exitMs, pose, RADIUS_PX, TIMING_MS, tween } from '../core/motion';
+import { useMotionPrefs } from './MotionPrefs';
 
 interface DesktopShellProps {
   windows: DesktopWindowState[];
@@ -33,6 +36,8 @@ interface DesktopShellProps {
   adapterMode: HostAdapterMode;
   osHealthStatus: 'ok' | 'degraded' | 'offline';
   pythonConnected: boolean;
+  /** Verbindung wird gerade hergestellt: einziger Fall, in dem der Statuspunkt pulsiert. */
+  pythonConnecting?: boolean;
   activeProcessCount: number;
   notifications: AppNotificationItem[];
   showNotifications: boolean;
@@ -71,6 +76,8 @@ const WINDOW_ICON: Record<WindowKind, React.ComponentType<{ className?: string }
 const DOT_TONE: Record<ConnectionState, string> = {
   connected: 'bg-verified',
   limited: 'bg-probable',
+  // Pulsiert nur hier; reduziert hält CSS die Daueranimation an.
+  connecting: 'bg-primary animate-pulse',
   disconnected: 'bg-quarantined',
 };
 
@@ -92,7 +99,7 @@ function StatusDot({ state, label, detail }: { state: ConnectionState; label: st
       <span
         id={tipId}
         role="tooltip"
-        className="invisible absolute left-0 top-full z-50 mt-2 w-72 rounded-lg border border-outline bg-surface-container p-3 shadow-2 opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+        className="invisible absolute left-0 top-full z-50 mt-2 w-72 rounded-lg border border-outline bg-surface-container p-3 shadow-2 opacity-0 transition-[opacity,visibility] duration-fast group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
       >
         <span className="block text-label font-semibold text-on-surface">{label}</span>
         <span className="mt-1 block text-label text-on-surface-variant">{detail}</span>
@@ -115,6 +122,7 @@ interface ViewMenuProps {
 
 /** Menü „Ansicht“: Fokus/Fenster, Kacheln, Kaskade, neues Sitzungsfenster, Seitenleiste. */
 function ViewMenu(props: ViewMenuProps) {
+  const { reduced } = useMotionPrefs();
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -186,13 +194,16 @@ function ViewMenu(props: ViewMenuProps) {
         Ansicht
         <ChevronDown className="h-3.5 w-3.5 text-on-surface-variant" aria-hidden="true" />
       </button>
+      <AnimatePresence>
       {open && (
-        <div
+        <motion.div
           ref={menuRef}
           id={menuId}
           role="menu"
           aria-label="Ansicht"
           onKeyDown={onMenuKeyDown}
+          style={{ transformOrigin: 'top right' }}
+          {...popoverMotion(reduced)}
           className="absolute right-0 top-full z-50 mt-2 w-72 rounded-lg border border-outline bg-surface-container p-1 shadow-2"
         >
           <button
@@ -252,10 +263,20 @@ function ViewMenu(props: ViewMenuProps) {
             )}
             <span className="flex-1">{props.sidebarCollapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}</span>
           </button>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
+}
+
+/** Popover und Menüs: Deckkraft, y −4 → 0, fast, aus der Ecke oben rechts; verschwinden fast. */
+function popoverMotion(reduced: boolean) {
+  return {
+    initial: pose({ opacity: 0, y: -4, scale: 0.98 }, reduced),
+    animate: { ...pose({ opacity: 1, y: 0, scale: 1 }, reduced), transition: tween(DURATION_MS.fast, 'out', reduced) },
+    exit: { opacity: 0, transition: tween(DURATION_MS.fast, 'in', reduced) },
+  };
 }
 
 export function DesktopShell({
@@ -265,6 +286,7 @@ export function DesktopShell({
   adapterMode,
   osHealthStatus,
   pythonConnected,
+  pythonConnecting = false,
   activeProcessCount,
   notifications,
   showNotifications,
@@ -287,11 +309,32 @@ export function DesktopShell({
   children,
 }: DesktopShellProps) {
   const adapter = HOST_ADAPTERS[adapterMode];
-  const connection = summarizeConnection(pythonConnected, osHealthStatus, activeProcessCount, isDesktopShell);
+  const { reduced } = useMotionPrefs();
+  const connection = summarizeConnection(pythonConnected, osHealthStatus, activeProcessCount, isDesktopShell, pythonConnecting);
   const areas = AREA_ORDER.map((id) => windows.find((w) => w.id === id)).filter(
     (w): w is DesktopWindowState => Boolean(w)
   );
   const sessionWindows = windows.filter((w) => w.kind === 'detached_session');
+
+  // Seitenleiste: Breite per FLIP (motion layout, nur transform), slow. Symbole stehen in beiden Zuständen
+  // an derselben Stelle (px-3), Beschriftungen bleiben im DOM (Namen für Screenreader) und blenden nur.
+  // Reduziert: gar keine Layout-Animation. Sonst zeigt motion ein Bild lang die alte Breite, bevor sie springt.
+  const lay = !reduced;
+  const layPos = reduced ? false : ('position' as const);
+  const sideLayout = { layout: tween(DURATION_MS.slow, 'inOut', reduced) };
+  const sideLabel = {
+    ...sideLayout,
+    opacity: sidebarCollapsed
+      ? tween(exitMs(DURATION_MS.slow), 'in', reduced)
+      : tween(DURATION_MS.slow, 'out', reduced, TIMING_MS.sidebarLabelDelay),
+  };
+  const labelMotion = {
+    layout: layPos,
+    layoutDependency: sidebarCollapsed,
+    initial: false as const,
+    animate: { opacity: sidebarCollapsed ? 0 : 1 },
+    transition: sideLabel,
+  };
 
   const navItem = (win: DesktopWindowState, shortcut: number | null) => {
     const Icon = WINDOW_ICON[win.kind];
@@ -302,23 +345,34 @@ export function DesktopShell({
     const hint = shortcut ? `${label} (Alt+${shortcut})` : label;
     return (
       <li key={win.id}>
-        <button
+        <motion.button
+          layout={lay}
+          layoutDependency={sidebarCollapsed}
+          transition={sideLayout}
+          style={{ borderRadius: RADIUS_PX.md }}
           type="button"
+          data-nav-window={win.id}
           onClick={() => onOpenWindow(win.id)}
           aria-current={isCurrent ? 'page' : undefined}
           title={hint}
           aria-keyshortcuts={shortcut ? `Alt+${shortcut}` : undefined}
-          className={`relative flex h-9 w-full items-center gap-3 rounded-md text-body transition-colors ${
-            sidebarCollapsed ? 'justify-center px-0' : 'px-2'
-          } ${
+          className={`relative flex h-9 w-full items-center gap-3 overflow-hidden px-3 text-body transition-colors ${
             isCurrent
               ? 'bg-primary-container text-on-primary-container font-medium'
               : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
           }`}
         >
-          {isCurrent && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-sm bg-primary" aria-hidden="true" />}
+          {isCurrent && (
+            <motion.span
+              layout={lay}
+              layoutDependency={sidebarCollapsed}
+              transition={sideLayout}
+              className="absolute left-0 top-2 bottom-2 w-1 rounded-sm bg-primary"
+              aria-hidden="true"
+            />
+          )}
           {/* Offen/minimiert als Abzeichen an der Symbolecke: kostet keine Breite, die Beschriftung bleibt ganz. */}
-          <span className="relative shrink-0">
+          <motion.span layout={layPos} layoutDependency={sidebarCollapsed} transition={sideLayout} className="relative shrink-0">
             <Icon className="h-4 w-4" aria-hidden="true" />
             {openInDesktop && (
               <span
@@ -328,11 +382,13 @@ export function DesktopShell({
                 aria-hidden="true"
               />
             )}
-          </span>
+          </motion.span>
           {/* Der Name kommt in beiden Zuständen aus dem Inhalt, damit "offen"/"minimiert" mit vorgelesen wird. */}
-          <span className={sidebarCollapsed ? 'sr-only' : 'min-w-0 flex-1 truncate text-left'}>{label}</span>
+          <motion.span {...labelMotion} className="min-w-0 flex-1 truncate text-left">
+            {label}
+          </motion.span>
           {openInDesktop && <span className="sr-only">{win.isMinimized ? ', minimiert' : ', offen'}</span>}
-        </button>
+        </motion.button>
       </li>
     );
   };
@@ -390,10 +446,13 @@ export function DesktopShell({
               )}
             </button>
 
+            <AnimatePresence>
             {showNotifications && (
-              <div
+              <motion.div
                 role="region"
                 aria-label="Benachrichtigungen"
+                style={{ transformOrigin: 'top right' }}
+                {...popoverMotion(reduced)}
                 className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-lg bg-surface-container border border-outline shadow-2 p-3 flex flex-col gap-2 z-50 select-text"
               >
                 <div className="flex items-center justify-between pb-2 border-b border-outline-variant">
@@ -431,62 +490,95 @@ export function DesktopShell({
                     </div>
                   ))
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav
+        <motion.nav
+          layout={lay}
+          layoutDependency={sidebarCollapsed}
+          transition={sideLayout}
           aria-label={layoutMode === 'focus' ? 'Bereiche' : 'Fenster'}
-          className={`flex shrink-0 flex-col border-r border-outline-variant bg-surface-container-low select-none ${
+          className={`relative flex shrink-0 flex-col overflow-hidden bg-surface-container-low select-none ${
             sidebarCollapsed ? 'w-14' : 'w-55'
           }`}
         >
+          {/* Rand als eigene Linie: Sie wandert mit der Kante und bleibt beim Skalieren 1 px breit. */}
+          <motion.div
+            layout={lay}
+            layoutDependency={sidebarCollapsed}
+            transition={sideLayout}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-px bg-outline-variant"
+          />
           <ul className="flex flex-col gap-1 p-2">{areas.map((win, i) => navItem(win, i + 1))}</ul>
           {sessionWindows.length > 0 && (
             <>
-              {!sidebarCollapsed && (
-                <p className="px-4 pt-3 pb-1 text-caption font-medium uppercase tracking-wide text-on-surface-variant">
+              {/* Überschrift und Trennlinie teilen sich den Platz: Die Liste darunter springt beim Umschalten nicht. */}
+              <div className="relative px-4 pt-3 pb-1">
+                <motion.p {...labelMotion} className="whitespace-nowrap text-caption font-medium uppercase tracking-wide text-on-surface-variant">
                   Sitzungsfenster
-                </p>
-              )}
-              {sidebarCollapsed && <div className="mx-3 my-2 h-px bg-outline-variant" />}
-              <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto px-2 pb-2">
+                </motion.p>
+                <motion.div
+                  layout={lay}
+                  layoutDependency={sidebarCollapsed}
+                  initial={false}
+                  animate={{ opacity: sidebarCollapsed ? 1 : 0 }}
+                  transition={sideLabel}
+                  aria-hidden="true"
+                  className="absolute inset-x-3 top-1/2 h-px bg-outline-variant"
+                />
+              </div>
+              <motion.ul layoutScroll className="flex min-h-0 flex-col gap-1 overflow-y-auto px-2 pb-2">
                 {sessionWindows.map((win) => navItem(win, null))}
-              </ul>
+              </motion.ul>
             </>
           )}
           <div className={`mt-auto border-t border-outline-variant p-2 ${sidebarLocked ? 'hidden' : ''}`}>
-            <button
+            <motion.button
+              layout={lay}
+              layoutDependency={sidebarCollapsed}
+              transition={sideLayout}
+              style={{ borderRadius: RADIUS_PX.md }}
               type="button"
               onClick={onToggleSidebar}
               aria-label={sidebarCollapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}
               title={sidebarCollapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}
               aria-expanded={!sidebarCollapsed}
-              className={`flex h-9 w-full items-center gap-3 rounded-md text-label text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface ${
-                sidebarCollapsed ? 'justify-center' : 'px-3'
-              }`}
+              className="flex h-9 w-full items-center gap-3 overflow-hidden px-3 text-label text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
             >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
-              )}
-              {!sidebarCollapsed && <span>Einklappen</span>}
-            </button>
+              <motion.span layout={layPos} layoutDependency={sidebarCollapsed} transition={sideLayout} className="shrink-0">
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+                )}
+              </motion.span>
+              <motion.span {...labelMotion} aria-hidden="true" className="whitespace-nowrap">
+                Einklappen
+              </motion.span>
+            </motion.button>
           </div>
-        </nav>
+        </motion.nav>
 
-        <main
+        {/* Arbeitsfläche gleitet mit der Kante der Seitenleiste (nur Lage, Größe sofort).
+            isolate: Die Stapelhöhe der Fenster wächst mit jedem Fokus (gespeichert, schnell über 100) und bleibt
+            so in der Fläche – Menüs, Meldungen und die Befehlspalette liegen immer darüber, auch während der Bewegung. */}
+        <motion.main
+          layout={layPos}
+          layoutDependency={sidebarCollapsed}
+          transition={sideLayout}
           onContextMenu={layoutMode === 'desktop' ? onDesktopContextMenu : undefined}
-          className={`relative min-w-0 flex-1 min-h-0 select-text ${
+          className={`relative isolate min-w-0 flex-1 min-h-0 select-text ${
             scrollable ? 'overflow-y-auto p-4' : 'overflow-hidden'
           }`}
         >
           {children}
-        </main>
+        </motion.main>
       </div>
 
       <Toaster toasts={toasts} onDismiss={onDismissToast} />

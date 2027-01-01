@@ -21,6 +21,7 @@ import { RetrievalAudit } from '../RetrievalAudit';
 import { ConsolidationPruning } from '../ConsolidationPruning';
 import { TraceSimulator } from '../TraceSimulator';
 import { TermHint } from '../TermHint';
+import { TabFade, TabUnderline, tabClass } from '../TabMotion';
 
 export type ObservatorySubView = 'overview' | 'retrieval' | 'consolidation' | 'simulator' | 'cognitive';
 
@@ -113,6 +114,7 @@ export function MainObservatoryWindow({
     }
   });
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setUrlInput(backend.apiBase);
@@ -404,7 +406,7 @@ export function MainObservatoryWindow({
         className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div role="tablist" aria-label="Observatory-Ansichten" className="flex flex-wrap items-center gap-1">
+          <div ref={tabListRef} role="tablist" aria-label="Observatory-Ansichten" className="relative flex flex-wrap items-center gap-1">
             {SUB_TABS.map((tab, idx) => {
               const Icon = tab.icon;
               const active = subView === tab.id;
@@ -422,17 +424,14 @@ export function MainObservatoryWindow({
                   aria-controls={`obs-panel-${tab.id}`}
                   onClick={() => setSubView(tab.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-md text-label font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                    active
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
-                  }`}
+                  className={tabClass(active)}
                 >
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-primary' : ''}`} aria-hidden="true" />
                   <span>{tab.label}</span>
                 </button>
               );
             })}
+            <TabUnderline listRef={tabListRef} activeKey={subView} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -512,8 +511,9 @@ export function MainObservatoryWindow({
         id={`obs-panel-${subView}`}
         role="tabpanel"
         aria-labelledby={`obs-tab-${subView}`}
-        className="flex flex-col flex-1"
+        className="relative flex flex-col flex-1"
       >
+        <TabFade activeKey={subView} className="flex flex-col flex-1">
         {subView === 'overview' && (
           <CognitiveOverview
             state={state}
@@ -555,6 +555,7 @@ export function MainObservatoryWindow({
             onNotify={onNotify}
           />
         )}
+        </TabFade>
       </div>
     </div>
   );

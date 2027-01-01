@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AppWindow,
@@ -35,6 +36,9 @@ import { DesktopShell } from './components/DesktopShell';
 import { PanelErrorBoundary } from './components/PanelErrorBoundary';
 import { MAX_TOASTS, toastLifetimeMs, type ToastItem } from './core/shellStatus';
 import { WindowFrame } from './components/WindowFrame';
+import { useMotionPrefs } from './components/MotionPrefs';
+import { useWindowFlip } from './components/useWindowFlip';
+import { DURATION_MS, pose, tween } from './core/motion';
 import { DashboardWindow } from './components/windows/DashboardWindow';
 import { DetachedSessionWindow } from './components/windows/DetachedSessionWindow';
 import { IntegrationsWindow } from './components/windows/IntegrationsWindow';
@@ -257,6 +261,10 @@ export default function App() {
     apiBase: settings.backendUrl,
     latencyMs: null,
   });
+  // Start mit Startlink oder Auto-Verbinden: Der Status zeigt „Verbindet …“ statt kurz „Getrennt“.
+  const [backendConnecting, setBackendConnecting] = useState<boolean>(
+    () => Boolean(launchToken || launchCode || settings.autoConnectBackend)
+  );
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -365,6 +373,17 @@ export default function App() {
       });
     },
     [persistWindows]
+  );
+
+  const { reduced: reducedMotion } = useMotionPrefs();
+  const captureWindowFlip = useWindowFlip(reducedMotion);
+  /** Anordnen mit FLIP (Maximieren/Wiederherstellen, Kacheln, Kaskade, Zurücksetzen): vorher Lage merken. */
+  const arrangeWindows = useCallback(
+    (updater: (prev: DesktopWindowState[]) => DesktopWindowState[]) => {
+      captureWindowFlip();
+      updateWindows(updater);
+    },
+    [captureWindowFlip, updateWindows]
   );
 
   // Persist local engine state across restarts
@@ -617,8 +636,19 @@ export default function App() {
         errorKind,
         errorMessage,
       });
+    } finally {
+      setBackendConnecting(false);
     }
   }, []);
+
+  /** Verbinden auf Wunsch (Einstellungen, Befehlspalette): bis zur Antwort „Verbindet …“. */
+  const connectBackend = useCallback(
+    (apiBase: string, tokenOverride?: string) => {
+      setBackendConnecting(true);
+      return syncFromBackend(apiBase, tokenOverride);
+    },
+    [syncFromBackend]
+  );
 
   const autoConnectTriggeredRef = useRef(false);
   useEffect(() => {
@@ -1360,12 +1390,14 @@ export default function App() {
   const handleStartAndConnectApi = async (url?: string, token?: string) => {
     const targetUrl = (url ?? settings.backendUrl).trim() || settings.backendUrl;
     showToast('Starte lokalen Python API-Server...', 'info');
+    setBackendConnecting(true);
     try {
       await osClient.startProcess('synapse-api-server');
       await refreshOsData();
       await new Promise((r) => window.setTimeout(r, 900));
       await syncFromBackend(targetUrl, token);
     } catch (err) {
+      setBackendConnecting(false);
       showToast(
         err instanceof Error ? err.message : 'Python API-Server konnte nicht gestartet werden',
         'error'
@@ -1383,7 +1415,7 @@ export default function App() {
           pruneRetentionThreshold={settings.pruneRetentionThreshold}
           systemInfo={systemInfo}
           onStartAndConnectApi={(url, token) => void handleStartAndConnectApi(url, token)}
-          onConnectBackend={(url, token) => void syncFromBackend(url.trim() || settings.backendUrl, token)}
+          onConnectBackend={(url, token) => void connectBackend(url.trim() || settings.backendUrl, token)}
           onDisconnectBackend={() => {
             setBackend((p) => ({ ...p, mode: 'local', latencyMs: null }));
             showToast('Auf lokale Demo-Engine umgeschaltet', 'info');
@@ -1670,7 +1702,7 @@ export default function App() {
       icon: LayoutGrid,
       onSelect: () => {
         handleChangeLayoutMode('desktop');
-        updateWindows((prev) => tileOpenWindows(prev, viewport));
+        arrangeWindows((prev) => tileOpenWindows(prev, viewport));
       },
     },
     {
@@ -1682,7 +1714,7 @@ export default function App() {
       icon: Layers,
       onSelect: () => {
         handleChangeLayoutMode('desktop');
-        updateWindows((prev) => cascadeWindows(prev, viewport));
+        arrangeWindows((prev) => cascadeWindows(prev, viewport));
       },
     },
     {
@@ -1701,7 +1733,7 @@ export default function App() {
       category: 'Layout',
       keywords: ['reset', 'default', 'standard'],
       icon: RotateCcw,
-      onSelect: () => updateWindows(() => createDefaultWindows(viewport)),
+      onSelect: () => arrangeWindows(() => createDefaultWindows(viewport)),
     },
     {
       id: 'ops-reconnect',
@@ -1710,7 +1742,7 @@ export default function App() {
       category: 'Backend & Diagnose',
       keywords: ['sync', 'reconnect', 'verbinden', 'python', 'api'],
       icon: RefreshCw,
-      onSelect: () => void syncFromBackend(settings.backendUrl),
+      onSelect: () => void connectBackend(settings.backendUrl),
     },
     {
       id: 'ops-start-api',
@@ -1741,6 +1773,7 @@ export default function App() {
         adapterMode={settings.adapterMode}
         osHealthStatus={osHealthStatus}
         pythonConnected={backend.mode === 'connected'}
+        pythonConnecting={backendConnecting}
         activeProcessCount={activeProcessCount}
         notifications={notifications}
         showNotifications={showNotifications}
@@ -1753,11 +1786,12 @@ export default function App() {
         onChangeLayoutMode={handleChangeLayoutMode}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenWindow={(id) => updateWindows((prev) => openOrFocusWindow(prev, id, viewport))}
-        onTileWindows={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
-        onCascadeWindows={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
+        onTileWindows={() => arrangeWindows((prev) => tileOpenWindows(prev, viewport))}
+        onCascadeWindows={() => arrangeWindows((prev) => cascadeWindows(prev, viewport))}
         onNewHermesWindow={handleNewHermesWindow}
         onDesktopContextMenu={(e) => {
-          if ((e.target as HTMLElement).closest('section[data-testid^="window-"]')) return;
+          // Fenster und Dialoge (auch per Portal am body) haben eigene Menüs bzw. keines.
+          if ((e.target as HTMLElement).closest('section[data-testid^="window-"], [role="dialog"]')) return;
           e.preventDefault();
           lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
           setContextMenu({ x: e.clientX, y: e.clientY });
@@ -1801,7 +1835,7 @@ export default function App() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => updateWindows(() => createDefaultWindows(viewport))}
+                    onClick={() => arrangeWindows(() => createDefaultWindows(viewport))}
                     className="px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium"
                   >
                     Standard-Fensterlayout wiederherstellen
@@ -1811,16 +1845,20 @@ export default function App() {
             )}
 
             <div className={isCompactViewport ? 'flex flex-col gap-4 pb-4' : 'relative w-full h-full'}>
-              {windows.map((win) => (
+              {/* Statt „return null“: Verschwinden läuft zu Ende (schließen: fast; minimieren: zum Eintrag links).
+                  custom = aktuelle Fenster, daraus liest das verschwindende Fenster den Grund. */}
+              <AnimatePresence initial={false} custom={windows}>
+              {windows.filter((win) => win.isOpen && !win.isMinimized).map((win) => (
                 <WindowFrame
                   key={win.id}
                   win={win}
                   isActive={win.id === activeWindowId}
                   isCompactViewport={isCompactViewport}
+                  viewport={viewport}
                   onFocus={(id) => updateWindows((prev) => focusWindow(prev, id))}
                   onClose={(id) => updateWindows((prev) => closeWindow(prev, id))}
                   onMinimize={(id) => updateWindows((prev) => toggleMinimizeWindow(prev, id))}
-                  onToggleMaximize={(id) => updateWindows((prev) => toggleMaximizeWindow(prev, id))}
+                  onToggleMaximize={(id) => arrangeWindows((prev) => toggleMaximizeWindow(prev, id))}
                   onMove={(id, x, y) => updateWindows((prev) => moveWindow(prev, id, x, y, viewport))}
                   onResize={(id, w, h) => updateWindows((prev) => resizeWindow(prev, id, w, h, viewport))}
                   onPopoutWindow={async (w) => {
@@ -1850,24 +1888,31 @@ export default function App() {
                   <PanelErrorBoundary area={win.title}>{renderWindowContent(win)}</PanelErrorBoundary>
                 </WindowFrame>
               ))}
+              </AnimatePresence>
             </div>
           </>
         )}
 
-        {/* Right-Click Context Menu (Desktop Mode) */}
+      </DesktopShell>
+
+      {/* Kontextmenü (Fenster-Modus): außerhalb der Fläche, damit kein transform sein fixed verschiebt. */}
+      <AnimatePresence>
         {layoutMode === 'desktop' && contextMenu && (
-          <div
+          <motion.div
             role="menu"
             aria-label="Desktop-Kontextmenü"
             key={`${contextMenu.x}:${contextMenu.y}`}
             ref={keepMenuInWindow}
-            style={{ left: contextMenu.x, top: contextMenu.y }}
+            style={{ left: contextMenu.x, top: contextMenu.y, transformOrigin: 'top left' }}
+            initial={pose({ opacity: 0, y: -4, scale: 0.98 }, reducedMotion)}
+            animate={{ ...pose({ opacity: 1, y: 0, scale: 1 }, reducedMotion), transition: tween(DURATION_MS.fast, 'out', reducedMotion) }}
+            exit={{ opacity: 0, transition: tween(DURATION_MS.fast, 'in', reducedMotion) }}
             className="fixed z-50 w-52 rounded-lg bg-surface-container border border-outline shadow-2 p-2 flex flex-col gap-1 text-label"
           >
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
+              onClick={() => arrangeWindows((prev) => tileOpenWindows(prev, viewport))}
               className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Alle Fenster kacheln
@@ -1875,7 +1920,7 @@ export default function App() {
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
+              onClick={() => arrangeWindows((prev) => cascadeWindows(prev, viewport))}
               className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Fenster kaskadieren
@@ -1910,14 +1955,14 @@ export default function App() {
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows(() => createDefaultWindows(viewport))}
+              onClick={() => arrangeWindows(() => createDefaultWindows(viewport))}
               className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface-variant"
             >
               Layout zurücksetzen
             </button>
-          </div>
+          </motion.div>
         )}
-      </DesktopShell>
+      </AnimatePresence>
 
       <CommandPalette
         open={commandPaletteOpen}

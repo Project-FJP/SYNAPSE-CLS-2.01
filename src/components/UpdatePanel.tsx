@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeUpdate, type UpdateAction, type UpdateStatus } from '../engine/appUpdate';
+import { BusyText } from './Busy';
 
 const PATH = '/api/update';
 const POLL_MS = 1_000;
@@ -81,10 +82,10 @@ export function UpdatePanel({ apiBase }: UpdatePanelProps) {
   }
 
   const isError = requestError !== null || view?.tone === 'error';
-  const text =
+  const text: ReactNode =
     requestError ??
     view?.text ??
-    (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.');
+    (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.');
 
   return (
     <section

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeBackup, describeBackups, type BackupStatus } from '../engine/backups';
+import { BusyText } from './Busy';
 
 const PATH = '/api/backups';
 const BUTTON =
@@ -72,7 +73,7 @@ export function BackupPanel({ apiBase }: BackupPanelProps) {
         role="status"
         className={`text-label break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
-        {shown?.text ?? (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.')}
+        {shown?.text ?? (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.')}
       </p>
       {chosen && (
         <div className="flex flex-wrap items-end gap-2">

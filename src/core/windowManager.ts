@@ -214,6 +214,29 @@ export function moveWindow(
   });
 }
 
+/** Lage beim Ziehen: dieselbe Begrenzung wie moveWindow, damit die Vorschau genau dort endet. */
+export function clampWindowPosition(
+  win: DesktopWindowState,
+  x: number,
+  y: number,
+  viewport: ViewportBounds = DEFAULT_VIEWPORT
+): { x: number; y: number } {
+  const clamped = clampWindowToViewport({ ...win, x, y }, viewport);
+  return { x: clamped.x, y: clamped.y };
+}
+
+/** Größe beim Aufziehen: dieselbe Begrenzung wie resizeWindow (Mindestgröße, Rand von 8 px). */
+export function clampWindowSize(
+  win: DesktopWindowState,
+  width: number,
+  height: number,
+  viewport: ViewportBounds = DEFAULT_VIEWPORT
+): { width: number; height: number } {
+  const clampedW = Math.max(win.minWidth, Math.min(width, Math.max(win.minWidth, viewport.width - win.x - 8)));
+  const clampedH = Math.max(win.minHeight, Math.min(height, Math.max(win.minHeight, viewport.height - win.y - 8)));
+  return { width: Math.round(clampedW), height: Math.round(clampedH) };
+}
+
 export function resizeWindow(
   windows: DesktopWindowState[],
   windowId: string,
@@ -223,9 +246,7 @@ export function resizeWindow(
 ): DesktopWindowState[] {
   return windows.map((w) => {
     if (w.id !== windowId || w.isMaximized) return w;
-    const clampedW = Math.max(w.minWidth, Math.min(width, Math.max(w.minWidth, viewport.width - w.x - 8)));
-    const clampedH = Math.max(w.minHeight, Math.min(height, Math.max(w.minHeight, viewport.height - w.y - 8)));
-    return { ...w, width: Math.round(clampedW), height: Math.round(clampedH) };
+    return { ...w, ...clampWindowSize(w, width, height, viewport) };
   });
 }
 

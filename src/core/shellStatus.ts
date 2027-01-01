@@ -1,6 +1,6 @@
 import type { AppNotificationItem } from './types';
 
-export type ConnectionState = 'connected' | 'limited' | 'disconnected';
+export type ConnectionState = 'connected' | 'limited' | 'connecting' | 'disconnected';
 
 export interface ConnectionSummary {
   state: ConnectionState;
@@ -8,12 +8,16 @@ export interface ConnectionSummary {
   detail: string;
 }
 
-/** Ein Punkt für alles: Datenquelle (Python-API) und, wo es sie gibt, die OS-Bridge des Node-Servers. */
+/**
+ * Ein Punkt für alles: Datenquelle (Python-API) und, wo es sie gibt, die OS-Bridge des Node-Servers.
+ * „Verbindet …“ nur, solange noch keine Verbindung steht (Start, Verbinden); nur dann pulsiert der Punkt.
+ */
 export function summarizeConnection(
   pythonConnected: boolean,
   osHealthStatus: 'ok' | 'degraded' | 'offline',
   activeProcessCount: number,
-  desktop: boolean
+  desktop: boolean,
+  connecting = false
 ): ConnectionSummary {
   const bridge =
     osHealthStatus === 'ok'
@@ -27,6 +31,13 @@ export function summarizeConnection(
       state: limited ? 'limited' : 'connected',
       label: limited ? 'Eingeschränkt' : 'Verbunden',
       detail: ['Lokale Datenbank (Python-API, SQLite-WAL)', bridge].filter(Boolean).join(' · '),
+    };
+  }
+  if (connecting) {
+    return {
+      state: 'connecting',
+      label: 'Verbindet …',
+      detail: desktop ? 'Verbindung zur lokalen Datenbank wird hergestellt.' : 'Verbindung zur Python-API wird hergestellt.',
     };
   }
   if (osHealthStatus === 'ok') {

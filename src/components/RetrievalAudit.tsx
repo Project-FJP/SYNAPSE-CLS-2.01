@@ -175,7 +175,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
         <button
           type="button"
           onClick={handleSimulateCompletion}
-          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors duration-120 hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Zap className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Simulate Pattern Completion</span>
@@ -298,7 +298,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
                 <button
                   type="button"
                   onClick={handleReconsolidate}
-                  className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary-container border border-primary text-on-primary-container font-mono text-caption hover:bg-surface-container transition-colors duration-120"
+                  className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary-container border border-primary text-on-primary-container font-mono text-caption hover:bg-surface-container transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Reconsolidate Trace</span>
@@ -372,7 +372,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
                     aria-label={`Bit ${idx} ${stateLabel}`}
                     onMouseEnter={() => setBitInspector(`bit[${padded}] · ${stateLabel}`)}
                     onClick={() => setBitInspector(`bit[${padded}] · ${stateLabel} (locked)`)}
-                    className={`h-6 rounded-sm border transition-colors duration-120 ${cls}`}
+                    className={`h-6 rounded-sm border transition-colors ${cls}`}
                   />
                 );
               })}

@@ -151,3 +151,13 @@ def test_ui_scale_is_clamped_for_the_webview_zoom() -> None:
     assert clamp_zoom("110") == 110
     assert clamp_zoom("abc") == 100
     assert clamp_zoom(float("nan")) == 100
+
+
+def test_minimized_window_tells_the_page_to_pause() -> None:
+    """Minimiert hält die Oberfläche Daueranimationen an: Ereignisname und Wert wie in windowVisibility.ts."""
+    from synapse_cls.desktop_window import hidden_script
+
+    assert hidden_script(True) == "window.dispatchEvent(new CustomEvent('synapse:window-hidden',{detail:true}))"
+    assert hidden_script(False).endswith("{detail:false}))")
+    source = (Path(__file__).resolve().parents[2] / "src" / "adapters" / "windowVisibility.ts").read_text(encoding="utf-8")
+    assert "'synapse:window-hidden'" in source

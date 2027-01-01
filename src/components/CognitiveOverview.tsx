@@ -6,6 +6,7 @@ import {
 } from '../engine/synapseEngine';
 
 import { TermHint } from './TermHint';
+import { FlashOnChange } from './LiveValue';
 
 interface CognitiveOverviewProps {
   state: SynapseObservatoryState;
@@ -57,7 +58,9 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
           </header>
           <div className="flex flex-col gap-2">
             <p className="font-mono text-metric tracking-tight text-on-surface tabular-nums">
-              {state.wmSlotsUsed} / {state.wmSlotsMax}{' '}
+              <FlashOnChange value={`${state.wmSlotsUsed}/${state.wmSlotsMax}`}>
+                {state.wmSlotsUsed} / {state.wmSlotsMax}
+              </FlashOnChange>{' '}
               <span className="font-sans text-label font-normal text-on-surface-variant">aktive Slots</span>
             </p>
             <div className="flex items-center gap-1" aria-label={`${state.wmSlotsUsed} von ${state.wmSlotsMax} Slots aktiv`}>
@@ -84,7 +87,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
           </header>
           <div className="flex flex-col gap-1">
             <p className="font-mono text-metric tracking-tight text-on-surface tabular-nums">
-              {state.hmsTraceCount.toLocaleString()}{' '}
+              <FlashOnChange value={state.hmsTraceCount}>{state.hmsTraceCount.toLocaleString()}</FlashOnChange>{' '}
               <span className="font-sans text-label font-normal text-on-surface-variant">SDR-Einträge</span>
             </p>
             <p className="font-mono text-caption text-on-surface-variant tabular-nums flex items-center flex-wrap">
@@ -104,7 +107,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
           </header>
           <div className="flex flex-col gap-1">
             <p className="font-mono text-metric tracking-tight text-on-surface tabular-nums">
-              {state.nsmNodeCount.toLocaleString()}{' '}
+              <FlashOnChange value={state.nsmNodeCount}>{state.nsmNodeCount.toLocaleString()}</FlashOnChange>{' '}
               <span className="font-sans text-label font-normal text-on-surface-variant">Konzeptknoten</span>
             </p>
             <p className="font-mono text-caption text-on-surface-variant tabular-nums">
@@ -124,7 +127,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <p className="font-mono text-metric tracking-tight text-probable tabular-nums">
-                {state.conflictCount}{' '}
+                <FlashOnChange value={state.conflictCount}>{state.conflictCount}</FlashOnChange>{' '}
                 <span className="font-sans text-label font-normal text-on-surface-variant">markierte Traces</span>
               </p>
               <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-probable-container border border-probable text-on-probable-container shrink-0">
@@ -189,7 +192,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 <button
                   type="button"
                   onClick={() => setSelectedNode('sensory')}
-                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors duration-120 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                     selectedNode === 'sensory'
                       ? 'bg-surface-container border-primary'
                       : 'bg-surface-container-low border-outline-variant hover:border-primary'
@@ -217,7 +220,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 <button
                   type="button"
                   onClick={() => setSelectedNode('working')}
-                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors duration-120 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                     selectedNode === 'working'
                       ? 'bg-surface-container border-primary'
                       : 'bg-surface-container-low border-outline-variant hover:border-primary'
@@ -247,7 +250,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 <button
                   type="button"
                   onClick={() => setSelectedNode('hippocampal')}
-                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors duration-120 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                     selectedNode === 'hippocampal'
                       ? 'bg-surface-container border-primary'
                       : 'bg-surface-container-low border-outline-variant hover:border-primary'
@@ -281,7 +284,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 <button
                   type="button"
                   onClick={() => setSelectedNode('neocortical')}
-                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors duration-120 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  className={`w-full text-left rounded-lg p-3 border flex flex-col gap-1 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                     selectedNode === 'neocortical'
                       ? 'bg-surface-container border-primary'
                       : 'bg-surface-container-low border-outline-variant hover:border-verified'

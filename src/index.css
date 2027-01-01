@@ -71,6 +71,36 @@
   --shadow-3: 0 20px 48px rgb(0 0 0 / 0.6), 0 6px 16px rgb(0 0 0 / 0.35);
 }
 
+/* Bewegung: Dauern und Kurven (gleichlautend in src/core/motion.ts). static: immer als Variable vorhanden,
+   auch für eigene Regeln weiter unten. Reduziert kürzt :root[data-motion="reduced"] alles auf 120 ms. */
+@theme static {
+  --duration-instant: 80ms; /* Überfahren, Fokus, Farben */
+  --duration-fast: 140ms; /* Tabs, Tooltips, Popover, Ausblenden */
+  --duration-base: 200ms; /* Fenster, Dialoge, Meldungen */
+  --duration-slow: 280ms; /* Maximieren, Kacheln/Kaskade, Seitenleiste */
+  --duration-chart: 400ms; /* Diagramm zeichnet sich einmal auf */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1); /* erscheinen */
+  --ease-in: cubic-bezier(0.3, 0, 1, 1); /* verschwinden */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1); /* verschieben, Größe ändern */
+}
+
+/* duration-instant … duration-slow als Klassen; ohne Angabe gilt instant mit ease-out. */
+@theme inline {
+  --transition-duration-instant: var(--duration-instant);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
+  --transition-duration-slow: var(--duration-slow);
+  --default-transition-duration: var(--duration-instant);
+  --default-transition-timing-function: var(--ease-out);
+}
+
+:root[data-motion="reduced"] {
+  --duration-fast: 120ms;
+  --duration-base: 120ms;
+  --duration-slow: 120ms;
+  --duration-chart: 120ms;
+}
+
 @layer base {
   html,
   body {
@@ -133,7 +163,13 @@
     -webkit-user-drag: none;
   }
 
-  /* Sichtbarer Fokusrahmen für die Tastatur, kein Rahmen beim Klicken. */
+  /* Sichtbarer Fokusrahmen für die Tastatur, kein Rahmen beim Klicken. Die Rahmenfarbe steht vorab
+     überall fest, damit transition-colors den Rahmen nicht erst einblendet: Tastatur zeigt sofort. */
+  *,
+  ::before,
+  ::after {
+    outline-color: var(--color-primary);
+  }
   :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
@@ -151,8 +187,68 @@
   animation: flowDash 1.4s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .flow-line-active {
-    animation: none;
+/* Fenster minimiert oder verborgen: Datenfluss hält an. */
+:root[data-app-hidden] .flow-line-active {
+  animation-play-state: paused;
+}
+
+/* App blendet nach dem Ladebildschirm ein. */
+#root {
+  animation: app-enter var(--duration-base) var(--ease-out) backwards;
+}
+
+@keyframes app-enter {
+  from {
+    opacity: 0;
   }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Diagramm zeichnet sich einmal von links auf (Maske im clipPath, nur transform). */
+.chart-reveal {
+  transform-box: fill-box;
+  transform-origin: 0 0;
+  animation: chart-reveal var(--duration-chart) var(--ease-out) backwards;
+}
+
+@keyframes chart-reveal {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Geänderte Kennzahl: Fläche hinter der Zahl blitzt auf und klingt ab (Deckkraft per Web Animations). */
+.metric-flash {
+  position: relative;
+  isolation: isolate;
+}
+
+.metric-flash::before {
+  content: "";
+  position: absolute;
+  inset: -2px -6px;
+  z-index: -1;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-primary-container);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Reduziert: keine Daueranimationen, keine Bewegung; Diagramme blenden nur ein. */
+:root[data-motion="reduced"] :is(.flow-line-active, .animate-spin, .animate-pulse, .animate-ping, .animate-bounce) {
+  animation: none;
+}
+
+/* Die Maske im clipPath kennt keine Deckkraft: reduziert blendet stattdessen die Linien-Gruppe ein. */
+:root[data-motion="reduced"] .chart-reveal {
+  animation: none;
+}
+
+:root[data-motion="reduced"] .chart-lines {
+  animation: fade-in var(--duration-chart) var(--ease-out) backwards;
 }
