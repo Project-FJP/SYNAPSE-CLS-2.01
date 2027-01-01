@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import site
-from collections.abc import Iterator
+import zipfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -43,3 +44,37 @@ def _isolated_user_profile(
     # Auch Variablen zurücksetzen, die der getestete Code selbst gesetzt hat.
     os.environ.clear()
     os.environ.update(saved)
+
+
+@pytest.fixture
+def program_zip(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., Path]:
+    """Baut eine Release-ZIP des Programmordners: an der Wurzel die EXE, darunter `_internal-<Version>/…`.
+
+    Die ZIP liegt in einem eigenen Temp-Ordner, nicht im Installationsordner der Tests (`tmp_path`).
+    """
+    folder = tmp_path_factory.mktemp("zips")
+
+    def build(
+        version: str = "99.0.0",
+        *,
+        exe_name: str = "synapse-cls.exe",
+        exe: bytes | None = b"neue Version",
+        files: dict[str, bytes] | None = None,
+        extra: dict[str, bytes] | None = None,
+        name: str = "release.zip",
+    ) -> Path:
+        if files is None:
+            files = {"base_library.zip": b"stdlib", "dist/index.html": b'<div id="root"></div>'}
+        path = folder / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            if exe is not None:
+                archive.writestr(exe_name, exe)
+            for relative, data in files.items():
+                archive.writestr(f"_internal-{version}/{relative}", data)
+            for raw, data in (extra or {}).items():
+                info = zipfile.ZipInfo("x")
+                info.filename = raw  # roher Name: ZipInfo() wandelt unter Windows Backslashes um
+                archive.writestr(info, data)
+        return path
+
+    return build

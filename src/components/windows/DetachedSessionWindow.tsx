@@ -50,12 +50,12 @@ export function DetachedSessionWindow({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="p-3 rounded-[6px] bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[13px] font-semibold text-on-surface">
+      <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-1">
+          <span className="text-label font-semibold text-on-surface">
             {agent?.name ?? `Sitzung ${sessionId}`}
           </span>
-          <span className="font-mono text-[11px] text-on-surface-variant">
+          <span className="font-mono text-caption text-on-surface-variant">
             {agent?.modelLabel ?? 'Hermes Detached Session'} · Trust:{' '}
             {(agent?.sourceTrustTier ?? 0.8).toFixed(2)}
           </span>
@@ -65,7 +65,7 @@ export function DetachedSessionWindow({
           <button
             type="button"
             onClick={() => onToggleQuarantine(agent.id)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] border text-[11px] font-medium cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-md border text-label font-medium ${
               agent.quarantined
                 ? 'bg-quarantined-container border-quarantined text-on-quarantined-container'
                 : 'bg-verified-container border-verified text-on-verified-container'
@@ -86,7 +86,7 @@ export function DetachedSessionWindow({
         )}
       </div>
 
-      <div className="bg-surface-container-low border border-outline-variant rounded-[6px] p-3 max-h-48 overflow-y-auto font-mono text-[11px] flex flex-col gap-1.5">
+      <div className="bg-surface-container-low border border-outline-variant rounded-md p-3 max-h-48 overflow-y-auto font-mono text-caption flex flex-col gap-2">
         {sessionEvents.map((ev, idx) => (
           <div key={idx} className="text-on-surface">
             {ev}
@@ -104,11 +104,11 @@ export function DetachedSessionWindow({
           value={noteText}
           onChange={(e) => setNoteText(e.target.value)}
           placeholder="Fakt oder Episode direkt aus diesem Fenster speichern..."
-          className="flex-1 bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-1.5 text-[12px] text-on-surface focus:border-primary focus:outline-none"
+          className="flex-1 bg-surface-container-low border border-outline-variant rounded-md px-3 py-1 text-label text-on-surface focus:border-primary focus:outline-none"
         />
         <button
           type="submit"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium cursor-pointer"
+          className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium"
         >
           <Send className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Senden</span>

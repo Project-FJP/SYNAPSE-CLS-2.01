@@ -914,12 +914,13 @@ export function recallEpisodeByCue(
   };
 }
 
+/** Beste Policy zu den Kontext-Tokens; undefined, solange noch keine Policy gelernt ist (frische Datenbank). */
 export function selectMatchingPolicy(
   state: SynapseObservatoryState,
   contextTokens: string[]
-): ProceduralPolicy {
+): ProceduralPolicy | undefined {
   const tokenSet = new Set(contextTokens.map((t) => t.toLowerCase()));
-  let best = state.policies[0];
+  let best: ProceduralPolicy | undefined = state.policies[0];
   let bestHits = -1;
   for (const pol of state.policies) {
     const hits = pol.triggerTags.filter((tag) => tokenSet.has(tag.toLowerCase())).length;

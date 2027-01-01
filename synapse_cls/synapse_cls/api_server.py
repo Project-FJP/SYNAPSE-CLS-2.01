@@ -3,14 +3,40 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from synapse_cls.backups import Backups, DailyBackup
-from synapse_cls.core.engine import SynapseEngine
 from synapse_cls.desktop import LaunchCodes, announce_when_ready, remove_instance
+from synapse_cls.frozen import contents_dir
 from synapse_cls.ops import ensure_api_token, is_loopback_host
 from synapse_cls.updates import Updater, remove_leftovers
-from synapse_cls.vault import BackgroundVaultSync, VaultSync
+
+if TYPE_CHECKING:
+    # Die Desktop-App braucht resolve_api_token und ServerHooks, bevor ihr Fenster steht; die Engine (numpy,
+    # pydantic) lädt erst run_api_server.
+    from synapse_cls.core.engine import SynapseEngine
+
+
+@dataclass
+class ServerHooks:
+    """Lässt einen anderen Thread (das Fenster der Desktop-App) den Server verfolgen und beenden."""
+
+    on_ready: Callable[[str, LaunchCodes], None] | None = None
+    on_focus: Callable[[], None] | None = None
+    _stop: threading.Event = field(default_factory=threading.Event)
+    _server: object | None = None
+
+    def stop(self) -> None:
+        self._stop.set()
+        server = self._server
+        if server is not None:
+            server.should_exit = True  # type: ignore[attr-defined]
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop.is_set()
 
 
 def resolve_api_token(
@@ -54,11 +80,14 @@ def run_api_server(
     vault_dir: Path | None,
     static_dir: Path | None,
     open_browser: bool = False,
+    hooks: ServerHooks | None = None,
 ) -> bool:
     """Startet Uvicorn, blockiert bis zum Ende und schließt die Engine; True bittet um einen Neustart."""
     import uvicorn
 
     from synapse_cls.api.app import create_app
+    from synapse_cls.backups import Backups, DailyBackup
+    from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
     # Nur mit Oberfläche und Token auf dem eigenen Rechner lässt sich die Instanz per Doppelklick öffnen.
     codes = LaunchCodes() if static_dir and api_token and is_loopback_host(host) else None
@@ -78,8 +107,9 @@ def run_api_server(
         timer.start()
 
     executable = Path(sys.executable) if getattr(sys, "frozen", False) else None
+    contents = contents_dir() if executable is not None else None
     if executable is not None:
-        remove_leftovers(executable)
+        remove_leftovers(executable, contents)
 
     backups = Backups(engine, backup_dir)
     vault = VaultSync(engine, config_dir)
@@ -94,10 +124,14 @@ def run_api_server(
             shutdown_callback=request_shutdown,
             launch_codes=codes,
             updater=Updater(
-                executable, on_restart=request_restart, before_swap=lambda: backups.create("update")
+                executable,
+                contents=contents,
+                on_restart=request_restart,
+                before_swap=lambda: backups.create("update"),
             ),
             backups=backups,
             vault=vault,
+            focus_callback=hooks.on_focus if hooks is not None else None,
         )
         hint = launch_hint(
             host,
@@ -108,11 +142,24 @@ def run_api_server(
             interactive=sys.stderr is not None and sys.stderr.isatty(),
         )
         print(hint, file=sys.stderr, flush=True)
-        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+        # Unter Windows bleibt nach einem RST manchmal ein Transport am Server hängen; ohne Zeitgrenze wartete uvicorn
+        # beim Beenden dann für immer. Laufende Anfragen enden trotzdem, bevor server.run() zurückkehrt.
+        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=3))
         server_holder["srv"] = server
+        if hooks is not None:
+            hooks._server = server
+            # Das Fenster wurde geschlossen, bevor der Server stand: gleich wieder beenden.
+            server.should_exit = hooks.stop_requested
         if codes is not None:
             url = f"http://{f'[{host}]' if ':' in host else host}:{port}"
-            announce_when_ready(server, config_dir, url, codes, open_browser=open_browser)
+            announce_when_ready(
+                server,
+                config_dir,
+                url,
+                codes,
+                open_browser=open_browser,
+                on_ready=hooks.on_ready if hooks is not None else None,
+            )
         with DailyBackup(backups), BackgroundVaultSync(vault):
             server.run()
     finally:

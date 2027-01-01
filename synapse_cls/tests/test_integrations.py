@@ -314,6 +314,8 @@ def test_connected_command_starts_a_working_mcp_server(menu: Integrations, place
     proc = subprocess.Popen(
         [entry["command"], *entry["args"]],
         env=kept | entry["env"],
+        # Ohne SystemDrive legt das Store-Python im Arbeitsordner "%SystemDrive%\ProgramData\..." an (die EXE nicht).
+        cwd=places.home,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,

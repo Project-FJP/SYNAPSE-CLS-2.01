@@ -152,7 +152,7 @@ export function TermHint({ term, explanation }: TermHintProps) {
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        className="inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+        className="inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
       >
         <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
       </button>
@@ -160,12 +160,12 @@ export function TermHint({ term, explanation }: TermHintProps) {
         <span
           id={id}
           role="tooltip"
-          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 max-w-[80vw] rounded-[6px] bg-surface-container border border-primary p-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.65)] z-50 text-left pointer-events-none"
+          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 max-w-[80vw] rounded-md bg-surface-container border border-primary p-3 shadow-2 z-50 text-left pointer-events-none"
         >
-          <span className="block text-[11px] font-semibold text-primary mb-0.5 normal-case tracking-normal">
+          <span className="block text-caption font-semibold text-primary mb-1 normal-case tracking-normal">
             {heading}
           </span>
-          <span className="block text-[11px] font-normal leading-4 text-on-surface normal-case tracking-normal">
+          <span className="block text-caption font-normal leading-4 text-on-surface normal-case tracking-normal">
             {text}
           </span>
         </span>

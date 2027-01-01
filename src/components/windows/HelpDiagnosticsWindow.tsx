@@ -3,6 +3,7 @@ import { CheckCircle2, FileText, FolderOpen, Play, Save, ShieldAlert } from 'luc
 import type { DiagnosticCheckResult, OsFileEntry, SystemInfoSnapshot } from '../../core/types';
 import { osClient } from '../../engine/osClient';
 import { SYNAPSE_GLOSSARY } from '../TermHint';
+import { BusyButton } from '../Busy';
 
 interface HelpDiagnosticsWindowProps {
   systemInfo: SystemInfoSnapshot | null;
@@ -81,13 +82,13 @@ export function HelpDiagnosticsWindow({
   return (
     <div className="flex flex-col gap-4">
       {/* System Information & Diagnostic Tests */}
-      <section className="bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-col gap-3">
+      <section className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[13px] font-semibold text-on-surface">
+            <h3 className="text-label font-semibold text-on-surface">
               Systeminformationen &amp; Diagnose-Selbsttests
             </h3>
-            <p className="text-[11px] text-on-surface-variant">
+            <p className="text-label text-on-surface-variant">
               Prüft Dateirechte, Pfadschutz, Kindprozess-Start/Stopp und Laufzeitumgebung.
             </p>
           </div>
@@ -95,24 +96,25 @@ export function HelpDiagnosticsWindow({
             <button
               type="button"
               onClick={onRefreshSystemInfo}
-              className="px-2.5 py-1.5 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
+              className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
             >
               Systemdaten laden
             </button>
-            <button
+            <BusyButton
               type="button"
-              disabled={runningDiagnostics}
+              busy={runningDiagnostics}
+              busyLabel="Prüfe …"
+              icon={<Play className="w-3.5 h-3.5" aria-hidden="true" />}
               onClick={onRunDiagnostics}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-primary text-on-primary text-[12px] font-medium disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium disabled:opacity-50"
             >
-              <Play className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{runningDiagnostics ? 'Prüfe...' : 'Selbsttest starten'}</span>
-            </button>
+              Selbsttest starten
+            </BusyButton>
           </div>
         </div>
 
         {systemInfo && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px] bg-surface border border-outline-variant rounded-[6px] p-3">
+          <div className="grid grid-cols-1 @sm:grid-cols-3 gap-2 font-mono text-caption bg-surface border border-outline-variant rounded-md p-3">
             <div>
               <div className="text-on-surface-variant">Betriebssystem</div>
               <div className="text-on-surface">
@@ -131,7 +133,7 @@ export function HelpDiagnosticsWindow({
                 {systemInfo.freeMemMb} / {systemInfo.totalMemMb} MB frei ({systemInfo.cpuCores} Kerne)
               </div>
             </div>
-            <div className="sm:col-span-3 text-on-surface-variant truncate" title={systemInfo.dataDir}>
+            <div className="@sm:col-span-3 text-on-surface-variant truncate" title={systemInfo.dataDir}>
               Datenordner: <span className="text-primary">{systemInfo.dataDir}</span> · Rechte (R/W):{' '}
               <span className="text-verified">
                 {systemInfo.permissions.canReadDataDir ? 'Lesen OK' : 'Kein Lesen'} /{' '}
@@ -144,7 +146,7 @@ export function HelpDiagnosticsWindow({
         {diagnosticsError && (
           <div
             role="alert"
-            className="p-2.5 rounded-[6px] bg-quarantined/10 border border-quarantined/40 text-[11px] text-quarantined font-mono break-words"
+            className="p-3 rounded-md bg-quarantined/10 border border-quarantined/40 text-caption text-quarantined font-mono break-words"
           >
             Selbsttest fehlgeschlagen: {diagnosticsError}
           </div>
@@ -155,9 +157,9 @@ export function HelpDiagnosticsWindow({
             {diagnostics.map((chk) => (
               <div
                 key={chk.id}
-                className="p-2.5 rounded-[6px] bg-surface border border-outline-variant flex items-center justify-between gap-2"
+                className="p-3 rounded-md bg-surface border border-outline-variant flex items-center justify-between gap-2"
               >
-                <div className="flex flex-col gap-0.5 min-w-0">
+                <div className="flex flex-col gap-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <CheckCircle2
                       className={`w-3.5 h-3.5 shrink-0 ${
@@ -169,11 +171,11 @@ export function HelpDiagnosticsWindow({
                       }`}
                       aria-hidden="true"
                     />
-                    <span className="text-[12px] font-medium text-on-surface">{chk.name}</span>
+                    <span className="text-label font-medium text-on-surface">{chk.name}</span>
                   </div>
-                  <p className="text-[11px] text-on-surface-variant pl-5">{chk.detail}</p>
+                  <p className="text-label text-on-surface-variant pl-5">{chk.detail}</p>
                 </div>
-                <span className="font-mono text-[11px] tabular-nums shrink-0 text-on-surface-variant">
+                <span className="font-mono text-caption tabular-nums shrink-0 text-on-surface-variant">
                   {chk.status} · {chk.durationMs}ms
                 </span>
               </div>
@@ -185,28 +187,28 @@ export function HelpDiagnosticsWindow({
           <button
             type="button"
             onClick={() => void handleSimulateErrorBoundary()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-probable hover:border-probable cursor-pointer"
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-probable hover:border-probable"
           >
             <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Fehler- &amp; Berechtigungstest ausführen</span>
           </button>
           {errorTestResult && (
-            <span className="font-mono text-[11px] text-verified">{errorTestResult}</span>
+            <span className="font-mono text-caption text-verified">{errorTestResult}</span>
           )}
         </div>
       </section>
 
       {/* Real Filesystem Browser & Editor */}
-      <section className="bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-col gap-3">
+      <section className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13px] font-semibold text-on-surface">
+          <h3 className="text-label font-semibold text-on-surface">
             Dateisystem-Inspektor (Lesen &amp; Schreiben auf Datenträger)
           </h3>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void loadFiles('data')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
             >
               <FolderOpen className="w-3 h-3 text-primary" aria-hidden="true" />
               <span>Datenordner</span>
@@ -214,7 +216,7 @@ export function HelpDiagnosticsWindow({
             <button
               type="button"
               onClick={() => void loadFiles('workspace')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
             >
               <FolderOpen className="w-3 h-3 text-primary" aria-hidden="true" />
               <span>Workspace</span>
@@ -222,27 +224,27 @@ export function HelpDiagnosticsWindow({
           </div>
         </div>
 
-        {fileStatus && <p className="font-mono text-[11px] text-primary">{fileStatus}</p>}
+        {fileStatus && <p className="font-mono text-caption text-primary">{fileStatus}</p>}
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-5 bg-surface border border-outline-variant rounded-[6px] p-2 max-h-44 overflow-y-auto flex flex-col gap-1">
+        <div className="grid grid-cols-1 @lg:grid-cols-12 gap-3">
+          <div className="@lg:col-span-5 bg-surface border border-outline-variant rounded-md p-2 max-h-44 overflow-y-auto flex flex-col gap-1">
             {files.length === 0 ? (
               <div className="p-3 flex flex-col items-center gap-2 text-center">
-                <p className="text-[11px] text-on-surface-variant">
+                <p className="text-label text-on-surface-variant">
                   Noch kein Ordner geladen. Wähle einen Bereich, um Dateien zu prüfen:
                 </p>
-                <div className="flex flex-wrap justify-center gap-1.5">
+                <div className="flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void loadFiles('data')}
-                    className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                    className="px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium"
                   >
                     Datenordner laden
                   </button>
                   <button
                     type="button"
                     onClick={() => void loadFiles('workspace')}
-                    className="px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] hover:border-primary cursor-pointer"
+                    className="px-3 py-1 rounded-md bg-surface-container border border-outline text-on-surface text-label hover:border-primary"
                   >
                     Workspace laden
                   </button>
@@ -254,9 +256,9 @@ export function HelpDiagnosticsWindow({
                   key={f.relativePath}
                   type="button"
                   onClick={() => void handleOpenFile(f)}
-                  className="text-left px-2 py-1 rounded-[4px] hover:bg-surface-container flex items-center justify-between gap-2 text-[11px] font-mono cursor-pointer"
+                  className="text-left px-2 py-1 rounded-sm hover:bg-surface-container flex items-center justify-between gap-2 text-caption font-mono"
                 >
-                  <span className="truncate flex items-center gap-1.5 text-on-surface">
+                  <span className="truncate flex items-center gap-2 text-on-surface">
                     <FileText className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
                     {f.isDir ? `[DIR] ${f.name}` : f.name}
                   </span>
@@ -266,23 +268,23 @@ export function HelpDiagnosticsWindow({
             )}
           </div>
 
-          <div className="md:col-span-7 flex flex-col gap-2">
+          <div className="@lg:col-span-7 flex flex-col gap-2">
             <textarea
               aria-label="Dateiinhalt bearbeiten oder erstellen"
               value={fileContent}
               onChange={(e) => setFileContent(e.target.value)}
               rows={6}
               placeholder="Dateiinhalt auswählen oder neue Notiz eingeben..."
-              className="w-full bg-surface border border-outline-variant rounded-[6px] p-2.5 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+              className="w-full bg-surface border border-outline-variant rounded-md p-3 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
             />
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] text-on-surface-variant">
+              <span className="font-mono text-caption text-on-surface-variant">
                 Ziel: {fileScope === 'data' && selectedFilePath ? selectedFilePath : 'notiz.txt (Datenordner)'}
               </span>
               <button
                 type="button"
                 onClick={() => void handleSaveCustomFile()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface hover:border-primary cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary"
               >
                 <Save className="w-3 h-3 text-primary" aria-hidden="true" />
                 <span>In Datenordner speichern</span>
@@ -293,9 +295,9 @@ export function HelpDiagnosticsWindow({
       </section>
 
       {/* Keyboard Shortcuts */}
-      <section className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 text-[12px] flex flex-col gap-1.5">
-        <h3 className="text-[12px] font-semibold text-on-surface">Tastaturkürzel &amp; Bedienung (konfliktfrei)</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[11px] text-on-surface-variant">
+      <section className="bg-surface-container-low border border-outline-variant rounded-lg p-3 text-label flex flex-col gap-2">
+        <h3 className="text-label font-semibold text-on-surface">Tastaturkürzel &amp; Bedienung (konfliktfrei)</h3>
+        <div className="grid grid-cols-1 @sm:grid-cols-2 gap-2 font-mono text-caption text-on-surface-variant">
           <div>Strg / Cmd + K : Befehlspalette öffnen</div>
           <div>Alt + N : Neues Fenster / Sitzung lösen</div>
           <div>Alt + 1 .. 7 : Bereiche 1 bis 7 öffnen / fokussieren</div>
@@ -305,20 +307,20 @@ export function HelpDiagnosticsWindow({
       </section>
 
       {/* Compact Terminology Glossary */}
-      <section aria-label="Fachbegriffe-Glossar" className="bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-col gap-3">
+      <section aria-label="Fachbegriffe-Glossar" className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-col gap-3">
         <div>
-          <h3 className="text-[13px] font-semibold text-on-surface">Glossar wichtiger Fachbegriffe</h3>
-          <p className="text-[11px] text-on-surface-variant">
+          <h3 className="text-label font-semibold text-on-surface">Glossar wichtiger Fachbegriffe</h3>
+          <p className="text-label text-on-surface-variant">
             Kurze Erklärungen zu den neuro-inspirierten und mathematischen Kennzahlen im Observatory.
           </p>
         </div>
-        <dl className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <dl className="grid grid-cols-1 @lg:grid-cols-2 gap-3">
           {SYNAPSE_GLOSSARY.map((entry) => (
-            <div key={entry.term} className="rounded-[6px] bg-surface border border-outline-variant p-2.5">
-              <dt className="text-[12px] font-semibold text-primary">
+            <div key={entry.term} className="rounded-md bg-surface border border-outline-variant p-3">
+              <dt className="text-label font-semibold text-primary">
                 {entry.term} <span className="font-normal text-on-surface-variant">({entry.short})</span>
               </dt>
-              <dd className="text-[11px] text-on-surface-variant leading-4 mt-0.5">{entry.detail}</dd>
+              <dd className="text-label text-on-surface-variant leading-4 mt-1">{entry.detail}</dd>
             </div>
           ))}
         </dl>

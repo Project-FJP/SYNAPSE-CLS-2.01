@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -95,3 +97,32 @@ def test_busy_port_is_skipped() -> None:
 )
 def test_only_double_click_starts_desktop_mode(argv, frozen, tty, expected) -> None:
     assert desktop.is_double_click(argv, frozen=frozen, interactive=tty) is expected
+
+
+@pytest.mark.parametrize(
+    ("console", "unpacker", "expected"),
+    [([10], False, True), ([20, 10], False, False), ([20, 10], True, True), ([30, 20, 10], True, False)],
+)
+def test_console_belongs_to_us_only_after_a_double_click(
+    monkeypatch: pytest.MonkeyPatch, console: list[int], unpacker: bool, expected: bool
+) -> None:
+    # 10 = dieser Prozess, 20 = Elternprozess (Entpacker der Einzeldatei oder cmd.exe), 30 = fremde Konsole
+    monkeypatch.setattr(desktop.os, "getpid", lambda: 10)
+    monkeypatch.setattr(desktop.os, "getppid", lambda: 20)
+    assert desktop.console_is_ours(console, unpacker=unpacker) is expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GetConsoleProcessList gibt es nur unter Windows")
+def test_program_folder_leaves_the_console_of_its_parent_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fill(buffer, _size: int) -> int:
+        buffer[0], buffer[1] = 20, 10
+        return 2
+
+    kernel32 = SimpleNamespace(GetConsoleProcessList=fill)
+    monkeypatch.setattr(desktop.ctypes, "windll", SimpleNamespace(kernel32=kernel32))
+    monkeypatch.setattr(desktop.os, "getpid", lambda: 10)
+    monkeypatch.setattr(desktop.os, "getppid", lambda: 20)
+    monkeypatch.setattr(desktop, "contents_dir", lambda: Path("C:/SYNAPSE/_internal-1.0.0"))
+    assert desktop.owns_console(frozen=True) is False
+    monkeypatch.setattr(desktop, "contents_dir", lambda: None)
+    assert desktop.owns_console(frozen=True) is True

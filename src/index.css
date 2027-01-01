@@ -16,7 +16,7 @@
   --color-probable-container: #472A00;
   --color-on-probable-container: #FFDDB8;
 
-  --color-quarantined: #F43F5E;
+  --color-quarantined: #FB7185; /* rose-400: Fehlertext erreicht 4.5:1 auch auf surface-container-high */
   --color-on-quarantined: #40000D;
   --color-quarantined-container: #67001B;
   --color-on-quarantined-container: #FFDADB;
@@ -31,16 +31,148 @@
   --color-outline: #334155;
   --color-outline-variant: #1E293B;
 
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  /* Diagramm-Reihen. Statusfarben (verified/probable/quarantined) bleiben Status und sind keine Deko. */
+  --color-series-1: #06B6D4;
+  --color-series-2: #A78BFA;
+  --color-series-3: #F472B6;
+  --color-series-4: #60A5FA;
+  --color-series-5: #FB923C;
+  --color-series-6: #A3E635;
+
+  /* Lokal eingebunden (@fontsource-variable): offline exakt gleich. */
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  /* Schrift: 12 px ist die Untergrenze. */
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-title: 16px;
+  --text-title--line-height: 22px;
+  --text-title--font-weight: 600;
+  --text-heading: 20px;
+  --text-heading--line-height: 28px;
+  --text-heading--font-weight: 600;
+  --text-metric: 28px;
+  --text-metric--line-height: 32px;
+  --text-metric--font-weight: 600;
+
+  /* Genau drei Radien: Chips/kbd, Knöpfe/Felder/Tabs, Karten/Fenster/Dialoge/Popover. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* Genau drei Tiefen: Karte, Popover/inaktives Fenster, Dialog/aktives Fenster. */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.2);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --shadow-3: 0 20px 48px rgb(0 0 0 / 0.6), 0 6px 16px rgb(0 0 0 / 0.35);
+}
+
+/* Bewegung: Dauern und Kurven (gleichlautend in src/core/motion.ts). static: immer als Variable vorhanden,
+   auch für eigene Regeln weiter unten. Reduziert kürzt :root[data-motion="reduced"] alles auf 120 ms. */
+@theme static {
+  --duration-instant: 80ms; /* Überfahren, Fokus, Farben */
+  --duration-fast: 140ms; /* Tabs, Tooltips, Popover, Ausblenden */
+  --duration-base: 200ms; /* Fenster, Dialoge, Meldungen */
+  --duration-slow: 280ms; /* Maximieren, Kacheln/Kaskade, Seitenleiste */
+  --duration-chart: 400ms; /* Diagramm zeichnet sich einmal auf */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1); /* erscheinen */
+  --ease-in: cubic-bezier(0.3, 0, 1, 1); /* verschwinden */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1); /* verschieben, Größe ändern */
+}
+
+/* duration-instant … duration-slow als Klassen; ohne Angabe gilt instant mit ease-out. */
+@theme inline {
+  --transition-duration-instant: var(--duration-instant);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
+  --transition-duration-slow: var(--duration-slow);
+  --default-transition-duration: var(--duration-instant);
+  --default-transition-timing-function: var(--ease-out);
+}
+
+:root[data-motion="reduced"] {
+  --duration-fast: 120ms;
+  --duration-base: 120ms;
+  --duration-slow: 120ms;
+  --duration-chart: 120ms;
 }
 
 @layer base {
   html,
   body {
-    background-color: #0B0F17;
-    color: #F1F5F9;
+    background-color: var(--color-surface);
+    color: var(--color-on-surface);
     font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+
+  /* Grundschrift nur auf body: html behält 16 px, damit rem (Abstände, Breiten,
+     Container-Größen) beim 4-px-Raster bleibt. */
+  body {
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-outline) transparent;
+  }
+
+  /* Zahlen in Messwerten und Tabellen stehen untereinander. */
+  td,
+  th,
+  kbd {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Bedienelemente sind nicht markierbar; Inhalte, Logs und Felder bleiben es. */
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  kbd,
+  label {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Im Browser die gewohnte Hand auf Knöpfen; in der Desktop-App der normale Pfeil (Hand nur auf Links). */
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  select,
+  summary,
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"] {
+    cursor: pointer;
+  }
+  a[href] {
+    cursor: pointer;
+  }
+  :root[data-shell="desktop"] :is(button:not(:disabled), [role="button"], [role="tab"], select, summary, input[type="checkbox"], input[type="radio"], input[type="range"]) {
+    cursor: default;
+  }
+
+  :root[data-shell="desktop"] :is(img, a, svg) {
+    -webkit-user-drag: none;
+  }
+
+  /* Sichtbarer Fokusrahmen für die Tastatur, kein Rahmen beim Klicken. Die Rahmenfarbe steht vorab
+     überall fest, damit transition-colors den Rahmen nicht erst einblendet: Tastatur zeigt sofort. */
+  *,
+  ::before,
+  ::after {
+    outline-color: var(--color-primary);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 }
 
@@ -55,8 +187,68 @@
   animation: flowDash 1.4s linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .flow-line-active {
-    animation: none;
+/* Fenster minimiert oder verborgen: Datenfluss hält an. */
+:root[data-app-hidden] .flow-line-active {
+  animation-play-state: paused;
+}
+
+/* App blendet nach dem Ladebildschirm ein. */
+#root {
+  animation: app-enter var(--duration-base) var(--ease-out) backwards;
+}
+
+@keyframes app-enter {
+  from {
+    opacity: 0;
   }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Diagramm zeichnet sich einmal von links auf (Maske im clipPath, nur transform). */
+.chart-reveal {
+  transform-box: fill-box;
+  transform-origin: 0 0;
+  animation: chart-reveal var(--duration-chart) var(--ease-out) backwards;
+}
+
+@keyframes chart-reveal {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Geänderte Kennzahl: Fläche hinter der Zahl blitzt auf und klingt ab (Deckkraft per Web Animations). */
+.metric-flash {
+  position: relative;
+  isolation: isolate;
+}
+
+.metric-flash::before {
+  content: "";
+  position: absolute;
+  inset: -2px -6px;
+  z-index: -1;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-primary-container);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Reduziert: keine Daueranimationen, keine Bewegung; Diagramme blenden nur ein. */
+:root[data-motion="reduced"] :is(.flow-line-active, .animate-spin, .animate-pulse, .animate-ping, .animate-bounce) {
+  animation: none;
+}
+
+/* Die Maske im clipPath kennt keine Deckkraft: reduziert blendet stattdessen die Linien-Gruppe ein. */
+:root[data-motion="reduced"] .chart-reveal {
+  animation: none;
+}
+
+:root[data-motion="reduced"] .chart-lines {
+  animation: fade-in var(--duration-chart) var(--ease-out) backwards;
 }

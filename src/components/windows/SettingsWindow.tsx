@@ -16,6 +16,9 @@ import { VaultPanel } from '../VaultPanel';
 import { MeaningSearchPanel } from '../MeaningSearchPanel';
 import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
+import { DisplaySettingsPanel } from '../DisplaySettingsPanel';
+import { isDesktopShell } from '../../adapters/shell';
+import { BusyButton } from '../Busy';
 
 interface SettingsWindowProps {
   settings: ObservatorySettings;
@@ -103,7 +106,7 @@ export function SettingsWindow({
       {statusBanner && (
         <div
           role="status"
-          className={`p-2.5 rounded-[6px] border text-[12px] ${
+          className={`p-3 rounded-md border text-label ${
             statusBanner.ok
               ? 'bg-verified-container border-verified text-on-verified-container'
               : 'bg-quarantined-container border-quarantined text-on-quarantined-container'
@@ -113,6 +116,8 @@ export function SettingsWindow({
         </div>
       )}
 
+      <DisplaySettingsPanel />
+
       <MeaningSearchPanel apiBase={panelApiBase} />
 
       <VaultPanel apiBase={panelApiBase} />
@@ -120,17 +125,17 @@ export function SettingsWindow({
 
       <UpdatePanel apiBase={panelApiBase} />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 @lg:grid-cols-2 gap-4">
         {/* Adapter Mode */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-adapter" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-adapter" className="text-label font-medium text-on-surface">
             Host-Adapter-Modus
           </label>
           <select
             id="setting-adapter"
             value={draft.adapterMode}
             onChange={(e) => setDraft({ ...draft, adapterMode: e.target.value as HostAdapterMode })}
-            className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 text-[12px] text-on-surface"
+            className="bg-surface-container-low border border-outline-variant rounded-md px-3 py-2 text-label text-on-surface"
           >
             <option value="standalone">Standalone Desktop</option>
             <option value="hermes">Hermes Desktop (Multi-Window)</option>
@@ -138,9 +143,12 @@ export function SettingsWindow({
           </select>
         </div>
 
+        {/* Verbindung: Im eigenen Fenster verbindet sich die App selbst; URL und Token gehören zum Browser-Weg. */}
+        {!isDesktopShell && (
+        <>
         {/* Backend URL */}
-        <div className="flex flex-col gap-1 md:col-span-2">
-          <label htmlFor="setting-backend-url" className="text-[12px] font-medium text-on-surface">
+        <div className="flex flex-col gap-1 @lg:col-span-2">
+          <label htmlFor="setting-backend-url" className="text-label font-medium text-on-surface">
             Python SYNAPSE-API URL
           </label>
           <input
@@ -148,21 +156,21 @@ export function SettingsWindow({
             type="url"
             value={draft.backendUrl}
             onChange={(e) => setDraft({ ...draft, backendUrl: e.target.value })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.backendUrl ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.backendUrl && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.backendUrl}
             </span>
           )}
         </div>
 
         {/* Session Bearer Token (Memory Only) */}
-        <div className="flex flex-col gap-1 md:col-span-2">
-          <label htmlFor="setting-api-token" className="text-[12px] font-medium text-on-surface">
-            API Bearer Token (<code className="font-mono text-[11px]">SYNAPSE_API_TOKEN</code>, nur Arbeitsspeicher)
+        <div className="flex flex-col gap-1 @lg:col-span-2">
+          <label htmlFor="setting-api-token" className="text-label font-medium text-on-surface">
+            API Bearer Token (<code className="font-mono text-caption">SYNAPSE_API_TOKEN</code>, nur Arbeitsspeicher)
           </label>
           <input
             id="setting-api-token"
@@ -171,27 +179,31 @@ export function SettingsWindow({
             value={apiTokenInput}
             onChange={(e) => setApiTokenInput(e.target.value)}
             placeholder="Steht in ~/.config/synapse-cls/.env, wird lokal meist automatisch übernommen"
-            className="bg-surface-container-low border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none"
+            className="bg-surface-container-low border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <span className="text-[11px] text-on-surface-variant">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-label text-on-surface-variant">
               Wird aus Sicherheitsgründen nicht in localStorage oder auf der Festplatte gespeichert.
             </span>
-            <button
+            <BusyButton
               type="button"
               onClick={() => void handleTestConnection()}
-              disabled={testingConnection}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-surface-container-low border border-outline-variant text-[11px] font-medium text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer"
+              busy={testingConnection}
+              busyLabel="Prüfe …"
+              icon={<PlugZap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container-low border border-outline-variant text-label font-medium text-on-surface hover:border-primary disabled:opacity-50"
             >
-              <PlugZap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>{testingConnection ? 'Prüfe...' : 'Verbindung testen'}</span>
-            </button>
+              Verbindung testen
+            </BusyButton>
           </div>
         </div>
 
+        </>
+        )}
+
         {/* Refresh Interval */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-refresh-ms" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-refresh-ms" className="text-label font-medium text-on-surface">
             Dashboard-Aktualisierungsintervall (ms)
           </label>
           <input
@@ -199,12 +211,12 @@ export function SettingsWindow({
             type="number"
             value={draft.refreshIntervalMs}
             onChange={(e) => setDraft({ ...draft, refreshIntervalMs: Number(e.target.value) })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.refreshIntervalMs ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.refreshIntervalMs && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.refreshIntervalMs}
             </span>
           )}
@@ -212,7 +224,7 @@ export function SettingsWindow({
 
         {/* Export Subdir */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-export-dir" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-export-dir" className="text-label font-medium text-on-surface">
             Export-Unterordner (im Datenverzeichnis)
           </label>
           <input
@@ -220,12 +232,12 @@ export function SettingsWindow({
             type="text"
             value={draft.exportSubdir}
             onChange={(e) => setDraft({ ...draft, exportSubdir: e.target.value })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.exportSubdir ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.exportSubdir && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.exportSubdir}
             </span>
           )}
@@ -233,7 +245,7 @@ export function SettingsWindow({
 
         {/* Pruning Threshold */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-prune-threshold" className="text-[12px] font-medium text-on-surface flex items-center">
+          <label htmlFor="setting-prune-threshold" className="text-label font-medium text-on-surface flex items-center">
             Retention-Pruning-Schwelle (0.05 – 0.60)
             <TermHint
               term="Retention-Schwelle"
@@ -246,12 +258,12 @@ export function SettingsWindow({
             step="0.01"
             value={draft.pruneRetentionThreshold}
             onChange={(e) => setDraft({ ...draft, pruneRetentionThreshold: Number(e.target.value) })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.pruneRetentionThreshold ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.pruneRetentionThreshold && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.pruneRetentionThreshold}
             </span>
           )}
@@ -259,7 +271,7 @@ export function SettingsWindow({
 
         {/* Max Pruning Error */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-max-error" className="text-[12px] font-medium text-on-surface flex items-center">
+          <label htmlFor="setting-max-error" className="text-label font-medium text-on-surface flex items-center">
             Circuit-Breaker Fehlerlimit (0.01 – 0.15)
             <TermHint term="4-%-Circuit-Breaker" />
           </label>
@@ -269,12 +281,12 @@ export function SettingsWindow({
             step="0.01"
             value={draft.maxPruningErrorDelta}
             onChange={(e) => setDraft({ ...draft, maxPruningErrorDelta: Number(e.target.value) })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.maxPruningErrorDelta ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.maxPruningErrorDelta && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.maxPruningErrorDelta}
             </span>
           )}
@@ -282,7 +294,7 @@ export function SettingsWindow({
 
         {/* WM Capacity */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-wm-cap" className="text-[12px] font-medium text-on-surface flex items-center">
+          <label htmlFor="setting-wm-cap" className="text-label font-medium text-on-surface flex items-center">
             Working-Memory-Kapazität (4 – 64 Slots)
             <TermHint
               term="Working Memory"
@@ -294,12 +306,12 @@ export function SettingsWindow({
             type="number"
             value={draft.wmCapacity}
             onChange={(e) => setDraft({ ...draft, wmCapacity: Number(e.target.value) })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.wmCapacity ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.wmCapacity && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.wmCapacity}
             </span>
           )}
@@ -307,7 +319,7 @@ export function SettingsWindow({
 
         {/* Log Retention */}
         <div className="flex flex-col gap-1">
-          <label htmlFor="setting-log-limit" className="text-[12px] font-medium text-on-surface">
+          <label htmlFor="setting-log-limit" className="text-label font-medium text-on-surface">
             Max. gespeicherte Log-Einträge (50 – 2000)
           </label>
           <input
@@ -315,12 +327,12 @@ export function SettingsWindow({
             type="number"
             value={draft.logRetentionLimit}
             onChange={(e) => setDraft({ ...draft, logRetentionLimit: Number(e.target.value) })}
-            className={`bg-surface-container-low border rounded-[6px] px-3 py-2 font-mono text-[12px] text-on-surface ${
+            className={`bg-surface-container-low border rounded-md px-3 py-2 font-mono text-caption text-on-surface ${
               errors.logRetentionLimit ? 'border-quarantined' : 'border-outline-variant'
             }`}
           />
           {errors.logRetentionLimit && (
-            <span className="text-[11px] text-quarantined" role="alert">
+            <span className="text-label text-quarantined" role="alert">
               {errors.logRetentionLimit}
             </span>
           )}
@@ -328,14 +340,14 @@ export function SettingsWindow({
       </div>
 
       {/* Toggles */}
-      <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3 grid grid-cols-1 @sm:grid-cols-2 gap-3">
         {[
           { key: 'persistWindowLayout' as const, label: 'Fensterpositionen & -größen speichern' },
           { key: 'desktopNotifications' as const, label: 'Desktop-Benachrichtigungen aktivieren' },
           { key: 'hermesMultiWindow' as const, label: 'Hermes Mehrfenster-Auslagerung erlauben' },
           { key: 'autoConnectBackend' as const, label: 'Python-Backend beim Start automatisch prüfen' },
         ].map((item) => (
-          <label key={item.key} className="flex items-center gap-2 text-[12px] text-on-surface cursor-pointer">
+          <label key={item.key} className="flex items-center gap-2 text-label text-on-surface">
             <input
               type="checkbox"
               checked={Boolean(draft[item.key])}
@@ -353,7 +365,7 @@ export function SettingsWindow({
           <button
             type="button"
             onClick={() => void onReloadSettings()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-surface-container-low border border-outline-variant text-[12px] text-on-surface hover:border-primary cursor-pointer"
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container-low border border-outline-variant text-label text-on-surface hover:border-primary"
           >
             <RefreshCw className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
             <span>Neu laden</span>
@@ -361,21 +373,22 @@ export function SettingsWindow({
           <button
             type="button"
             onClick={() => void handleReset()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-surface-container-low border border-outline-variant text-[12px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container-low border border-outline-variant text-label text-on-surface-variant hover:text-on-surface"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Zurücksetzen</span>
           </button>
         </div>
 
-        <button
+        <BusyButton
           type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container disabled:opacity-50 cursor-pointer"
+          busy={saving}
+          busyLabel="Speichere …"
+          icon={<Save className="w-3.5 h-3.5" aria-hidden="true" />}
+          className="inline-flex items-center gap-2 px-4 py-1 rounded-md bg-primary text-on-primary text-label font-medium hover:bg-on-primary-container disabled:opacity-50"
         >
-          <Save className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{saving ? 'Speichere...' : 'Einstellungen speichern'}</span>
-        </button>
+          Einstellungen speichern
+        </BusyButton>
       </div>
     </form>
   );

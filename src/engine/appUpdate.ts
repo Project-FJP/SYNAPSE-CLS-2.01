@@ -6,6 +6,7 @@ export type UpdateState =
   | 'pending'
   | 'available'
   | 'downloading'
+  | 'unpacking'
   | 'verifying'
   | 'ready'
   | 'restarting'
@@ -22,6 +23,8 @@ export interface UpdateStatus {
   loaded_bytes: number;
   total_bytes: number;
   error: string | null;
+  /** Das Update stellt zugleich von der Einzeldatei auf den Programmordner um; fehlt bei älteren Servern. */
+  migrates?: boolean;
 }
 
 export interface UpdateView {
@@ -53,12 +56,22 @@ export function describeUpdate(status: UpdateStatus): UpdateView {
         text: `Version ${status.latest_version} ist veröffentlicht, ihre EXE wird noch gebaut. Versuche es in einigen Minuten erneut.`,
         action: check('Erneut suchen'),
       };
-    case 'available':
+    case 'available': {
+      const size = `${megabytes(status.total_bytes)} MB`;
+      if (status.migrates && status.latest_version === status.current_version) {
+        return {
+          ...base,
+          text: `Version ${status.latest_version} gibt es jetzt als Programmordner (${size}). SYNAPSE startet damit deutlich schneller, auch für Hermes und Claude.`,
+          action: { label: 'Auf schnellen Start umstellen', name: 'install' },
+        };
+      }
+      const switchNote = status.migrates ? ' Das Update stellt zugleich auf den schnelleren Programmordner um.' : '';
       return {
         ...base,
-        text: `Version ${status.latest_version} ist verfügbar (${megabytes(status.total_bytes)} MB). ${installed}`,
+        text: `Version ${status.latest_version} ist verfügbar (${size}). ${installed}${switchNote}`,
         action: { label: 'Update installieren', name: 'install' },
       };
+    }
     case 'downloading':
       return {
         ...base,
@@ -66,6 +79,8 @@ export function describeUpdate(status: UpdateStatus): UpdateView {
         progress: { value: status.loaded_bytes, max: Math.max(1, status.total_bytes) },
         busy: true,
       };
+    case 'unpacking':
+      return { ...base, text: 'Packe die neue Version aus ...', busy: true };
     case 'verifying':
       return { ...base, text: 'Prüfe die neue Version mit einem Probestart ...', busy: true };
     case 'ready':

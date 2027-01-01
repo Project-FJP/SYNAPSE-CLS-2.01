@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AppWindow,
@@ -9,6 +10,7 @@ import {
   Plug,
   Moon,
   Network,
+  PanelLeftClose,
   PanelTop,
   Play,
   PlusSquare,
@@ -21,9 +23,22 @@ import {
   Wand2,
 } from 'lucide-react';
 import { HOST_ADAPTERS } from './adapters/platformAdapter';
+import {
+  isDesktopShell,
+  isSecondaryShellWindow,
+  openShellWindow,
+  saveTextFile,
+  setShellTitle,
+  type SaveResult,
+} from './adapters/shell';
 import { CommandPalette, type CommandPaletteAction } from './components/CommandPalette';
 import { DesktopShell } from './components/DesktopShell';
+import { PanelErrorBoundary } from './components/PanelErrorBoundary';
+import { MAX_TOASTS, toastLifetimeMs, type ToastItem } from './core/shellStatus';
 import { WindowFrame } from './components/WindowFrame';
+import { useMotionPrefs } from './components/MotionPrefs';
+import { useWindowFlip } from './components/useWindowFlip';
+import { DURATION_MS, pose, tween } from './core/motion';
 import { DashboardWindow } from './components/windows/DashboardWindow';
 import { DetachedSessionWindow } from './components/windows/DetachedSessionWindow';
 import { IntegrationsWindow } from './components/windows/IntegrationsWindow';
@@ -89,18 +104,49 @@ import {
   type SynapseObservatoryState,
   type VerificationStatus,
 } from './engine/synapseEngine';
-import { downloadBlob } from './utils/download';
+import { WINDOW_SHORT_LABELS } from './core/windowLabels';
 
 const LS_WINDOWS_KEY = 'synapse_observatory_windows_v2';
 const LS_SETTINGS_KEY = 'synapse_observatory_settings_v2';
 const LS_ENGINE_STATE_KEY = 'synapse_observatory_engine_v2';
 const LS_LAYOUT_MODE_KEY = 'synapse_observatory_layout_mode_v1';
+const LS_SIDEBAR_KEY = 'synapse_observatory_sidebar_collapsed_v1';
 
-function getViewportBounds(): ViewportBounds {
+// Maße der Hülle (DesktopShell): Kopfzeile h-12, Seitenleiste w-55 offen bzw. w-14 eingeklappt.
+const HEADER_HEIGHT = 48;
+const SIDEBAR_WIDTH = { open: 220, collapsed: 56 } as const;
+
+// Schmaler als das (etwa 1024 px bei 125 % Windows-Skalierung): Die Seitenleiste zeigt nur Symbole.
+const SIDEBAR_AUTO_COLLAPSE_BELOW = 900;
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(LS_SIDEBAR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isNarrowWindow(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < SIDEBAR_AUTO_COLLAPSE_BELOW;
+}
+
+/** Kontextmenü am Mauszeiger, aber ganz im Fenster: misst sich nach dem Einhängen und rückt bei Bedarf zurück. */
+function keepMenuInWindow(el: HTMLElement | null) {
+  if (!el) return;
+  const margin = 8;
+  const rect = el.getBoundingClientRect();
+  if (rect.right > window.innerWidth - margin) el.style.left = `${Math.max(margin, window.innerWidth - rect.width - margin)}px`;
+  if (rect.bottom > window.innerHeight - margin) el.style.top = `${Math.max(margin, window.innerHeight - rect.height - margin)}px`;
+}
+
+/** Fläche für die Fenster im Modus „Fenster“: alles neben der Seitenleiste und unter der Kopfzeile. */
+function getViewportBounds(sidebarCollapsed: boolean = readSidebarCollapsed()): ViewportBounds {
   if (typeof window === 'undefined') return { width: 1380, height: 780 };
+  const sidebar = sidebarCollapsed || isNarrowWindow() ? SIDEBAR_WIDTH.collapsed : SIDEBAR_WIDTH.open;
   return {
-    width: Math.max(360, window.innerWidth),
-    height: Math.max(320, window.innerHeight - 96),
+    width: Math.max(360, window.innerWidth - sidebar),
+    height: Math.max(320, window.innerHeight - HEADER_HEIGHT),
   };
 }
 
@@ -125,6 +171,8 @@ if (launchToken) setBackendApiToken(launchToken.token);
 const launchCode = takeLaunchCode(window.location, window.history);
 
 export default function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
+  const [narrowWindow, setNarrowWindow] = useState<boolean>(isNarrowWindow);
   const [viewport, setViewport] = useState<ViewportBounds>(() => getViewportBounds());
   const isCompactViewport = viewport.width < 960;
   const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -192,11 +240,13 @@ export default function App() {
 
   const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; windowId?: string } | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [requestedSubView, setRequestedSubView] = useState<{ view: ObservatorySubView; nonce: number } | null>(null);
   const [layoutMode, setLayoutMode] = useState<'focus' | 'desktop'>(() => {
+    // Ein gelöstes OS-Fenster zeigt genau einen Bereich.
+    if (isSecondaryShellWindow) return 'focus';
     try {
       const saved = localStorage.getItem(LS_LAYOUT_MODE_KEY);
       if (saved === 'desktop' || saved === 'focus') return saved;
@@ -211,6 +261,10 @@ export default function App() {
     apiBase: settings.backendUrl,
     latencyMs: null,
   });
+  // Start mit Startlink oder Auto-Verbinden: Der Status zeigt „Verbindet …“ statt kurz „Getrennt“.
+  const [backendConnecting, setBackendConnecting] = useState<boolean>(
+    () => Boolean(launchToken || launchCode || settings.autoConnectBackend)
+  );
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -226,7 +280,7 @@ export default function App() {
     [backend.apiBase, backend.mode]
   );
 
-  const toastTimerRef = useRef<number | null>(null);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
   const windowSaveTimerRef = useRef<number | null>(null);
   const broadcastRef = useRef<BroadcastChannel | null>(null);
 
@@ -256,19 +310,45 @@ export default function App() {
     [settings.desktopNotifications]
   );
 
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    toastTimersRef.current.delete(id);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const showToast = useCallback(
     (msg: string, level: AppNotificationItem['level'] = 'info') => {
-      setToastMessage(msg);
+      const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev, { id, message: msg, level }].slice(-MAX_TOASTS));
       pushNotification(level, msg);
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3200);
+      const lifetime = toastLifetimeMs(level);
+      if (lifetime !== null) toastTimersRef.current.set(id, window.setTimeout(() => dismissToast(id), lifetime));
     },
-    [pushNotification]
+    [dismissToast, pushNotification]
   );
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(LS_SIDEBAR_KEY, next ? '1' : '0');
+      } catch {
+        // Speicher gesperrt: gilt dann nur bis zum Neustart.
+      }
+      return next;
+    });
+  }, []);
+
+  // Die Fensterfläche hängt an der Seitenleiste.
+  useEffect(() => {
+    setViewport(getViewportBounds(sidebarCollapsed));
+  }, [sidebarCollapsed]);
 
   const persistWindows = useCallback(
     (nextWindows: DesktopWindowState[]) => {
-      if (!settings.persistWindowLayout) return;
+      // Gelöste Fenster dürfen das gespeicherte Layout des Hauptfensters nicht überschreiben.
+      if (!settings.persistWindowLayout || isSecondaryShellWindow) return;
       try {
         localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(nextWindows));
       } catch {
@@ -295,6 +375,17 @@ export default function App() {
     [persistWindows]
   );
 
+  const { reduced: reducedMotion } = useMotionPrefs();
+  const captureWindowFlip = useWindowFlip(reducedMotion);
+  /** Anordnen mit FLIP (Maximieren/Wiederherstellen, Kacheln, Kaskade, Zurücksetzen): vorher Lage merken. */
+  const arrangeWindows = useCallback(
+    (updater: (prev: DesktopWindowState[]) => DesktopWindowState[]) => {
+      captureWindowFlip();
+      updateWindows(updater);
+    },
+    [captureWindowFlip, updateWindows]
+  );
+
   // Persist local engine state across restarts
   useEffect(() => {
     try {
@@ -306,7 +397,10 @@ export default function App() {
 
   // Viewport resize listener
   useEffect(() => {
-    const onResize = () => setViewport(getViewportBounds());
+    const onResize = () => {
+      setNarrowWindow(isNarrowWindow());
+      setViewport(getViewportBounds(readSidebarCollapsed()));
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -353,7 +447,19 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlWin = params.get('window');
+    const urlSession = params.get('session');
     const urlAdapter = params.get('adapter') as HostAdapterMode | null;
+    // Alt+N im eigenen Fenster: Dieses OS-Fenster zeigt die neue Sitzung.
+    const openRequested = (prev: DesktopWindowState[]): DesktopWindowState[] => {
+      if (urlSession && !urlWin) {
+        return openDetachedSessionWindow(
+          prev,
+          { sessionId: urlSession, title: `Sitzung · ${urlSession}`, subtitle: 'Eigenes Fenster (Alt+N)' },
+          getViewportBounds()
+        ).windows;
+      }
+      return urlWin ? openOrFocusWindow(prev, urlWin, getViewportBounds()) : prev;
+    };
 
     const warnHydrationError = (label: string) => (err: unknown) => {
       const detail = err instanceof Error ? err.message : String(err);
@@ -379,14 +485,11 @@ export default function App() {
       }
 
       if (savedWinRes?.layout && Array.isArray(savedWinRes.layout) && savedWinRes.layout.length > 0) {
-        let merged = mergePersistedWindows(savedWinRes.layout, getViewportBounds());
-        if (urlWin) {
-          merged = openOrFocusWindow(merged, urlWin, getViewportBounds());
-        }
+        const merged = openRequested(mergePersistedWindows(savedWinRes.layout, getViewportBounds()));
         setWindows(merged);
-        localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(merged));
-      } else if (urlWin) {
-        setWindows((prev) => openOrFocusWindow(prev, urlWin, getViewportBounds()));
+        if (!isSecondaryShellWindow) localStorage.setItem(LS_WINDOWS_KEY, JSON.stringify(merged));
+      } else if (urlWin || urlSession) {
+        setWindows((prev) => openRequested(prev));
       }
 
       if (sys) setSystemInfo(sys);
@@ -533,8 +636,19 @@ export default function App() {
         errorKind,
         errorMessage,
       });
+    } finally {
+      setBackendConnecting(false);
     }
   }, []);
+
+  /** Verbinden auf Wunsch (Einstellungen, Befehlspalette): bis zur Antwort „Verbindet …“. */
+  const connectBackend = useCallback(
+    (apiBase: string, tokenOverride?: string) => {
+      setBackendConnecting(true);
+      return syncFromBackend(apiBase, tokenOverride);
+    },
+    [syncFromBackend]
+  );
 
   const autoConnectTriggeredRef = useRef(false);
   useEffect(() => {
@@ -586,9 +700,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, handleManualRefresh, settings.refreshIntervalMs]);
 
-  const handleNewHermesWindow = useCallback(() => {
+  const handleNewHermesWindow = useCallback(async () => {
     const firstAgent = state.agents[0];
     const targetId = `hermes_win_${Date.now().toString(36).slice(-4)}`;
+    if (await openShellWindow({ session: targetId })) {
+      showToast('Neues Sitzungsfenster geöffnet', 'success');
+      return;
+    }
     updateWindows((prev) => {
       const res = openDetachedSessionWindow(
         prev,
@@ -640,7 +758,7 @@ export default function App() {
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        handleNewHermesWindow();
+        void handleNewHermesWindow();
         return;
       }
       if (e.key === 'F1') {
@@ -690,6 +808,14 @@ export default function App() {
     return open.find((w) => w.zIndex === topZ)?.id ?? open[0].id;
   }, [windows]);
 
+  // Fenstertitel folgt dem aktiven Bereich („Dashboard – SYNAPSE-CLS“).
+  const titleWindowId = layoutMode === 'focus' ? (activeWindowId ?? windows[0]?.id) : activeWindowId;
+  const titleWindow = windows.find((w) => w.id === titleWindowId);
+  const titleArea = titleWindow ? (WINDOW_SHORT_LABELS[titleWindow.id] ?? titleWindow.title) : '';
+  useEffect(() => {
+    setShellTitle(titleArea);
+  }, [titleArea]);
+
   // Handlers
   async function handleSaveSettings(next: ObservatorySettings) {
     setSavingSettings(true);
@@ -698,6 +824,12 @@ export default function App() {
       setSettings(saved);
       localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(saved));
       broadcastRef.current?.postMessage({ type: 'adapter_changed', adapterMode: saved.adapterMode });
+      // Der Adapter-Umschalter sitzt jetzt in den Einstellungen; der Wechsel landet weiter im Log.
+      if (saved.adapterMode !== settings.adapterMode) {
+        void osClient
+          .appendLog('INFO', 'adapter', `Host-Adapter gewechselt auf: ${HOST_ADAPTERS[saved.adapterMode].label}`)
+          .catch(() => undefined);
+      }
       void refreshOsData();
       showToast('Einstellungen gespeichert', 'success');
     } finally {
@@ -715,15 +847,6 @@ export default function App() {
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Laden fehlgeschlagen', 'error');
     }
-  }
-
-  function handleChangeAdapter(mode: HostAdapterMode) {
-    const next = { ...settings, adapterMode: mode };
-    void handleSaveSettings(next);
-    void osClient
-      .appendLog('INFO', 'adapter', `Host-Adapter gewechselt auf: ${HOST_ADAPTERS[mode].label}`)
-      .then(() => refreshOsData())
-      .catch(() => undefined);
   }
 
   async function handleProcessAction(id: string, action: 'start' | 'stop' | 'restart' | 'ping') {
@@ -777,19 +900,25 @@ export default function App() {
     }
   }
 
+  function reportSave(result: SaveResult, label: string) {
+    // Abbrechen im Speichern-Dialog ist eine Entscheidung, kein Fehler: keine Meldung.
+    if (result.kind === 'saved' || result.kind === 'downloaded') showToast(`${label} gespeichert (${result.name})`, 'success');
+    else if (result.kind === 'failed') showToast(`${label} nicht gespeichert: ${result.error}`, 'error');
+  }
+
   async function handleExportLogs(format: 'log' | 'json') {
-    try {
-      const res = await osClient.exportLogs(format);
-      const content =
-        format === 'json'
-          ? JSON.stringify(logs, null, 2)
-          : logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
-      downloadBlob(res.fileName, content, format === 'json' ? 'application/json' : 'text/plain');
-      await refreshOsData();
-      showToast(`Logs exportiert (${res.fileName})`, 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Log-Export fehlgeschlagen', 'error');
-    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    // Den Dateinamen vergibt die OS-Bridge (npm run dev); ohne sie, etwa in der Desktop-App, ein eigener.
+    const fileName = await osClient
+      .exportLogs(format)
+      .then((res) => res.fileName)
+      .catch(() => `synapse-logs-${stamp}.${format}`);
+    const content =
+      format === 'json'
+        ? JSON.stringify(logs, null, 2)
+        : logs.map((l) => `[${l.timestamp}] [${l.level}] [${l.source}] ${l.message}`).join('\n');
+    reportSave(await saveTextFile(fileName, content, format === 'json' ? 'application/json' : 'text/plain'), 'Logs');
+    void refreshOsData();
   }
 
   async function handleExportMetrics(format: 'csv' | 'json', rows: Record<string, unknown>[]) {
@@ -805,15 +934,16 @@ export default function App() {
       );
       content = [headers.join(','), ...csvRows].join('\n');
     }
-    downloadBlob(filename, content, format === 'json' ? 'application/json' : 'text/csv');
+    const result = await saveTextFile(filename, content, format === 'json' ? 'application/json' : 'text/csv');
+    reportSave(result, 'Dashboard-Export');
+    if (result.kind !== 'saved' && result.kind !== 'downloaded') return;
     try {
       await osClient.writeFile(`${settings.exportSubdir}/${filename}`, content);
       await osClient.appendLog('INFO', 'dashboard', `Metriken exportiert: ${filename}`);
       await refreshOsData();
     } catch {
-      // browser download already succeeded
+      // Ohne OS-Bridge (Desktop-App) bleibt es bei der gespeicherten Datei.
     }
-    showToast(`Dashboard-Export gespeichert (${filename})`, 'success');
   }
 
   function handleDetachAgentSession(agent: ConnectedAgent) {
@@ -1260,12 +1390,14 @@ export default function App() {
   const handleStartAndConnectApi = async (url?: string, token?: string) => {
     const targetUrl = (url ?? settings.backendUrl).trim() || settings.backendUrl;
     showToast('Starte lokalen Python API-Server...', 'info');
+    setBackendConnecting(true);
     try {
       await osClient.startProcess('synapse-api-server');
       await refreshOsData();
       await new Promise((r) => window.setTimeout(r, 900));
       await syncFromBackend(targetUrl, token);
     } catch (err) {
+      setBackendConnecting(false);
       showToast(
         err instanceof Error ? err.message : 'Python API-Server konnte nicht gestartet werden',
         'error'
@@ -1283,7 +1415,7 @@ export default function App() {
           pruneRetentionThreshold={settings.pruneRetentionThreshold}
           systemInfo={systemInfo}
           onStartAndConnectApi={(url, token) => void handleStartAndConnectApi(url, token)}
-          onConnectBackend={(url, token) => void syncFromBackend(url.trim() || settings.backendUrl, token)}
+          onConnectBackend={(url, token) => void connectBackend(url.trim() || settings.backendUrl, token)}
           onDisconnectBackend={() => {
             setBackend((p) => ({ ...p, mode: 'local', latencyMs: null }));
             showToast('Auf lokale Demo-Engine umgeschaltet', 'info');
@@ -1477,10 +1609,12 @@ export default function App() {
     {
       id: 'nav-settings',
       label: 'Einstellungen öffnen',
-      description: 'Backend-URL, Token (RAM), Schwellenwerte und Adapter',
+      description: isDesktopShell
+        ? 'Oberflächengröße, Suche, Vault, Sicherung, Schwellenwerte und Adapter'
+        : 'Backend-URL, Token (RAM), Schwellenwerte und Adapter',
       category: 'Navigation',
       shortcut: 'Alt+5',
-      keywords: ['token', 'config', 'url', 'auth', 'pruning'],
+      keywords: ['token', 'config', 'url', 'auth', 'pruning', 'zoom', 'größe', 'darstellung'],
       icon: Settings,
       onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'settings', viewport)),
     },
@@ -1568,7 +1702,7 @@ export default function App() {
       icon: LayoutGrid,
       onSelect: () => {
         handleChangeLayoutMode('desktop');
-        updateWindows((prev) => tileOpenWindows(prev, viewport));
+        arrangeWindows((prev) => tileOpenWindows(prev, viewport));
       },
     },
     {
@@ -1580,8 +1714,17 @@ export default function App() {
       icon: Layers,
       onSelect: () => {
         handleChangeLayoutMode('desktop');
-        updateWindows((prev) => cascadeWindows(prev, viewport));
+        arrangeWindows((prev) => cascadeWindows(prev, viewport));
       },
+    },
+    {
+      id: 'layout-sidebar',
+      label: sidebarCollapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen',
+      description: 'Zeigt die Bereiche mit Namen oder nur als Symbole',
+      category: 'Layout',
+      keywords: ['sidebar', 'navigation', 'seitenleiste', 'einklappen'],
+      icon: PanelLeftClose,
+      onSelect: toggleSidebar,
     },
     {
       id: 'layout-reset',
@@ -1590,7 +1733,7 @@ export default function App() {
       category: 'Layout',
       keywords: ['reset', 'default', 'standard'],
       icon: RotateCcw,
-      onSelect: () => updateWindows(() => createDefaultWindows(viewport)),
+      onSelect: () => arrangeWindows(() => createDefaultWindows(viewport)),
     },
     {
       id: 'ops-reconnect',
@@ -1599,7 +1742,7 @@ export default function App() {
       category: 'Backend & Diagnose',
       keywords: ['sync', 'reconnect', 'verbinden', 'python', 'api'],
       icon: RefreshCw,
-      onSelect: () => void syncFromBackend(settings.backendUrl),
+      onSelect: () => void connectBackend(settings.backendUrl),
     },
     {
       id: 'ops-start-api',
@@ -1630,25 +1773,31 @@ export default function App() {
         adapterMode={settings.adapterMode}
         osHealthStatus={osHealthStatus}
         pythonConnected={backend.mode === 'connected'}
+        pythonConnecting={backendConnecting}
         activeProcessCount={activeProcessCount}
         notifications={notifications}
         showNotifications={showNotifications}
         onToggleNotifications={() => setShowNotifications((p) => !p)}
         onClearNotifications={() => setNotifications([])}
-        onChangeAdapter={handleChangeAdapter}
+        sidebarCollapsed={sidebarCollapsed || narrowWindow}
+        sidebarLocked={narrowWindow}
+        onToggleSidebar={toggleSidebar}
+        scrollable={layoutMode === 'focus' || isCompactViewport}
         onChangeLayoutMode={handleChangeLayoutMode}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenWindow={(id) => updateWindows((prev) => openOrFocusWindow(prev, id, viewport))}
-        onTileWindows={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
-        onCascadeWindows={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
+        onTileWindows={() => arrangeWindows((prev) => tileOpenWindows(prev, viewport))}
+        onCascadeWindows={() => arrangeWindows((prev) => cascadeWindows(prev, viewport))}
         onNewHermesWindow={handleNewHermesWindow}
         onDesktopContextMenu={(e) => {
-          if ((e.target as HTMLElement).closest('section[data-testid^="window-"]')) return;
+          // Fenster und Dialoge (auch per Portal am body) haben eigene Menüs bzw. keines.
+          if ((e.target as HTMLElement).closest('section[data-testid^="window-"], [role="dialog"]')) return;
           e.preventDefault();
           lastFocusBeforeContextRef.current = document.activeElement as HTMLElement | null;
           setContextMenu({ x: e.clientX, y: e.clientY });
         }}
-        toastMessage={toastMessage}
+        toasts={toasts}
+        onDismissToast={dismissToast}
         notificationButtonRef={notificationButtonRef}
       >
         {layoutMode === 'focus' ? (
@@ -1660,25 +1809,18 @@ export default function App() {
             >
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <div className="min-w-0">
-                  <h1 className="text-[15px] font-semibold text-on-surface truncate">
-                    {activeFocusWindow.title}
-                  </h1>
+                  <h1 className="text-heading text-on-surface truncate">{activeFocusWindow.title}</h1>
                   {activeFocusWindow.subtitle && (
-                    <p className="text-[11px] text-on-surface-variant truncate">
+                    <p className="text-label text-on-surface-variant truncate">
                       {activeFocusWindow.subtitle}
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleChangeLayoutMode('desktop')}
-                  className="text-[11px] font-mono text-primary hover:underline cursor-pointer"
-                >
-                  In Multi-Fenster-Ansicht wechseln
-                </button>
               </div>
-              <div className="flex flex-col gap-4">
-                {renderWindowContent(activeFocusWindow)}
+              <div className="@container flex flex-col gap-4">
+                <PanelErrorBoundary key={activeFocusWindow.id} area={activeFocusWindow.title}>
+                  {renderWindowContent(activeFocusWindow)}
+                </PanelErrorBoundary>
               </div>
             </section>
           ) : null
@@ -1686,15 +1828,15 @@ export default function App() {
           <>
             {openVisibleCount === 0 && (
               <div className="h-full flex items-center justify-center p-6">
-                <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-6 max-w-md text-center flex flex-col gap-3">
-                  <h2 className="text-[15px] font-semibold text-on-surface">Alle Fenster minimiert oder geschlossen</h2>
-                  <p className="text-[12px] text-on-surface-variant">
-                    Wähle unten in der Fensterleiste ein Fenster aus oder stelle die Standardansicht wieder her.
+                <div className="bg-surface-container-low border border-outline-variant rounded-lg p-6 max-w-md text-center flex flex-col gap-3">
+                  <h2 className="text-title font-semibold text-on-surface">Alle Fenster minimiert oder geschlossen</h2>
+                  <p className="text-label text-on-surface-variant">
+                    Wähle links in der Seitenleiste ein Fenster aus oder stelle die Standardansicht wieder her.
                   </p>
                   <button
                     type="button"
-                    onClick={() => updateWindows(() => createDefaultWindows(viewport))}
-                    className="px-4 py-2 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium cursor-pointer"
+                    onClick={() => arrangeWindows(() => createDefaultWindows(viewport))}
+                    className="px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium"
                   >
                     Standard-Fensterlayout wiederherstellen
                   </button>
@@ -1703,20 +1845,27 @@ export default function App() {
             )}
 
             <div className={isCompactViewport ? 'flex flex-col gap-4 pb-4' : 'relative w-full h-full'}>
-              {windows.map((win) => (
+              {/* Statt „return null“: Verschwinden läuft zu Ende (schließen: fast; minimieren: zum Eintrag links).
+                  custom = aktuelle Fenster, daraus liest das verschwindende Fenster den Grund. */}
+              <AnimatePresence initial={false} custom={windows}>
+              {windows.filter((win) => win.isOpen && !win.isMinimized).map((win) => (
                 <WindowFrame
                   key={win.id}
                   win={win}
                   isActive={win.id === activeWindowId}
                   isCompactViewport={isCompactViewport}
-                  popoutUrl={HOST_ADAPTERS[settings.adapterMode].buildPopoutUrl(win.id, win.sessionId)}
+                  viewport={viewport}
                   onFocus={(id) => updateWindows((prev) => focusWindow(prev, id))}
                   onClose={(id) => updateWindows((prev) => closeWindow(prev, id))}
                   onMinimize={(id) => updateWindows((prev) => toggleMinimizeWindow(prev, id))}
-                  onToggleMaximize={(id) => updateWindows((prev) => toggleMaximizeWindow(prev, id))}
+                  onToggleMaximize={(id) => arrangeWindows((prev) => toggleMaximizeWindow(prev, id))}
                   onMove={(id, x, y) => updateWindows((prev) => moveWindow(prev, id, x, y, viewport))}
                   onResize={(id, w, h) => updateWindows((prev) => resizeWindow(prev, id, w, h, viewport))}
-                  onPopoutWindow={(w) => {
+                  onPopoutWindow={async (w) => {
+                    // Im eigenen Fenster ein echtes OS-Fenster; im Browser ein weiteres Fenster in der App.
+                    if (await openShellWindow({ window: w.kind === 'detached_session' ? undefined : w.id, session: w.sessionId })) {
+                      return;
+                    }
                     const res = openDetachedSessionWindow(
                       windows,
                       {
@@ -1736,37 +1885,43 @@ export default function App() {
                     setContextMenu({ x: e.clientX, y: e.clientY, windowId: w.id });
                   }}
                 >
-                  {renderWindowContent(win)}
+                  <PanelErrorBoundary area={win.title}>{renderWindowContent(win)}</PanelErrorBoundary>
                 </WindowFrame>
               ))}
+              </AnimatePresence>
             </div>
           </>
         )}
 
-        {/* Right-Click Context Menu (Desktop Mode) */}
+      </DesktopShell>
+
+      {/* Kontextmenü (Fenster-Modus): außerhalb der Fläche, damit kein transform sein fixed verschiebt. */}
+      <AnimatePresence>
         {layoutMode === 'desktop' && contextMenu && (
-          <div
+          <motion.div
             role="menu"
             aria-label="Desktop-Kontextmenü"
-            style={{
-              left: Math.min(contextMenu.x, Math.max(16, viewport.width - 210)),
-              top: Math.min(contextMenu.y, Math.max(16, viewport.height - 180)),
-            }}
-            className="fixed z-50 w-52 rounded-[8px] bg-surface-container border border-outline shadow-[0_12px_32px_rgba(0,0,0,0.65)] p-1.5 flex flex-col gap-0.5 text-[12px]"
+            key={`${contextMenu.x}:${contextMenu.y}`}
+            ref={keepMenuInWindow}
+            style={{ left: contextMenu.x, top: contextMenu.y, transformOrigin: 'top left' }}
+            initial={pose({ opacity: 0, y: -4, scale: 0.98 }, reducedMotion)}
+            animate={{ ...pose({ opacity: 1, y: 0, scale: 1 }, reducedMotion), transition: tween(DURATION_MS.fast, 'out', reducedMotion) }}
+            exit={{ opacity: 0, transition: tween(DURATION_MS.fast, 'in', reducedMotion) }}
+            className="fixed z-50 w-52 rounded-lg bg-surface-container border border-outline shadow-2 p-2 flex flex-col gap-1 text-label"
           >
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows((prev) => tileOpenWindows(prev, viewport))}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+              onClick={() => arrangeWindows((prev) => tileOpenWindows(prev, viewport))}
+              className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Alle Fenster kacheln
             </button>
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows((prev) => cascadeWindows(prev, viewport))}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+              onClick={() => arrangeWindows((prev) => cascadeWindows(prev, viewport))}
+              className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Fenster kaskadieren
             </button>
@@ -1774,7 +1929,7 @@ export default function App() {
               type="button"
               role="menuitem"
               onClick={handleNewHermesWindow}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+              className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Neues Hermes-Fenster
             </button>
@@ -1783,7 +1938,7 @@ export default function App() {
                 type="button"
                 role="menuitem"
                 onClick={() => updateWindows((prev) => closeWindow(prev, contextMenu.windowId!))}
-                className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-quarantined-container text-quarantined cursor-pointer"
+                className="text-left px-3 py-1 rounded-md hover:bg-quarantined-container text-quarantined"
               >
                 Dieses Fenster schließen
               </button>
@@ -1793,25 +1948,28 @@ export default function App() {
               type="button"
               role="menuitem"
               onClick={() => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport))}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface cursor-pointer"
+              className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface"
             >
               Hilfe &amp; Diagnose öffnen
             </button>
             <button
               type="button"
               role="menuitem"
-              onClick={() => updateWindows(() => createDefaultWindows(viewport))}
-              className="text-left px-2.5 py-1.5 rounded-[5px] hover:bg-surface-container-high text-on-surface-variant cursor-pointer"
+              onClick={() => arrangeWindows(() => createDefaultWindows(viewport))}
+              className="text-left px-3 py-1 rounded-md hover:bg-surface-container-high text-on-surface-variant"
             >
               Layout zurücksetzen
             </button>
-          </div>
+          </motion.div>
         )}
-      </DesktopShell>
+      </AnimatePresence>
 
       <CommandPalette
         open={commandPaletteOpen}
-        actions={commandPaletteActions}
+        actions={
+          // Im eigenen Fenster läuft der Server schon; „API-Server starten“ gehört zum Browser-Weg.
+          isDesktopShell ? commandPaletteActions.filter((a) => a.id !== 'ops-start-api') : commandPaletteActions
+        }
         onClose={() => setCommandPaletteOpen(false)}
       />
     </>

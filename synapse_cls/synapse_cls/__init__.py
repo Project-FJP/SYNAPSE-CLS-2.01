@@ -1,85 +1,170 @@
-from synapse_cls.bridges import (
-    BridgeStateSummary,
-    BridgeSyncResult,
-    CodingAgentMarkdownBridge,
-    MemoryBridge,
-    ObsidianDeltaBridge,
-    list_bridge_states,
-    sync_coding_agent_markdown,
-    sync_obsidian_delta,
-)
-from synapse_cls.config import QuantumMathConfig, SynapseConfig
-from synapse_cls.core.engine import (
-    BackgroundSleepScheduler,
-    EpisodeNotFoundError,
-    GovernanceDeniedError,
-    RateLimitExceededError,
-    SecretDetectedError,
-    SynapseEngine,
-)
-from synapse_cls.core.extensions import (
-    build_agent_briefing,
-    export_knowledge_markdown,
-    list_open_conflicts_detailed,
-    multi_hop_reason,
-    recall_temporal_window,
-    resolve_conflict,
-)
-from synapse_cls.core.formatter import (
-    count_tokens_approx,
-    format_memory_output,
-)
-from synapse_cls.core.temporal_models import (
-    AgentRolePreset,
-    MemoryPresetConfig,
-    TemporalSemanticTriple,
-    recency_weight,
-)
-from synapse_cls.models import (
-    ActionOutcomeResult,
-    ActionPolicySuggestion,
-    ActionSuggestionResult,
-    AgentPolicy,
-    AuditOperation,
-    ConfidenceVerdict,
-    ConflictLink,
-    ConflictResolutionResult,
-    ConflictResolutionState,
-    ConsolidationResult,
-    ContextMetadata,
-    DeletionCertificate,
-    EpisodeStatus,
-    IndexCandidate,
-    MultiHopReasoningResult,
-    OpenConflictDetail,
-    ProceduralPolicySummary,
-    ProvenanceRecord,
-    PruningResult,
-    QuantumWalkHit,
-    ReasoningPathRecord,
-    RecallResult,
-    ReconsolidateResult,
-    RecordType,
-    RememberResult,
-    SDREncodingResult,
-    SemanticTriple,
-    TemporalEventRecord,
-    TrustBucket,
-    UnlearnResult,
-    canonical_json,
-    compute_episode_content_hash,
-    verify_deletion_certificate,
-)
-from synapse_cls.ops import (
-    CURRENT_SCHEMA_VERSION,
-    RuntimePaths,
-    create_online_backup,
-    ensure_runtime_directories,
-    is_loopback_host,
-    resolve_runtime_paths,
-    run_schema_migrations,
-    sync_obsidian_vault,
-)
+"""Öffentliche Schnittstelle von SYNAPSE-CLS, verzögert geladen (PEP 562, wie `synapse_cls.core`).
+
+Alle Namen aus `__all__` bleiben wie bisher importierbar (`from synapse_cls import SynapseEngine`). Sie werden
+aber erst beim ersten Zugriff geladen: Ein Import von `synapse_cls.desktop` oder `synapse_cls.ops` kostet so nicht
+mehr die ganze Engine mit numpy und pydantic, und die Desktop-App zeigt ihr Fenster, bevor diese geladen sind.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from synapse_cls.bridges import (
+        BridgeStateSummary,
+        BridgeSyncResult,
+        CodingAgentMarkdownBridge,
+        MemoryBridge,
+        ObsidianDeltaBridge,
+        list_bridge_states,
+        sync_coding_agent_markdown,
+        sync_obsidian_delta,
+    )
+    from synapse_cls.config import QuantumMathConfig, SynapseConfig
+    from synapse_cls.core.engine import (
+        BackgroundSleepScheduler,
+        EpisodeNotFoundError,
+        GovernanceDeniedError,
+        RateLimitExceededError,
+        SecretDetectedError,
+        SynapseEngine,
+    )
+    from synapse_cls.core.extensions import (
+        build_agent_briefing,
+        export_knowledge_markdown,
+        list_open_conflicts_detailed,
+        multi_hop_reason,
+        recall_temporal_window,
+        resolve_conflict,
+    )
+    from synapse_cls.core.formatter import (
+        count_tokens_approx,
+        format_memory_output,
+    )
+    from synapse_cls.core.temporal_models import (
+        AgentRolePreset,
+        MemoryPresetConfig,
+        TemporalSemanticTriple,
+        recency_weight,
+    )
+    from synapse_cls.models import (
+        ActionOutcomeResult,
+        ActionPolicySuggestion,
+        ActionSuggestionResult,
+        AgentPolicy,
+        AuditOperation,
+        ConfidenceVerdict,
+        ConflictLink,
+        ConflictResolutionResult,
+        ConflictResolutionState,
+        ConsolidationResult,
+        ContextMetadata,
+        DeletionCertificate,
+        EpisodeStatus,
+        IndexCandidate,
+        MultiHopReasoningResult,
+        OpenConflictDetail,
+        ProceduralPolicySummary,
+        ProvenanceRecord,
+        PruningResult,
+        QuantumWalkHit,
+        ReasoningPathRecord,
+        RecallResult,
+        ReconsolidateResult,
+        RecordType,
+        RememberResult,
+        SDREncodingResult,
+        SemanticTriple,
+        TemporalEventRecord,
+        TrustBucket,
+        UnlearnResult,
+        canonical_json,
+        compute_episode_content_hash,
+        verify_deletion_certificate,
+    )
+    from synapse_cls.ops import (
+        CURRENT_SCHEMA_VERSION,
+        RuntimePaths,
+        create_online_backup,
+        ensure_runtime_directories,
+        is_loopback_host,
+        resolve_runtime_paths,
+        run_schema_migrations,
+        sync_obsidian_vault,
+    )
+
+_EXPORTS: dict[str, str] = {
+    "BridgeStateSummary": "synapse_cls.bridges",
+    "BridgeSyncResult": "synapse_cls.bridges",
+    "CodingAgentMarkdownBridge": "synapse_cls.bridges",
+    "MemoryBridge": "synapse_cls.bridges",
+    "ObsidianDeltaBridge": "synapse_cls.bridges",
+    "list_bridge_states": "synapse_cls.bridges",
+    "sync_coding_agent_markdown": "synapse_cls.bridges",
+    "sync_obsidian_delta": "synapse_cls.bridges",
+    "QuantumMathConfig": "synapse_cls.config",
+    "SynapseConfig": "synapse_cls.config",
+    "BackgroundSleepScheduler": "synapse_cls.core.engine",
+    "EpisodeNotFoundError": "synapse_cls.core.engine",
+    "GovernanceDeniedError": "synapse_cls.core.engine",
+    "RateLimitExceededError": "synapse_cls.core.engine",
+    "SecretDetectedError": "synapse_cls.core.engine",
+    "SynapseEngine": "synapse_cls.core.engine",
+    "build_agent_briefing": "synapse_cls.core.extensions",
+    "export_knowledge_markdown": "synapse_cls.core.extensions",
+    "list_open_conflicts_detailed": "synapse_cls.core.extensions",
+    "multi_hop_reason": "synapse_cls.core.extensions",
+    "recall_temporal_window": "synapse_cls.core.extensions",
+    "resolve_conflict": "synapse_cls.core.extensions",
+    "count_tokens_approx": "synapse_cls.core.formatter",
+    "format_memory_output": "synapse_cls.core.formatter",
+    "AgentRolePreset": "synapse_cls.core.temporal_models",
+    "MemoryPresetConfig": "synapse_cls.core.temporal_models",
+    "TemporalSemanticTriple": "synapse_cls.core.temporal_models",
+    "recency_weight": "synapse_cls.core.temporal_models",
+    "ActionOutcomeResult": "synapse_cls.models",
+    "ActionPolicySuggestion": "synapse_cls.models",
+    "ActionSuggestionResult": "synapse_cls.models",
+    "AgentPolicy": "synapse_cls.models",
+    "AuditOperation": "synapse_cls.models",
+    "ConfidenceVerdict": "synapse_cls.models",
+    "ConflictLink": "synapse_cls.models",
+    "ConflictResolutionResult": "synapse_cls.models",
+    "ConflictResolutionState": "synapse_cls.models",
+    "ConsolidationResult": "synapse_cls.models",
+    "ContextMetadata": "synapse_cls.models",
+    "DeletionCertificate": "synapse_cls.models",
+    "EpisodeStatus": "synapse_cls.models",
+    "IndexCandidate": "synapse_cls.models",
+    "MultiHopReasoningResult": "synapse_cls.models",
+    "OpenConflictDetail": "synapse_cls.models",
+    "ProceduralPolicySummary": "synapse_cls.models",
+    "ProvenanceRecord": "synapse_cls.models",
+    "PruningResult": "synapse_cls.models",
+    "QuantumWalkHit": "synapse_cls.models",
+    "ReasoningPathRecord": "synapse_cls.models",
+    "RecallResult": "synapse_cls.models",
+    "ReconsolidateResult": "synapse_cls.models",
+    "RecordType": "synapse_cls.models",
+    "RememberResult": "synapse_cls.models",
+    "SDREncodingResult": "synapse_cls.models",
+    "SemanticTriple": "synapse_cls.models",
+    "TemporalEventRecord": "synapse_cls.models",
+    "TrustBucket": "synapse_cls.models",
+    "UnlearnResult": "synapse_cls.models",
+    "canonical_json": "synapse_cls.models",
+    "compute_episode_content_hash": "synapse_cls.models",
+    "verify_deletion_certificate": "synapse_cls.models",
+    "CURRENT_SCHEMA_VERSION": "synapse_cls.ops",
+    "RuntimePaths": "synapse_cls.ops",
+    "create_online_backup": "synapse_cls.ops",
+    "ensure_runtime_directories": "synapse_cls.ops",
+    "is_loopback_host": "synapse_cls.ops",
+    "resolve_runtime_paths": "synapse_cls.ops",
+    "run_schema_migrations": "synapse_cls.ops",
+    "sync_obsidian_vault": "synapse_cls.ops",
+}
 
 __all__ = [
     "ActionOutcomeResult",
@@ -152,3 +237,16 @@ __all__ = [
     "sync_obsidian_delta",
     "sync_obsidian_vault",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

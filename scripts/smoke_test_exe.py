@@ -1,10 +1,18 @@
 """Startet die gepackte SYNAPSE-CLS-Datei in allen Modi, aktualisiert sie einmal und prüft, ob sie wirklich funktioniert.
 
-Aufruf: python scripts/smoke_test_exe.py dist/synapse-cls.exe
+Aufruf für beide Formen der Windows-Release:
+
+    python scripts/smoke_test_exe.py dist/synapse-cls.exe --zip dist/synapse-cls-windows-x64.zip
+    python scripts/smoke_test_exe.py dist/synapse-cls-windows-x64.zip
+
+- Einzeldatei: Ohne `--zip` bietet das Update die Einzeldatei selbst an, mit `--zip` dazu den Programmordner; dann
+  ist das Update die Umstellung auf den Programmordner.
+- Programmordner: Die ZIP wird in einen Temp-Ordner entpackt wie von Hand; das Update bietet dieselbe ZIP an.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -17,11 +25,16 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 TIMEOUT_S = 90
+EXE_ASSET = "synapse-cls.exe"
+ZIP_ASSET = "synapse-cls-windows-x64.zip"
+# Die Einzeldatei ist gut 50 MB groß, die EXE des Programmordners nur wenige MB.
+PROGRAM_FOLDER_EXE_MAX_BYTES = 40_000_000
 
 
 def check(label: str, ok: bool, detail: object = "") -> None:
@@ -113,7 +126,7 @@ def test_desktop(exe: str, env: dict[str, str], db_path: Path) -> None:
     vault_dir = db_path.parent / "Mein Vault"
     vault_dir.mkdir()
     env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "SYNAPSE_VAULT_DIR": str(vault_dir)}
-    command = [exe, "--desktop", "--db-path", str(db_path)]
+    command = [exe, "--mode", "api", "--browser", "--db-path", str(db_path)]
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     proc = subprocess.Popen(command, env=env)
     try:
@@ -209,7 +222,7 @@ def test_integration(exe: str, env: dict[str, str], db_path: Path) -> None:
     original = "# eigene Einstellungen\nmodel: gemma\n"
     config.write_text(original, encoding="utf-8")
     env = env | {"BROWSER": f'"{sys.executable}" -c pass %s', "HERMES_HOME": str(folder)}
-    proc = subprocess.Popen([exe, "--desktop", "--db-path", str(db_path)], env=env)
+    proc = subprocess.Popen([exe, "--mode", "api", "--browser", "--db-path", str(db_path)], env=env)
     try:
         url, token = _sign_in(Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json")
         api = f"{url}/api/integrations"
@@ -240,23 +253,55 @@ def test_mcp(exe: str, env: dict[str, str], db_path: Path) -> None:
         check("MCP abrufen", "9443" in result, result)
 
 
-def _serve_release(exe: Path) -> ThreadingHTTPServer:
-    """Bietet die EXE selbst als neue Version an, in der Form der GitHub-Antwort."""
+def _unpack(archive: Path, into: Path) -> Path:
+    """Entpackt die ZIP des Programmordners, wie es ein Nutzer von Hand tut; gibt den Pfad der EXE darin zurück."""
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(into)
+    exe = into / EXE_ASSET
+    check("ZIP enthält die EXE", exe.is_file(), sorted(path.name for path in into.iterdir()))
+    return exe
+
+
+def _renamable(folder: Path) -> bool:
+    """Lässt sich der Ordner umbenennen? Benennt bei Erfolg sofort zurück. Ein benutzter Versionsordner darf es nicht."""
+    moved = folder.with_name(f"{folder.name}.probe")
+    try:
+        folder.rename(moved)
+    except OSError:
+        return False
+    moved.rename(folder)
+    return True
+
+
+def _serve_release(exe: Path, archive: Path | None) -> tuple[ThreadingHTTPServer, str]:
+    """Bietet die EXE selbst und, wenn gegeben, die ZIP als neue Version an, in der Form der GitHub-Antwort."""
     version = json.loads(subprocess.run([exe, "--mode", "selftest"], capture_output=True, check=True).stdout)["version"]
-    payload = exe.read_bytes()
+    files = {EXE_ASSET: exe.read_bytes()}
+    if archive is not None:
+        files[ZIP_ASSET] = archive.read_bytes()
+    digests = {name: hashlib.sha256(payload).hexdigest() for name, payload in files.items()}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            base = f"http://127.0.0.1:{self.server.server_port}"
-            asset = {
-                "name": exe.name,
-                "state": "uploaded",
-                "size": len(payload),
-                "digest": f"sha256:{hashlib.sha256(payload).hexdigest()}",
-                "browser_download_url": f"{base}/file",
-            }
-            release = json.dumps({"tag_name": f"v{version}", "assets": [asset]}).encode()
-            body = payload if self.path == "/file" else release
+            if self.path.startswith("/file/"):
+                payload = files.get(self.path.removeprefix("/file/"))
+                if payload is None:
+                    self.send_error(404)
+                    return
+                body = payload
+            else:
+                base = f"http://127.0.0.1:{self.server.server_port}"
+                assets = [
+                    {
+                        "name": name,
+                        "state": "uploaded",
+                        "size": len(payload),
+                        "digest": f"sha256:{digests[name]}",
+                        "browser_download_url": f"{base}/file/{name}",
+                    }
+                    for name, payload in files.items()
+                ]
+                body = json.dumps({"tag_name": f"v{version}", "assets": assets}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -267,16 +312,26 @@ def _serve_release(exe: Path) -> ThreadingHTTPServer:
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+    return server, version
 
 
-def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
-    """Tauscht eine Kopie der EXE per Update aus, während ein MCP-Prozess aus derselben Datei läuft."""
+def test_update(exe: str, env: dict[str, str], db_path: Path, archive: Path | None) -> None:
+    """Tauscht eine Kopie per Update aus, während ein MCP-Prozess aus derselben Datei läuft.
+
+    Mit `archive` bietet das Update die ZIP des Programmordners an: Eine Einzeldatei stellt damit auf den
+    Programmordner um, ein Programmordner setzt seinen Versionsordner wieder ein und tauscht nur die EXE.
+    """
+    source = Path(exe)
+    onedir = any(path.is_dir() and path.name.startswith("_internal-") for path in source.parent.iterdir())
     folder = db_path.parent / "Programm mit Leerzeichen"
-    folder.mkdir()
-    program = Path(shutil.copy2(exe, folder))
+    if onedir:
+        shutil.copytree(source.parent, folder)
+        program = folder / source.name
+    else:
+        folder.mkdir()
+        program = Path(shutil.copy2(source, folder))
     identity = program.stat().st_ino
-    server = _serve_release(program)
+    server, version = _serve_release(program, archive)
     env = env | {
         "BROWSER": f'"{sys.executable}" -c pass %s',
         "SYNAPSE_UPDATE_TEST_SOURCE": f"http://127.0.0.1:{server.server_port}/latest",
@@ -284,16 +339,21 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
     }
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     with McpProcess(_mcp_command(str(program), db_path), env) as mcp:
-        proc = subprocess.Popen([program, "--desktop", "--db-path", str(db_path)], env=env)
+        if onedir:
+            contents = next(folder.glob("_internal-*"))
+            check("Laufender MCP-Prozess sperrt seinen Versionsordner", not _renamable(contents))
+        proc = subprocess.Popen([program, "--mode", "api", "--browser", "--db-path", str(db_path)], env=env)
         try:
             url, token = _sign_in(instance_file)
             secret = json.loads(instance_file.read_text(encoding="utf-8"))["secret"]
             api = f"{url}/api/update"
             before = json.loads(_request(api, {"action": "check"}, token))
             check("Update gefunden", before["state"] == "available", before)
+            check("Umstellung angekündigt", before["migrates"] is (archive is not None and not onedir), before)
             _request(api, {"action": "install"}, token)
             deadline = time.monotonic() + 2 * TIMEOUT_S
-            while (status := json.loads(_request(api, token=token)))["state"] in {"downloading", "verifying"}:
+            busy = {"downloading", "unpacking", "verifying"}
+            while (status := json.loads(_request(api, token=token)))["state"] in busy:
                 if time.monotonic() >= deadline:
                     raise SystemExit(f"FEHLER Update dauert zu lange: {status}")
                 time.sleep(0.5)
@@ -301,6 +361,8 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
             saved = json.loads(_request(f"{url}/api/backups", token=token))["backups"]
             check("Notizen vor dem Update gesichert", "update" in {b["kind"] for b in saved}, saved)
             check("EXE am selben Ort ausgetauscht", program.stat().st_ino != identity)
+            if archive is not None:
+                check("Programmordner neben der EXE", (folder / f"_internal-{version}").is_dir())
             result = mcp.recall()
             check("Laufender MCP-Prozess arbeitet nach dem Austausch weiter", "9443" in result, result)
             _request(api, {"action": "restart"}, token)
@@ -308,6 +370,12 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
             after = json.loads(_request(f"{new_url}/api/update", token=token))
             check("Neustart unter derselben Adresse", new_url == url, new_url)
             check("Neuer Prozess antwortet", after["instance"] != before["instance"], after)
+            if archive is not None:
+                size = program.stat().st_size
+                check("Neustart läuft als Programmordner", size < PROGRAM_FOLDER_EXE_MAX_BYTES, size)
+                check("Neuer Prozess sperrt seinen Versionsordner", not _renamable(folder / f"_internal-{version}"))
+            result = mcp.recall()
+            check("Laufender MCP-Prozess arbeitet nach dem Neustart weiter", "9443" in result, result)
             _request(f"{new_url}/api/shutdown", {}, token)
             proc.wait(timeout=30)
         finally:
@@ -317,8 +385,18 @@ def test_update(exe: str, env: dict[str, str], db_path: Path) -> None:
 
 
 def main() -> None:
-    exe = str(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description="Rauchtest der gepackten SYNAPSE-CLS-Datei (Einzeldatei oder ZIP).")
+    parser.add_argument("target", type=Path, help=f"{EXE_ASSET} (Einzeldatei) oder {ZIP_ASSET} (Programmordner)")
+    parser.add_argument("--zip", type=Path, help=f"{ZIP_ASSET}, die das Update der Einzeldatei zusätzlich anbietet")
+    args = parser.parse_args()
+    target = args.target.resolve()
+    is_zip = target.suffix.lower() == ".zip"
+    if is_zip and args.zip is not None:
+        parser.error("--zip gehört zur Einzeldatei; eine ZIP als Ziel bietet sich selbst an.")
+    archive = target if is_zip else (args.zip.resolve() if args.zip is not None else None)
+    start = Path.cwd()
     with tempfile.TemporaryDirectory(prefix="synapse-smoke-", ignore_cleanup_errors=True) as tmp:
+        exe = str(_unpack(target, Path(tmp) / "Programmordner")) if is_zip else str(target)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SYNAPSE_")}
         env |= {"SYNAPSE_DATA_DIR": tmp, "SYNAPSE_CONFIG_DIR": str(Path(tmp) / "config")}
         # Fremdes Arbeitsverzeichnis: Die Oberfläche muss aus der EXE kommen, nicht aus ./dist.
@@ -329,9 +407,10 @@ def main() -> None:
             test_desktop(exe, env, Path(tmp) / "smoke.db")
             test_mcp(exe, env, Path(tmp) / "smoke.db")
             test_integration(exe, env, Path(tmp) / "smoke.db")
-            test_update(exe, env, Path(tmp) / "smoke.db")
+            test_update(exe, env, Path(tmp) / "smoke.db", archive)
         finally:
-            os.chdir(Path(exe).parent)
+            # Zurück ins Startverzeichnis: Der Ordner der EXE liegt bei einer ZIP im Temp-Ordner, der gleich verschwindet.
+            os.chdir(start)
 
 
 if __name__ == "__main__":

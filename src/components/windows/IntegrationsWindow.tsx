@@ -13,12 +13,13 @@ import {
   type IntegrationOverview,
   type IntegrationProgram,
 } from '../../engine/integrations';
+import { BusyText } from '../Busy';
 
 const PATH = '/api/integrations';
 const HERMES_PATH = '/api/hermes-memory';
 const COPIED = 'Vorlage kopiert.';
 const BUTTON =
-  'px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer';
+  'px-3 py-1 rounded-md bg-surface-container border border-outline-variant text-label text-on-surface hover:border-primary disabled:opacity-50';
 const TONE = { neutral: 'text-on-surface-variant', ok: 'text-verified', error: 'text-quarantined' } as const;
 
 interface IntegrationsWindowProps {
@@ -61,7 +62,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   }, [load, run]);
 
   if (!apiBase) {
-    return <p className="p-4 text-[12px] text-on-surface">Nur mit verbundenem Backend verfügbar.</p>;
+    return <p className="p-4 text-label text-on-surface">Nur mit verbundenem Backend verfügbar.</p>;
   }
 
   const change = (program: IntegrationProgram, action: IntegrationAction) =>
@@ -109,7 +110,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   return (
     <div className="p-4 flex flex-col gap-4 overflow-y-auto h-full">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="text-[12px] text-on-surface-variant max-w-[60ch]">
+        <p className="text-label text-on-surface-variant max-w-[60ch]">
           Verbundene Programme nutzen SYNAPSE als gemeinsames Gedächtnis (MCP). Vor jeder Änderung sichert SYNAPSE die
           Konfigurationsdatei des Programms. Andere Einträge bleiben erhalten.
         </p>
@@ -120,13 +121,13 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
 
       <p
         role="status"
-        className={`text-[12px] break-words ${message?.isError ? 'text-quarantined' : 'text-on-surface'}`}
+        className={`text-label break-words ${message?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
-        {message?.text ?? (overview ? '' : busy ? 'Suche nach Programmen ...' : '')}
+        {message?.text ?? (overview ? '' : busy ? <BusyText text="Suche nach Programmen …" /> : '')}
       </p>
 
       <section aria-labelledby="integration-programs" className="flex flex-col gap-2">
-        <h3 id="integration-programs" className="text-[13px] font-semibold text-on-surface">
+        <h3 id="integration-programs" className="text-label font-semibold text-on-surface">
           Programme
         </h3>
         <ul className="flex flex-col gap-2">
@@ -135,13 +136,13 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
             return (
               <li
                 key={program.id}
-                className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2"
+                className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
-                  <span className="text-[12px] font-medium text-on-surface">{program.name}</span>
-                  <span className={`text-[12px] break-words ${TONE[view.tone]}`}>{view.text}</span>
+                  <span className="text-label font-medium text-on-surface">{program.name}</span>
+                  <span className={`text-label break-words ${TONE[view.tone]}`}>{view.text}</span>
                   {program.state !== 'missing' && (
-                    <span className="text-[11px] font-mono text-on-surface-variant break-all">{program.config_path}</span>
+                    <span className="text-caption font-mono text-on-surface-variant break-all">{program.config_path}</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -166,13 +167,13 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
 
       {context && (
         <section aria-labelledby="integration-context" className="flex flex-col gap-2">
-          <h3 id="integration-context" className="text-[13px] font-semibold text-on-surface">
+          <h3 id="integration-context" className="text-label font-semibold text-on-surface">
             Wissen am Sitzungsbeginn (Claude Code)
           </h3>
-          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
-              <p className="text-[12px] text-on-surface break-words">{context.text}</p>
-              <p className="text-[11px] text-on-surface-variant">
+              <p className="text-label text-on-surface break-words">{context.text}</p>
+              <p className="text-label text-on-surface-variant">
                 Claude Code bekommt dann in jeder neuen Sitzung einen Auszug mit Angaben zu dir und den neuesten Notizen.
                 Dieser Auszug geht dabei an Anthropic.
               </p>
@@ -193,18 +194,18 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
 
       {hermes && (hermes.found > 0 || hermes.problems.length > 0) && (
         <section aria-labelledby="integration-hermes" className="flex flex-col gap-2">
-          <h3 id="integration-hermes" className="text-[13px] font-semibold text-on-surface">
+          <h3 id="integration-hermes" className="text-label font-semibold text-on-surface">
             Erinnerungen aus Hermes
           </h3>
-          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
-              <p className="text-[12px] text-on-surface break-words">{describeHermesMemory(hermes)}</p>
-              <p className="text-[11px] text-on-surface-variant">
+              <p className="text-label text-on-surface break-words">{describeHermesMemory(hermes)}</p>
+              <p className="text-label text-on-surface-variant">
                 Danach kennen auch die anderen verbundenen Programme diese Angaben. Die Dateien von Hermes bleiben
                 unverändert, Chatverläufe werden nicht gelesen.
               </p>
               {hermes.problems.length > 0 && (
-                <ul className="text-[12px] text-on-surface list-disc pl-4 break-words">
+                <ul className="text-label text-on-surface list-disc pl-4 break-words">
                   {hermes.problems.map((problem) => (
                     <li key={problem}>{problem}</li>
                   ))}
@@ -221,7 +222,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
       )}
 
       <section aria-labelledby="integration-templates" className="flex flex-col gap-2">
-        <h3 id="integration-templates" className="text-[13px] font-semibold text-on-surface">
+        <h3 id="integration-templates" className="text-label font-semibold text-on-surface">
           Vorlagen zum Kopieren
         </h3>
         <div className="flex flex-wrap gap-2">
@@ -239,14 +240,14 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
           ))}
         </div>
         {template && (
-          <div className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2">
+          <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[12px] text-on-surface">{template.hint}</p>
+              <p className="text-label text-on-surface">{template.hint}</p>
               <button type="button" disabled={busy} onClick={() => void copy(template.text)} className={BUTTON}>
                 {message?.text === COPIED ? 'Kopiert' : 'Vorlage kopieren'}
               </button>
             </div>
-            <pre className="text-[11px] font-mono text-on-surface whitespace-pre-wrap break-all">{template.text}</pre>
+            <pre className="text-caption font-mono text-on-surface whitespace-pre-wrap break-all">{template.text}</pre>
           </div>
         )}
       </section>
