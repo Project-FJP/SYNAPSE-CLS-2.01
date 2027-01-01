@@ -142,7 +142,9 @@ def run_api_server(
             interactive=sys.stderr is not None and sys.stderr.isatty(),
         )
         print(hint, file=sys.stderr, flush=True)
-        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port))
+        # Unter Windows bleibt nach einem RST manchmal ein Transport am Server hängen; ohne Zeitgrenze wartete uvicorn
+        # beim Beenden dann für immer. Laufende Anfragen enden trotzdem, bevor server.run() zurückkehrt.
+        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=3))
         server_holder["srv"] = server
         if hooks is not None:
             hooks._server = server
