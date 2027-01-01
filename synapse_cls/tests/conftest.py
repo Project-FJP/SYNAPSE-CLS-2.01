@@ -43,12 +43,12 @@ def _isolated_user_dirs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Pa
 
 
 @pytest.fixture
-def program_zip(tmp_path: Path) -> Callable[..., Path]:
+def program_zip(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., Path]:
     """Baut eine Release-ZIP des Programmordners: an der Wurzel die EXE, darunter `_internal-<Version>/…`.
 
-    Die ZIP liegt in einem eigenen Unterordner, nicht im Installationsordner der Tests (`tmp_path`).
+    Die ZIP liegt in einem eigenen Temp-Ordner, nicht im Installationsordner der Tests (`tmp_path`).
     """
-    folder = tmp_path / "zips"
+    folder = tmp_path_factory.mktemp("zips")
 
     def build(
         version: str = "99.0.0",
@@ -61,7 +61,6 @@ def program_zip(tmp_path: Path) -> Callable[..., Path]:
     ) -> Path:
         if files is None:
             files = {"base_library.zip": b"stdlib", "dist/index.html": b'<div id="root"></div>'}
-        folder.mkdir(exist_ok=True)
         path = folder / name
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
             if exe is not None:
