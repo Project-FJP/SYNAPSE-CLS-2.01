@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, FileText, FolderOpen, Play, Save, ShieldAlert } from 'lucide-react';
 import type { DiagnosticCheckResult, OsFileEntry, SystemInfoSnapshot } from '../../core/types';
-import { osClient } from '../../engine/osClient';
+import { hasOsBridge, osClient } from '../../engine/osClient';
 import { SYNAPSE_GLOSSARY } from '../TermHint';
 import { BusyButton } from '../Busy';
 
@@ -81,6 +81,9 @@ export function HelpDiagnosticsWindow({
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Selbsttests und Dateisystem-Inspektor laufen über die OS-Bridge des Node-Servers. */}
+      {hasOsBridge && (
+      <>
       {/* System Information & Diagnostic Tests */}
       <section className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -293,6 +296,8 @@ export function HelpDiagnosticsWindow({
           </div>
         </div>
       </section>
+      </>
+      )}
 
       {/* Keyboard Shortcuts */}
       <section className="bg-surface-container-low border border-outline-variant rounded-lg p-3 text-label flex flex-col gap-2">

@@ -12,6 +12,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { isDesktopShell } from '../../adapters/shell';
+import { hasOsBridge } from '../../engine/osClient';
 import { getBackendApiToken, type BackendConnectionStatus } from '../../engine/apiClient';
 import type { HostAdapterMode, SystemInfoSnapshot } from '../../core/types';
 import type { HardGuards, ProceduralPolicy, SynapseObservatoryState } from '../../engine/synapseEngine';
@@ -220,7 +221,8 @@ export function MainObservatoryWindow({
               >
                 Neu versuchen
               </button>
-              {onRunDiagnostics && (
+              {/* Selbsttest, Protokoll und Diagnose gibt es nur über die OS-Bridge des Node-Servers. */}
+              {onRunDiagnostics && hasOsBridge && (
                 <button
                   type="button"
                   onClick={onRunDiagnostics}
@@ -229,7 +231,7 @@ export function MainObservatoryWindow({
                   Selftest starten
                 </button>
               )}
-              {onOpenDesktopWindow && (
+              {onOpenDesktopWindow && hasOsBridge && (
                 <button
                   type="button"
                   onClick={() => onOpenDesktopWindow(backend.errorKind === 'http' ? 'logs' : 'diagnostics')}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, ExternalLink, Play, Plus, RotateCw, Square, Terminal } from 'lucide-react';
 import type { ManagedProcessInfo } from '../../core/types';
+import { hasOsBridge } from '../../engine/osClient';
 import type { ConnectedAgent, SynapseObservatoryState } from '../../engine/synapseEngine';
 
 interface SessionsAgentsWindowProps {
@@ -60,7 +61,8 @@ export function SessionsAgentsWindow({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* OS Background Processes Section */}
+      {/* OS Background Processes Section: Die Prozesse verwaltet die OS-Bridge des Node-Servers. */}
+      {hasOsBridge && (
       <section
         aria-label="OS-Prozessverwaltung"
         className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-col gap-3"
@@ -258,6 +260,7 @@ export function SessionsAgentsWindow({
           </div>
         )}
       </section>
+      )}
 
       {/* AI Agent Sessions (Hermes / Claude / ChatGPT) */}
       <section
