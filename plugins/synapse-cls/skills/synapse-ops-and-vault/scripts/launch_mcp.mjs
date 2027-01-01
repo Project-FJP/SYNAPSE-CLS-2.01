@@ -114,15 +114,21 @@ function getCandidatePythons(env, effectiveRepoRoot) {
   return candidates;
 }
 
-function probeCandidate(candidate, env) {
+/**
+ * Checks the modules the server really starts with, in the folder it starts in.
+ * A bare `import synapse_cls` also succeeds without the package installed, because Python
+ * treats a `synapse_cls/` folder in the working directory as an empty namespace package.
+ */
+function probeCandidate(candidate, env, cwd) {
   const isAbsolute = path.isAbsolute(candidate.bin);
   if (isAbsolute && !fs.existsSync(candidate.bin)) {
     return false;
   }
   const res = spawnSync(
     candidate.bin,
-    [...candidate.prefixArgs, '-c', 'import synapse_cls, mcp'],
+    [...candidate.prefixArgs, '-c', 'import mcp, synapse_cls.mcp.server'],
     {
+      cwd,
       env,
       shell: false,
       stdio: 'ignore',
@@ -135,7 +141,8 @@ function probeCandidate(candidate, env) {
 
 const { env, effectiveRepoRoot } = loadUserEnv();
 const candidates = getCandidatePythons(env, effectiveRepoRoot);
-const chosen = candidates.find((c) => probeCandidate(c, env));
+const launchCwd = fs.existsSync(effectiveRepoRoot) ? effectiveRepoRoot : process.cwd();
+const chosen = candidates.find((c) => probeCandidate(c, env, launchCwd));
 
 if (!chosen) {
   const checked = candidates.map((c) => `  - ${[c.bin, ...c.prefixArgs].join(' ')}`).join('\n');
@@ -154,7 +161,7 @@ if (!chosen) {
 }
 
 const child = spawn(chosen.bin, [...chosen.prefixArgs, '-m', 'synapse_cls', '--mode', 'mcp', ...process.argv.slice(2)], {
-  cwd: fs.existsSync(effectiveRepoRoot) ? effectiveRepoRoot : process.cwd(),
+  cwd: launchCwd,
   env,
   shell: false,
   stdio: 'inherit',

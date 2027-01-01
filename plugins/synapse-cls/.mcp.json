@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "synapse-cls-memory": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/skills/synapse-ops-and-vault/scripts/launch_mcp.mjs"],
+      "env": {
+        "SYNAPSE_MCP_AGENT_ID": "claude"
+      }
+    }
+  }
+}

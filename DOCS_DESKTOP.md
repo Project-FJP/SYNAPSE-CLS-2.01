@@ -65,7 +65,7 @@ Die Anwendung trennt strikt zwischen:
 ## 4. Integration in Hermes, Claude Desktop & Antigravity
 
 - **Hermes Desktop**: Im Kopfmenü Adapter `Hermes Desktop` wählen. Mit `Alt + N` oder „Herauslösen“ öffnen sich parallele Sitzungsfenster mit `BroadcastChannel`-Synchronisation.
-- **Claude Desktop / Claude Code**: Im Fenster **Integrationen** auf „Verbinden“ klicken bzw. für Claude Code den angezeigten Befehl kopieren.
+- **Claude Desktop / Claude Code**: Im Fenster **Integrationen** auf „Verbinden“ klicken bzw. für Claude Code den angezeigten Befehl kopieren. Alternativ lädt `claude --plugin-dir plugins/synapse-cls` das Plugin mit Skills und MCP-Server (Details in `plugins/synapse-cls/README.md`).
 - **Antigravity MCP-Plugin (`plugins/synapse-cls/`)**:
   ```bash
   node plugins/synapse-cls/scripts/install_plugin.mjs
