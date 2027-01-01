@@ -515,7 +515,10 @@ export function DesktopShell({
             aria-hidden="true"
             className="pointer-events-none absolute inset-y-0 right-0 w-px bg-outline-variant"
           />
-          <ul className="flex flex-col gap-1 p-2">{areas.map((win, i) => navItem(win, i + 1))}</ul>
+          {/* Nummer aus AREA_ORDER wie bei Alt+1 … Alt+7, auch wenn ohne OS-Bridge „Log & Terminal“ fehlt. */}
+          <ul className="flex flex-col gap-1 p-2">
+            {areas.map((win) => navItem(win, (AREA_ORDER as readonly string[]).indexOf(win.id) + 1))}
+          </ul>
           {sessionWindows.length > 0 && (
             <>
               {/* Überschrift und Trennlinie teilen sich den Platz: Die Liste darunter springt beim Umschalten nicht. */}
