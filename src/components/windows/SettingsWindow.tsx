@@ -18,6 +18,7 @@ import { UpdatePanel } from '../UpdatePanel';
 import { TermHint } from '../TermHint';
 import { DisplaySettingsPanel } from '../DisplaySettingsPanel';
 import { isDesktopShell } from '../../adapters/shell';
+import { hasOsBridge } from '../../engine/osClient';
 import { BusyButton } from '../Busy';
 
 interface SettingsWindowProps {
@@ -222,7 +223,8 @@ export function SettingsWindow({
           )}
         </div>
 
-        {/* Export Subdir */}
+        {/* Export Subdir: Kopien legt nur die OS-Bridge im Datenverzeichnis ab. */}
+        {hasOsBridge && (
         <div className="flex flex-col gap-1">
           <label htmlFor="setting-export-dir" className="text-label font-medium text-on-surface">
             Export-Unterordner (im Datenverzeichnis)
@@ -242,6 +244,7 @@ export function SettingsWindow({
             </span>
           )}
         </div>
+        )}
 
         {/* Pruning Threshold */}
         <div className="flex flex-col gap-1">
@@ -317,7 +320,8 @@ export function SettingsWindow({
           )}
         </div>
 
-        {/* Log Retention */}
+        {/* Log Retention: gilt für das Protokoll der OS-Bridge. */}
+        {hasOsBridge && (
         <div className="flex flex-col gap-1">
           <label htmlFor="setting-log-limit" className="text-label font-medium text-on-surface">
             Max. gespeicherte Log-Einträge (50 – 2000)
@@ -337,6 +341,7 @@ export function SettingsWindow({
             </span>
           )}
         </div>
+        )}
       </div>
 
       {/* Toggles */}
@@ -362,6 +367,8 @@ export function SettingsWindow({
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline-variant">
         <div className="flex items-center gap-2">
+          {/* Vom Datenträger lädt nur die OS-Bridge; ohne sie gelten die Werte aus dem Speicher des Fensters. */}
+          {hasOsBridge && (
           <button
             type="button"
             onClick={() => void onReloadSettings()}
@@ -370,6 +377,7 @@ export function SettingsWindow({
             <RefreshCw className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
             <span>Neu laden</span>
           </button>
+          )}
           <button
             type="button"
             onClick={() => void handleReset()}

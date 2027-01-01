@@ -90,7 +90,7 @@ import { redeemLaunchCode, takeLaunchCode } from './engine/launchCode';
 import { rememberToken, takeLaunchToken } from './engine/launchToken';
 import { createObservatoryDataSource } from './engine/observatoryDataSource';
 import type { AgentPolicyRecord, ProceduralPolicySummaryRecord } from './types/synapse';
-import { osClient } from './engine/osClient';
+import { hasOsBridge, osClient } from './engine/osClient';
 import {
   cascadeUnlearnTag,
   createInitialObservatoryState,
@@ -170,6 +170,11 @@ const launchToken = takeLaunchToken(window.location, window.history, window.sess
 if (launchToken) setBackendApiToken(launchToken.token);
 const launchCode = takeLaunchCode(window.location, window.history);
 
+/** Ohne OS-Bridge (Seite vom Python-Server) gibt es den Bereich „Log & Terminal“ nicht. */
+function availableWindows(list: DesktopWindowState[]): DesktopWindowState[] {
+  return hasOsBridge ? list : list.filter((w) => w.kind !== 'logs');
+}
+
 export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [narrowWindow, setNarrowWindow] = useState<boolean>(isNarrowWindow);
@@ -194,12 +199,12 @@ export default function App() {
     try {
       const saved = localStorage.getItem(LS_WINDOWS_KEY);
       if (saved) {
-        return mergePersistedWindows(JSON.parse(saved) as DesktopWindowState[], getViewportBounds());
+        return availableWindows(mergePersistedWindows(JSON.parse(saved) as DesktopWindowState[], getViewportBounds()));
       }
     } catch {
       // ignore invalid storage
     }
-    return createDefaultWindows(getViewportBounds());
+    return availableWindows(createDefaultWindows(getViewportBounds()));
   });
 
   const [state, setState] = useState<SynapseObservatoryState>(() => {
@@ -227,7 +232,7 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lastUpdatedIso, setLastUpdatedIso] = useState(() => new Date().toISOString());
 
-  const [osHealthStatus, setOsHealthStatus] = useState<'ok' | 'degraded' | 'offline'>('ok');
+  const [osHealthStatus, setOsHealthStatus] = useState<'ok' | 'degraded' | 'offline'>(hasOsBridge ? 'ok' : 'offline');
   const [systemInfo, setSystemInfo] = useState<SystemInfoSnapshot | null>(null);
   const [processes, setProcesses] = useState<ManagedProcessInfo[]>([]);
   const [processBusyId, setProcessBusyId] = useState<string | null>(null);
@@ -354,6 +359,7 @@ export default function App() {
       } catch {
         // ignore quota errors
       }
+      if (!hasOsBridge) return;
       if (windowSaveTimerRef.current !== null) window.clearTimeout(windowSaveTimerRef.current);
       windowSaveTimerRef.current = window.setTimeout(() => {
         osClient.saveWindows(nextWindows).catch((err) => {
@@ -367,7 +373,7 @@ export default function App() {
   const updateWindows = useCallback(
     (updater: (prev: DesktopWindowState[]) => DesktopWindowState[]) => {
       setWindows((prev) => {
-        const next = updater(prev);
+        const next = availableWindows(updater(prev));
         persistWindows(next);
         return next;
       });
@@ -423,6 +429,7 @@ export default function App() {
   }, []);
 
   const refreshOsData = useCallback(async () => {
+    if (!hasOsBridge) return;
     try {
       const [health, procs, logRes] = await Promise.all([
         osClient.getHealth(),
@@ -462,8 +469,11 @@ export default function App() {
     };
 
     const warnHydrationError = (label: string) => (err: unknown) => {
-      const detail = err instanceof Error ? err.message : String(err);
-      console.warn(`[Observatory] Initial ${label} load failed; using local defaults: ${detail}`);
+      // Ohne Bridge ist das erwartet: Es gelten die Werte aus dem Speicher des Fensters.
+      if (hasOsBridge) {
+        const detail = err instanceof Error ? err.message : String(err);
+        console.warn(`[Observatory] Initial ${label} load failed; using local defaults: ${detail}`);
+      }
       return null;
     };
 
@@ -1384,7 +1394,7 @@ export default function App() {
 
   const handleOpenDiagnosticsAndRun = () => {
     updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport));
-    void handleRunDiagnostics();
+    if (hasOsBridge) void handleRunDiagnostics();
   };
 
   const handleStartAndConnectApi = async (url?: string, token?: string) => {
@@ -1631,7 +1641,7 @@ export default function App() {
     {
       id: 'nav-diagnostics',
       label: 'Hilfe & Diagnose',
-      description: 'Selbsttests, Dateisystem-Inspektor und Glossar',
+      description: hasOsBridge ? 'Selbsttests, Dateisystem-Inspektor und Glossar' : 'Tastaturkürzel und Glossar',
       category: 'Navigation',
       shortcut: 'F1',
       keywords: ['hilfe', 'glossar', 'diagnose'],
@@ -1966,10 +1976,13 @@ export default function App() {
 
       <CommandPalette
         open={commandPaletteOpen}
-        actions={
-          // Im eigenen Fenster läuft der Server schon; „API-Server starten“ gehört zum Browser-Weg.
-          isDesktopShell ? commandPaletteActions.filter((a) => a.id !== 'ops-start-api') : commandPaletteActions
-        }
+        actions={commandPaletteActions.filter(
+          (a) =>
+            // Im eigenen Fenster läuft der Server schon; „API-Server starten“ gehört zum Browser-Weg.
+            !(isDesktopShell && a.id === 'ops-start-api') &&
+            // Log & Terminal, Server-Start und Selbsttest gibt es nur über die OS-Bridge.
+            (hasOsBridge || !['nav-logs', 'ops-start-api', 'ops-selftest'].includes(a.id))
+        )}
         onClose={() => setCommandPaletteOpen(false)}
       />
     </>
