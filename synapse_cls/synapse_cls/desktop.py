@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from synapse_cls.frozen import contents_dir
 from synapse_cls.ops import is_loopback_host
 
 if TYPE_CHECKING:
@@ -169,8 +170,17 @@ class DesktopLock:
         self.first = self._handle is not None and ctypes.get_last_error() != _ERROR_ALREADY_EXISTS
 
 
+def console_is_ours(console_pids: Sequence[int], *, unpacker: bool) -> bool:
+    """True, wenn jeder Prozess an der Konsole dieser ist oder, mit `unpacker`, sein Elternprozess (der Entpacker)."""
+    ours = {os.getpid(), os.getppid()} if unpacker else {os.getpid()}
+    return all(pid in ours for pid in console_pids)
+
+
 def owns_console(*, frozen: bool) -> bool:
-    """True, wenn außer diesem Prozess (und dem Entpacker der EXE) niemand die Konsole nutzt, also beim Doppelklick."""
+    """True, wenn außer diesem Prozess (und dem Entpacker der Einzeldatei) niemand die Konsole nutzt.
+
+    Das ist beim Doppelklick so; aus einem Terminal gestartet hängt auch dessen Shell an der Konsole.
+    """
     if sys.platform != "win32":
         return False
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
@@ -178,9 +188,9 @@ def owns_console(*, frozen: bool) -> bool:
     count = int(kernel32.GetConsoleProcessList(pids, len(pids)))
     if count <= 0 or count > len(pids):
         return False
-    # Eine --onefile-EXE läuft als zwei Prozesse: Der Elternprozess entpackt und wartet nur.
-    ours = {os.getpid(), os.getppid()} if frozen else {os.getpid()}
-    return all(pid in ours for pid in pids[:count])
+    # Nur die Einzeldatei läuft als Entpacker plus Programm; der Entpacker wartet nur. Im Programmordner wäre der
+    # Elternprozess etwa das cmd.exe, aus dem jemand SYNAPSE gestartet hat, und dessen Konsole bleibt stehen.
+    return console_is_ours(pids[:count], unpacker=frozen and contents_dir() is None)
 
 
 def hide_own_console(*, frozen: bool) -> bool:
