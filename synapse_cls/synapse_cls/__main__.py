@@ -72,7 +72,7 @@ if __name__ == "__main__" and sys.platform == "win32" and _starts_desktop(sys.ar
 from synapse_cls import desktop
 from synapse_cls.api_server import ServerHooks, resolve_api_token, run_api_server
 from synapse_cls.desktop import free_port, is_double_click, link_to_running_instance, show
-from synapse_cls.frozen import keep_modules_loadable
+from synapse_cls.frozen import hold_contents_dir, keep_modules_loadable
 from synapse_cls.ops import (
     ensure_runtime_directories,
     load_user_env,
@@ -225,6 +225,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Zuerst, in jedem Modus: Ab hier räumt kein anderer Prozess den eigenen Versionsordner weg.
+    hold_contents_dir()
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     interactive = sys.stdin is not None and sys.stdin.isatty()
     frozen = bool(getattr(sys, "frozen", False))

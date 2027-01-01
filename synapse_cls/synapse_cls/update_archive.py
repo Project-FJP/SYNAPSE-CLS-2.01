@@ -105,7 +105,8 @@ def discard(folder: Path) -> bool:
     """Löscht einen Versionsordner, den kein Prozess mehr benutzt; gibt False zurück, wenn er noch benutzt wird.
 
     RATIONALE: Erst umbenennen, dann löschen. Windows verweigert das Umbenennen, solange ein Prozess eine Datei darin
-    offen oder eine DLL daraus geladen hat. So wird nie ein Ordner halb gelöscht, den jemand braucht.
+    geöffnet hat; geladene DLLs zählen nicht. Darum hält jeder SYNAPSE-Prozess im Programmordner eine Datei seines
+    Versionsordners offen (`frozen.hold_contents_dir`). So wird nie ein Ordner gelöscht, den jemand braucht.
     """
     trash = folder.with_name(f"{folder.name}.trash-{secrets.token_hex(4)}")
     try:

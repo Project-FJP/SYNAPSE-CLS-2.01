@@ -6,11 +6,13 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 logger = logging.getLogger(__name__)
 
 _CHUNK = 1 << 20
+# Bleibt bis zum Prozessende offen; siehe hold_contents_dir.
+_held: BinaryIO | None = None
 
 
 def contents_dir() -> Path | None:
@@ -24,6 +26,26 @@ def contents_dir() -> Path | None:
         return None
     folder = Path(meipass).resolve()
     return folder if folder.parent == Path(sys.executable).resolve().parent else None
+
+
+def hold_contents_dir() -> None:
+    """Hält eine Datei des eigenen Versionsordners offen, solange der Prozess läuft.
+
+    RATIONALE: Windows verweigert das Umbenennen eines Ordners, solange ein Prozess eine Datei darin geöffnet hat;
+    geladene DLLs zählen nicht (gemessen). Daran erkennt das Aufräumen (`update_archive.discard`), dass ein laufender
+    Prozess seinen Versionsordner noch braucht, etwa der MCP-Server von Hermes. Ohne diesen Griff hinge das an einer
+    Nebenwirkung: `importlib.metadata` hält `base_library.zip` zufällig offen. Die Datei liegt in jedem Programmordner
+    und wird nie neu geschrieben.
+    """
+    global _held
+    folder = contents_dir()
+    if folder is None or _held is not None:
+        return
+    try:
+        _held = open(folder / "base_library.zip", "rb")  # noqa: SIM115 - bleibt absichtlich bis zum Prozessende offen
+    except OSError:
+        # Der Start darf daran nicht scheitern; ohne Griff schützt nur noch die Nebenwirkung oben.
+        pass
 
 
 def keep_modules_loadable() -> None:

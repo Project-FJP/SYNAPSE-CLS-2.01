@@ -5,11 +5,23 @@ import shutil
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from synapse_cls import frozen
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Nur Windows verweigert das Umbenennen")
+
+
+@pytest.fixture
+def released_hold() -> Iterator[None]:
+    """Gibt den Griff von hold_contents_dir nach dem Test frei, damit pytest den Ordner wieder löschen kann."""
+    yield
+    if frozen._held is not None:
+        frozen._held.close()
+        frozen._held = None
 
 
 def _packaged(monkeypatch: pytest.MonkeyPatch, exe: Path, meipass: Path) -> None:
@@ -159,3 +171,74 @@ def test_program_folder_survives_the_replacement_of_its_exe(tmp_path: Path) -> N
     assert (folder / "_internal-1.0.0" / "modules.pyz").is_file()
     # Gegenprobe: Ohne die Trennung scheitert das Nachladen wirklich.
     assert run("without")[0].returncode != 0
+
+
+@windows_only
+def test_program_folder_holds_its_version_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, released_hold: None
+) -> None:
+    folder, _exe = _version_folder(tmp_path, monkeypatch)
+    (folder / "base_library.zip").write_bytes(b"zip")
+    frozen.hold_contents_dir()
+    with pytest.raises(OSError):
+        folder.rename(tmp_path / "weg")
+
+
+def test_missing_library_archive_is_no_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, released_hold: None
+) -> None:
+    folder, _exe = _version_folder(tmp_path, monkeypatch)
+    frozen.hold_contents_dir()
+    assert folder.is_dir()
+
+
+def test_main_holds_the_version_folder_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    from synapse_cls import __main__ as entry
+
+    calls: list[str] = []
+    monkeypatch.setattr(entry, "hold_contents_dir", lambda: calls.append("hold"))
+    monkeypatch.setattr(entry, "_run", lambda argv: calls.append(f"run {' '.join(argv)}") or 0)
+    assert entry.main(["--mode", "mcp"]) == 0
+    assert calls == ["hold", "run --mode mcp"]
+
+
+@windows_only
+def test_cleanup_leaves_the_version_folder_of_a_running_program(tmp_path: Path) -> None:
+    """Geladene DLLs sperren den Versionsordner nicht gegen Umbenennen. Erst der offene Griff zeigt dem Aufräumen eines
+    anderen Prozesses, dass ein laufendes Programm, etwa der MCP-Server von Hermes, den Ordner noch braucht."""
+    pytest.importorskip("PyInstaller")
+    from synapse_cls import update_archive
+
+    shutil.copy2(frozen.__file__, tmp_path / "frozen.py")
+    (tmp_path / "app.py").write_text(
+        "import sys\n"
+        "if 'hold' in sys.argv:\n"
+        "    from frozen import hold_contents_dir\n"
+        "    hold_contents_dir()\n"
+        "print('bereit', flush=True)\n"
+        "sys.stdin.readline()\n",
+        encoding="utf-8",
+    )
+    build = [
+        sys.executable, "-m", "PyInstaller", "--onedir", "--contents-directory", "_internal-1.0.0",
+        "--name", "probe", "app.py",
+    ]  # fmt: skip
+    subprocess.run(build, cwd=tmp_path, check=True, capture_output=True, timeout=300)
+
+    def survives_cleanup(argument: str) -> bool:
+        install = Path(shutil.copytree(tmp_path / "dist" / "probe", tmp_path / argument))
+        running = subprocess.Popen(
+            [install / "probe.exe", argument], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        try:
+            assert running.stdout is not None and running.stdout.readline().strip() == "bereit"
+            update_archive.remove_unused_folders(install, None, "2.0.0", abandoned_after_s=86_400)
+            return (install / "_internal-1.0.0").is_dir()
+        finally:
+            assert running.stdin is not None
+            running.stdin.close()
+            running.wait(timeout=60)
+
+    # Gegenprobe: Ohne den Griff räumt ein anderer Prozess den Ordner unter dem laufenden Programm weg.
+    assert not survives_cleanup("ohne")
+    assert survives_cleanup("hold")

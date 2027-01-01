@@ -262,6 +262,17 @@ def _unpack(archive: Path, into: Path) -> Path:
     return exe
 
 
+def _renamable(folder: Path) -> bool:
+    """Lässt sich der Ordner umbenennen? Benennt bei Erfolg sofort zurück. Ein benutzter Versionsordner darf es nicht."""
+    moved = folder.with_name(f"{folder.name}.probe")
+    try:
+        folder.rename(moved)
+    except OSError:
+        return False
+    moved.rename(folder)
+    return True
+
+
 def _serve_release(exe: Path, archive: Path | None) -> tuple[ThreadingHTTPServer, str]:
     """Bietet die EXE selbst und, wenn gegeben, die ZIP als neue Version an, in der Form der GitHub-Antwort."""
     version = json.loads(subprocess.run([exe, "--mode", "selftest"], capture_output=True, check=True).stdout)["version"]
@@ -328,6 +339,9 @@ def test_update(exe: str, env: dict[str, str], db_path: Path, archive: Path | No
     }
     instance_file = Path(env["SYNAPSE_CONFIG_DIR"]) / "running-ui.json"
     with McpProcess(_mcp_command(str(program), db_path), env) as mcp:
+        if onedir:
+            contents = next(folder.glob("_internal-*"))
+            check("Laufender MCP-Prozess sperrt seinen Versionsordner", not _renamable(contents))
         proc = subprocess.Popen([program, "--mode", "api", "--browser", "--db-path", str(db_path)], env=env)
         try:
             url, token = _sign_in(instance_file)
@@ -359,6 +373,9 @@ def test_update(exe: str, env: dict[str, str], db_path: Path, archive: Path | No
             if archive is not None:
                 size = program.stat().st_size
                 check("Neustart läuft als Programmordner", size < PROGRAM_FOLDER_EXE_MAX_BYTES, size)
+                check("Neuer Prozess sperrt seinen Versionsordner", not _renamable(folder / f"_internal-{version}"))
+            result = mcp.recall()
+            check("Laufender MCP-Prozess arbeitet nach dem Neustart weiter", "9443" in result, result)
             _request(f"{new_url}/api/shutdown", {}, token)
             proc.wait(timeout=30)
         finally:

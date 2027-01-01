@@ -40,8 +40,10 @@ Hermes und Claude (2,9 s bis zur Antwort auf `tools/list`). Als Programmordner g
 - Die installierte EXE auf dem PC des Nutzers und die gemeinsame Datenbank nie anfassen; Tests und Probeläufe nur in
   Temp-Ordnern mit `SYNAPSE_CONFIG_DIR`, `SYNAPSE_DATA_DIR`, `--db-path`.
 - Alte Updater (bis v6.9.0) suchen nur das Asset `synapse-cls.exe` und tauschen genau eine Datei.
-- Windows (gemessen): Eine laufende EXE lässt sich umbenennen, nicht überschreiben. Geladene DLLs und offene Dateien
-  sperren ihren Ordner gegen Umbenennen; ohne offene Datei klappt es.
+- Windows (gemessen): Eine laufende EXE lässt sich umbenennen, nicht überschreiben. Offene Dateien sperren ihren
+  Ordner gegen Umbenennen, geladene DLLs nicht; ohne offene Datei klappt es. Nachtrag nach dem Review: Den
+  Versionsordner der echten EXE sperrte nur `base_library.zip`, das `importlib.metadata` nebenbei offen hält. Darum
+  hält jeder Prozess im Programmordner ab dem Start ausdrücklich eine Datei seines Versionsordners offen.
 - PyInstaller `--contents-directory` nimmt genau eine Ordnerebene; der Name steckt in der EXE. Geprüft mit
   `_internal-1.2.3`: Das Programm startet, `sys._MEIPASS` zeigt auf diesen Ordner.
 - CI (`ci.yml`) läuft auf Linux, der Release-Build (`release-exe.yml`) auf Windows.

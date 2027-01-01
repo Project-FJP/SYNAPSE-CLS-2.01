@@ -145,8 +145,9 @@ def remove_leftovers(executable: Path, contents: Path | None = None) -> None:
             with contextlib.suppress(OSError):
                 if time.time() - path.stat().st_mtime > _ABANDONED_AFTER_S:
                     path.unlink()
-    # RATIONALE: Ob ein Ordner noch benutzt wird, verrät nur Windows (es verweigert dann das Umbenennen). Anderswo
-    # legt SYNAPSE keine Versionsordner an und lässt fremde darum in Ruhe.
+    # RATIONALE: Ob ein Ordner noch benutzt wird, verrät nur Windows: Es verweigert das Umbenennen, solange ein
+    # Prozess eine Datei darin offen hält, und jeder SYNAPSE-Prozess im Programmordner hält eine
+    # (frozen.hold_contents_dir). Anderswo legt SYNAPSE keine Versionsordner an und lässt fremde darum in Ruhe.
     if _uses_zip():
         from synapse_cls import update_archive
 
