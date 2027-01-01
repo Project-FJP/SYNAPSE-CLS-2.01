@@ -41,6 +41,14 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      # Der Versionsordner _internal-<Version> heißt nach __version__. Passt der Tag nicht dazu, lehnt jeder
+      # Updater die ZIP dieser Release ab.
+      - name: Check that the tag matches __version__
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python scripts/build_exe.py --check-tag "$env:TAG"
+
       - name: Install Python & PyInstaller dependencies
         run: |
           python -m pip install --upgrade pip
@@ -55,34 +63,29 @@ jobs:
 
       # Bleibt eine Konsolen-EXE (kein --windowed): Hermes und Claude sprechen im MCP-Modus über stdio mit ihr.
       # Im Desktop-Modus blendet sie ihre Konsole selbst aus. pywebview bringt eigene PyInstaller-Hooks mit.
-      - name: Package synapse-cls.exe with PyInstaller
-        run: |
-          pyinstaller --noconfirm --onefile --name synapse-cls `
-            --icon installers/windows/synapse-cls.ico `
-            --paths synapse_cls `
-            --add-data "dist;dist" `
-            --add-data "installers/windows/synapse-cls.ico;." `
-            --hidden-import clr `
-            --collect-all synapse_cls `
-            --copy-metadata mcp `
-            --hidden-import uvicorn.logging `
-            --hidden-import uvicorn.loops.auto `
-            --hidden-import uvicorn.protocols.http.auto `
-            --hidden-import uvicorn.lifespan.on `
-            --hidden-import anyio._backends._asyncio `
-            synapse_cls/synapse_cls/__main__.py
+      # Das Skript baut mit denselben Angaben die Einzeldatei (für Updater bis v6.9.0, Übergang) und den
+      # Programmordner synapse-cls.exe plus _internal-<Version> als synapse-cls-windows-x64.zip.
+      - name: Package synapse-cls.exe and the program folder with PyInstaller
+        run: python scripts/build_exe.py
 
-      - name: Start the packaged EXE (selftest, API with UI, MCP)
-        run: python scripts/smoke_test_exe.py dist/synapse-cls.exe
+      # Einzeldatei: Ihr Update ist die Umstellung auf den Programmordner aus der ZIP.
+      - name: Start the single-file EXE (selftest, API with UI, MCP, switch to the program folder)
+        run: python scripts/smoke_test_exe.py dist/synapse-cls.exe --zip dist/synapse-cls-windows-x64.zip
+
+      # Programmordner: in einen Temp-Ordner entpackt; sein Update ist dieselbe Version.
+      - name: Start the program folder (selftest, API with UI, MCP, update)
+        run: python scripts/smoke_test_exe.py dist/synapse-cls-windows-x64.zip
 
       - name: Generate SHA256 checksums
         shell: pwsh
         run: |
           $exeHash = (Get-FileHash "dist/synapse-cls.exe" -Algorithm SHA256).Hash.ToLower()
           $zipHash = (Get-FileHash "dist/synapse_cls.zip" -Algorithm SHA256).Hash.ToLower()
+          $folderHash = (Get-FileHash "dist/synapse-cls-windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
           @(
             "$exeHash  synapse-cls.exe"
             "$zipHash  synapse_cls.zip"
+            "$folderHash  synapse-cls-windows-x64.zip"
           ) | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
           Get-Content "dist/SHA256SUMS.txt"
 
@@ -92,6 +95,7 @@ jobs:
           name: synapse-cls-windows-x64
           path: |
             dist/synapse-cls.exe
+            dist/synapse-cls-windows-x64.zip
             dist/synapse_cls.zip
             dist/SHA256SUMS.txt
 
@@ -101,6 +105,7 @@ jobs:
         with:
           files: |
             dist/synapse-cls.exe
+            dist/synapse-cls-windows-x64.zip
             dist/synapse_cls.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true

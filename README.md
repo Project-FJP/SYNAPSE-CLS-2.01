@@ -16,6 +16,8 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **Behaves like a Windows app:** dark native title bar with Snap Layouts, size, position and maximized state are restored on the next start, a second double-click brings the open window to the front, *In eigenes Fenster lösen* and `Alt+N` open real windows, and exports use the Save dialog.
 * **Server without a window:** `--mode api` (as before). `--browser` (old name `--desktop`) opens the Observatory in the browser instead. Without the WebView2 runtime SYNAPSE says so and falls back to the browser.
 * **MCP unchanged:** Hermes and Claude keep starting the same EXE with `--mode mcp`; that mode never loads the window library.
+* **Program folder instead of a single file:** The Windows release now comes as `synapse-cls-windows-x64.zip`: `synapse-cls.exe` plus the folder `_internal-<version>` next to it. SYNAPSE no longer unpacks about 136 MB to `%TEMP%` at every start, so the window and every MCP start of Claude and Hermes come much sooner. Keep both in the same folder; Claude and Hermes keep using the path of `synapse-cls.exe`.
+* **Updates of the program folder:** *Einstellungen → Programm-Update* unpacks the folder of the new version next to the old one, starts it once as a test and then replaces only `synapse-cls.exe`. Running MCP processes of Claude and Hermes keep their folder until their next start; SYNAPSE deletes folders nobody uses at its next start. An installation that is still a single `synapse-cls.exe` updates as before (the release keeps a single-file `synapse-cls.exe` for the transition) and then offers *Auf schnellen Start umstellen*.
 
 ## What's New in `v6.9.0`
 
@@ -416,7 +418,7 @@ The REST API always requires `Authorization: Bearer <token>`, except for minimal
   * Latency verification after changes to `sdr.py`, `semantic_encoder.py`, `experimental/quantum_math.py`, or `index.py`:
     `pytest synapse_cls/tests -v -m benchmark`
 * **Windows Executable Release (`.github/workflows/release-exe.yml`):**
-  * Builds `dist/` via Vite, tests `synapse_cls/tests`, and packages `synapse-cls.exe` from `synapse_cls/synapse_cls/__main__.py` with `--add-data "dist;dist"`.
+  * Builds `dist/` via Vite, tests `synapse_cls/tests`, and runs `scripts/build_exe.py`, which packages `synapse-cls.exe` (single file, kept for the transition) and `synapse-cls-windows-x64.zip` (program folder) from `synapse_cls/synapse_cls/__main__.py` with the same PyInstaller options; `scripts/smoke_test_exe.py` tests both, including an update while an MCP process runs.
 * **Frontend Checks & Cross-Stack Contract Sync:**
   * `npm run lint` (`tsc --noEmit`), `npm test` (all 7 `.test.ts` suites), and `npm run build`.
   * `npm run package:python` regenerates and verifies `synapse_cls.zip` from `synapse_cls/`.
