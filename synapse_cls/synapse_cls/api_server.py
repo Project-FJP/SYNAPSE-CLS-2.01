@@ -87,6 +87,7 @@ def run_api_server(
 
     from synapse_cls.api.app import create_app
     from synapse_cls.backups import Backups, DailyBackup
+    from synapse_cls.ui_state import UiState
     from synapse_cls.vault import BackgroundVaultSync, VaultSync
 
     # Nur mit Oberfläche und Token auf dem eigenen Rechner lässt sich die Instanz per Doppelklick öffnen.
@@ -132,6 +133,7 @@ def run_api_server(
             backups=backups,
             vault=vault,
             focus_callback=hooks.on_focus if hooks is not None else None,
+            ui_state=UiState(config_dir),
         )
         hint = launch_hint(
             host,
