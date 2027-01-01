@@ -4,7 +4,7 @@ import { describeBackup, describeBackups, type BackupStatus } from '../engine/ba
 
 const PATH = '/api/backups';
 const BUTTON =
-  'px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer';
+  'px-3 py-1 rounded-md bg-surface-container border border-outline-variant text-label text-on-surface hover:border-primary disabled:opacity-50';
 
 interface BackupPanelProps {
   /** Adresse des verbundenen Backends; null ohne Verbindung. */
@@ -47,10 +47,10 @@ export function BackupPanel({ apiBase }: BackupPanelProps) {
   return (
     <section
       aria-labelledby="backup-title"
-      className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+      className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="backup-title" className="text-[12px] font-medium text-on-surface">
+        <h3 id="backup-title" className="text-label font-medium text-on-surface">
           Sicherung
         </h3>
         {status && (
@@ -64,19 +64,19 @@ export function BackupPanel({ apiBase }: BackupPanelProps) {
           </button>
         )}
       </div>
-      <p className="text-[11px] text-on-surface-variant">
+      <p className="text-label text-on-surface-variant">
         SYNAPSE sichert deine Notizen täglich und vor jedem Update auf demselben Datenträger. Gegen einen Defekt der
         Festplatte hilft nur eine Kopie des Ordners an einem anderen Ort.
       </p>
       <p
         role="status"
-        className={`text-[12px] break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
+        className={`text-label break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
         {shown?.text ?? (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.')}
       </p>
       {chosen && (
         <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1 text-[12px] text-on-surface flex-1 basis-[280px] min-w-0">
+          <label className="flex flex-col gap-1 text-label text-on-surface flex-1 basis-[280px] min-w-0">
             Stand auswählen
             <select
               value={chosen.name}
@@ -85,7 +85,7 @@ export function BackupPanel({ apiBase }: BackupPanelProps) {
                 setSelected(e.target.value);
                 setConfirming(false);
               }}
-              className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-1.5 text-[12px] text-on-surface"
+              className="w-full bg-surface border border-outline-variant rounded-md px-3 py-1 text-label text-on-surface"
             >
               {usable.map((b) => (
                 <option key={b.name} value={b.name}>
@@ -103,7 +103,7 @@ export function BackupPanel({ apiBase }: BackupPanelProps) {
       )}
       {confirming && chosen && (
         <div className="flex flex-col gap-2 border-t border-outline-variant pt-2">
-          <p className="text-[12px] text-on-surface">
+          <p className="text-label text-on-surface">
             Alle Notizen werden auf diesen Stand zurückgesetzt. Neuere Notizen verschwinden, auch für Claude und Hermes.
             Der jetzige Stand wird vorher gesichert.
           </p>

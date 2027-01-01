@@ -19,6 +19,7 @@ export interface DesktopBridge {
   set_title: (text: string) => Promise<void>;
   toggle_maximize: () => Promise<void>;
   get_window_state: () => Promise<{ maximized: boolean; minimized: boolean; main: boolean }>;
+  set_zoom?: (percent: number) => Promise<number>;
 }
 
 declare global {

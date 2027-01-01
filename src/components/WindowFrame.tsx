@@ -126,8 +126,8 @@ export function WindowFrame({
       data-window-active={isActive ? 'true' : 'false'}
       style={desktopStyle}
       onMouseDown={() => onFocus(win.id)}
-      className={`flex flex-col rounded-[8px] bg-surface-container-low border transition-colors ${
-        isActive ? 'border-primary shadow-[0_12px_36px_rgba(0,0,0,0.55)]' : 'border-outline shadow-[0_6px_20px_rgba(0,0,0,0.35)]'
+      className={`@container flex flex-col rounded-lg bg-surface-container-low border transition-colors ${
+        isActive ? 'border-primary shadow-3' : 'border-outline shadow-2'
       } ${isCompactViewport ? 'w-full min-h-[420px]' : ''} overflow-hidden`}
     >
       {/* Window Title Bar (Drag Handle) */}
@@ -145,16 +145,21 @@ export function WindowFrame({
             : 'bg-surface border-outline-variant text-on-surface-variant'
         } ${!isCompactViewport && !win.isMaximized ? 'cursor-move' : ''}`}
       >
-        <div className="flex items-center gap-2.5 flex-1 min-w-0 overflow-hidden">
+        <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
           <span
-            className={`w-2 h-2 rounded-[2px] shrink-0 ${isActive ? 'bg-primary' : 'bg-outline'}`}
+            className={`w-2 h-2 rounded-sm shrink-0 ${isActive ? 'bg-primary' : 'bg-outline'}`}
             aria-hidden="true"
           />
+          {/* Der Titel bleibt ganz, solange er passt; gekürzt wird zuerst der Untertitel. */}
           <div className="flex items-baseline gap-2 flex-1 min-w-0 overflow-hidden">
-            <h2 className="text-[12px] font-semibold tracking-tight truncate">{win.title}</h2>
-            <span className="hidden sm:inline text-[11px] text-on-surface-variant truncate min-w-0">
-              {win.subtitle}
-            </span>
+            <h2 className="text-caption font-semibold tracking-tight truncate shrink-0 max-w-full" title={win.title}>
+              {win.title}
+            </h2>
+            {win.subtitle && (
+              <span className="hidden @xl:inline text-label text-on-surface-variant truncate min-w-0" title={win.subtitle}>
+                {win.subtitle}
+              </span>
+            )}
           </div>
         </div>
 
@@ -165,7 +170,7 @@ export function WindowFrame({
               onClick={() => onPopoutWindow(win)}
               aria-label={`${win.title} in eigenes Fenster lösen`}
               title="In eigenes Fenster lösen"
-              className="p-1 rounded-[4px] text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+              className="p-1 rounded-sm text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -175,7 +180,7 @@ export function WindowFrame({
             onClick={() => onMinimize(win.id)}
             aria-label={`${win.title} minimieren`}
             title="Minimieren"
-            className="p-1 rounded-[4px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+            className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
             <Minus className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -185,7 +190,7 @@ export function WindowFrame({
               onClick={() => onToggleMaximize(win.id)}
               aria-label={win.isMaximized ? `${win.title} wiederherstellen` : `${win.title} maximieren`}
               title={win.isMaximized ? 'Wiederherstellen' : 'Maximieren'}
-              className="p-1 rounded-[4px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+              className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
             >
               {win.isMaximized ? (
                 <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -199,7 +204,7 @@ export function WindowFrame({
             onClick={() => onClose(win.id)}
             aria-label={`${win.title} schließen`}
             title="Schließen"
-            className="p-1 rounded-[4px] text-on-surface-variant hover:text-quarantined hover:bg-quarantined-container transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+            className="p-1 rounded-sm text-on-surface-variant hover:text-quarantined hover:bg-quarantined-container transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -207,7 +212,7 @@ export function WindowFrame({
       </div>
 
       {/* Window Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 bg-surface">{children}</div>
+      <div className="@container flex-1 min-h-0 overflow-y-auto p-4 bg-surface">{children}</div>
 
       {/* Resize Corner Handle */}
       {!isCompactViewport && !win.isMaximized && (
@@ -216,7 +221,7 @@ export function WindowFrame({
           aria-label={`${win.title} skalieren`}
           onPointerDown={handleResizePointerDown}
           title="Größe ändern"
-          className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-outline hover:text-primary"
+          className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-1 text-on-surface-variant hover:text-primary"
         >
           <svg viewBox="0 0 12 12" className="w-3 h-3" aria-hidden="true">
             <path d="M11 3L3 11M11 7L7 11" stroke="currentColor" strokeWidth="1.5" />

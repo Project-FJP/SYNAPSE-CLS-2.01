@@ -165,12 +165,12 @@ export function MainObservatoryWindow({
         <section
           role="alert"
           aria-label="Verbindungsfehler und Lösungsvorschläge"
-          className="bg-quarantined-container/35 border border-quarantined rounded-[8px] p-3 flex flex-col gap-2"
+          className="bg-quarantined-container/35 border border-quarantined rounded-lg p-3 flex flex-col gap-2"
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex items-start gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-quarantined shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="flex flex-col gap-0.5 text-[12px]">
+              <AlertTriangle className="w-4 h-4 text-quarantined shrink-0 mt-1" aria-hidden="true" />
+              <div className="flex flex-col gap-1 text-label">
                 <span className="font-semibold text-on-quarantined-container">
                   {backend.errorKind === 'auth'
                     ? 'Authentifizierung fehlgeschlagen (HTTP 401/403)'
@@ -178,7 +178,7 @@ export function MainObservatoryWindow({
                       ? 'Python-Backend derzeit nicht erreichbar'
                       : 'Fehler bei der Backend-Kommunikation'}
                 </span>
-                <span className="text-[11px] text-on-surface-variant">
+                <span className="text-label text-on-surface-variant">
                   {backend.errorKind === 'auth'
                     ? 'Das API-Token fehlt oder ist ungültig. Öffne den Link, den der API-Server beim Start anzeigt, oder trage SYNAPSE_API_TOKEN in den Einstellungen ein.'
                     : backend.errorKind === 'unreachable'
@@ -186,18 +186,18 @@ export function MainObservatoryWindow({
                       : 'Die Python-API hat einen unerwarteten HTTP-Status zurückgegeben. Prüfe URL, Version und Server-Logs.'}
                 </span>
                 {backend.errorMessage && (
-                  <span className="font-mono text-[10px] text-quarantined truncate" title={backend.errorMessage}>
+                  <span className="font-mono text-caption text-quarantined truncate" title={backend.errorMessage}>
                     Detail: {backend.errorMessage}
                   </span>
                 )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {backend.errorKind === 'auth' && onOpenDesktopWindow && (
                 <button
                   type="button"
                   onClick={() => onOpenDesktopWindow('settings')}
-                  className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                  className="px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium"
                 >
                   Einstellungen öffnen
                 </button>
@@ -206,7 +206,7 @@ export function MainObservatoryWindow({
                 <button
                   type="button"
                   onClick={() => onStartAndConnectApi(urlInput, tokenInput)}
-                  className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium cursor-pointer"
+                  className="px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium"
                 >
                   API-Server starten
                 </button>
@@ -214,7 +214,7 @@ export function MainObservatoryWindow({
               <button
                 type="button"
                 onClick={() => onConnectBackend(urlInput, tokenInput)}
-                className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
+                className="px-3 py-1 rounded-md bg-surface border border-outline text-label text-on-surface hover:border-primary"
               >
                 Neu versuchen
               </button>
@@ -222,7 +222,7 @@ export function MainObservatoryWindow({
                 <button
                   type="button"
                   onClick={onRunDiagnostics}
-                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                  className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface-variant hover:text-on-surface"
                 >
                   Selftest starten
                 </button>
@@ -231,7 +231,7 @@ export function MainObservatoryWindow({
                 <button
                   type="button"
                   onClick={() => onOpenDesktopWindow(backend.errorKind === 'http' ? 'logs' : 'diagnostics')}
-                  className="px-2.5 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                  className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface-variant hover:text-on-surface"
                 >
                   {backend.errorKind === 'http' ? 'Logs öffnen' : 'Diagnose öffnen'}
                 </button>
@@ -245,19 +245,19 @@ export function MainObservatoryWindow({
       {isDesktopShell ? null : !isLive ? (
         <section
           aria-label="Modus-Hinweis und Quickstart-Assistent"
-          className="bg-probable-container/25 border border-probable rounded-[8px] p-3 flex flex-col gap-2.5"
+          className="bg-probable-container/25 border border-probable rounded-lg p-3 flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-col gap-0.5 min-w-0">
+            <div className="flex flex-col gap-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[11px] font-semibold text-probable">
+                <span className="font-mono text-caption font-semibold text-probable">
                   Demo / Mock-Modus (Offline) · Beispieldaten im Browser
                 </span>
-                <span className="font-mono text-[11px] text-on-surface-variant">
+                <span className="font-mono text-caption text-on-surface-variant">
                   Adapter: {adapterMode.toUpperCase()} · Quickstart: {completedSteps}/4
                 </span>
               </div>
-              <p className="text-[12px] text-on-surface">
+              <p className="text-label text-on-surface">
                 Änderungen werden im Demo-Modus nicht dauerhaft in SQLite gespeichert. Verbinde die lokale Python-API für den Live-Betrieb.
               </p>
             </div>
@@ -265,22 +265,22 @@ export function MainObservatoryWindow({
               type="button"
               onClick={toggleOnboarding}
               aria-expanded={showOnboarding}
-              className="text-[11px] font-mono text-on-surface-variant hover:text-on-surface cursor-pointer underline"
+              className="text-caption font-mono text-on-surface-variant hover:text-on-surface underline"
             >
               {showOnboarding ? 'Quickstart ausblenden' : 'Quickstart anzeigen'}
             </button>
           </div>
 
           {showOnboarding && (
-            <ol className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 pt-2 border-t border-probable/40">
+            <ol className="grid grid-cols-1 @sm:grid-cols-2 @5xl:grid-cols-4 gap-2 pt-2 border-t border-probable/40">
               {/* Step 1 */}
-              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+              <li className="rounded-md bg-surface border border-outline-variant p-3 flex flex-col justify-between gap-2">
                 <div className="flex items-start gap-2">
                   <CheckCircle2
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${step1Done ? 'text-verified' : 'text-probable'}`}
+                    className={`w-4 h-4 shrink-0 mt-1 ${step1Done ? 'text-verified' : 'text-probable'}`}
                     aria-hidden="true"
                   />
-                  <div className="flex flex-col gap-0.5 text-[11px]">
+                  <div className="flex flex-col gap-1 text-label">
                     <span className="font-semibold text-on-surface">1. Backend / OS-Bridge prüfen</span>
                     <span className="text-on-surface-variant">
                       {pyAvailable
@@ -293,7 +293,7 @@ export function MainObservatoryWindow({
                   <button
                     type="button"
                     onClick={() => onOpenDesktopWindow('diagnostics')}
-                    className="inline-flex items-center justify-center px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                    className="inline-flex items-center justify-center px-3 py-1 rounded-md bg-surface-container border border-outline text-on-surface text-label font-medium hover:border-primary"
                   >
                     Diagnose prüfen
                   </button>
@@ -301,13 +301,13 @@ export function MainObservatoryWindow({
               </li>
 
               {/* Step 2 */}
-              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+              <li className="rounded-md bg-surface border border-outline-variant p-3 flex flex-col justify-between gap-2">
                 <div className="flex items-start gap-2">
                   <CheckCircle2
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${step2Done ? 'text-verified' : 'text-on-surface-variant'}`}
+                    className={`w-4 h-4 shrink-0 mt-1 ${step2Done ? 'text-verified' : 'text-on-surface-variant'}`}
                     aria-hidden="true"
                   />
-                  <div className="text-[11px]">
+                  <div className="text-label">
                     <span className="font-semibold text-on-surface block">2. Verbindung herstellen</span>
                     <span className="text-on-surface-variant">Startet das Backend lokal und synchronisiert Live-Daten.</span>
                   </div>
@@ -316,7 +316,7 @@ export function MainObservatoryWindow({
                   <button
                     type="button"
                     onClick={() => onStartAndConnectApi(urlInput, tokenInput)}
-                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-primary text-on-primary text-[11px] font-medium hover:bg-on-primary-container cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium hover:bg-on-primary-container"
                   >
                     <Rocket className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Starten &amp; verbinden</span>
@@ -325,13 +325,13 @@ export function MainObservatoryWindow({
               </li>
 
               {/* Step 3 */}
-              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+              <li className="rounded-md bg-surface border border-outline-variant p-3 flex flex-col justify-between gap-2">
                 <div className="flex items-start gap-2">
                   <CheckCircle2
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${step3Done ? 'text-verified' : 'text-on-surface-variant'}`}
+                    className={`w-4 h-4 shrink-0 mt-1 ${step3Done ? 'text-verified' : 'text-on-surface-variant'}`}
                     aria-hidden="true"
                   />
-                  <div className="text-[11px]">
+                  <div className="text-label">
                     <span className="font-semibold text-on-surface block">3. Erste Episode speichern</span>
                     <span className="text-on-surface-variant">
                       {step3Done
@@ -343,26 +343,26 @@ export function MainObservatoryWindow({
                 <button
                   type="button"
                   onClick={() => setSubView('simulator')}
-                  className="inline-flex items-center justify-center px-2.5 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                  className="inline-flex items-center justify-center px-3 py-1 rounded-md bg-surface-container border border-outline text-on-surface text-label font-medium hover:border-primary"
                 >
                   Trace-Simulator
                 </button>
               </li>
 
               {/* Step 4 */}
-              <li className="rounded-[6px] bg-surface border border-outline-variant p-2.5 flex flex-col justify-between gap-2">
+              <li className="rounded-md bg-surface border border-outline-variant p-3 flex flex-col justify-between gap-2">
                 <div className="flex items-start gap-2">
-                  <Search className="w-4 h-4 shrink-0 mt-0.5 text-primary" aria-hidden="true" />
-                  <div className="text-[11px]">
+                  <Search className="w-4 h-4 shrink-0 mt-1 text-primary" aria-hidden="true" />
+                  <div className="text-label">
                     <span className="font-semibold text-on-surface block">4. Recall &amp; MCP testen</span>
                     <span className="text-on-surface-variant">Prüfe Abrufqualität oder richte MCP für Agenten ein.</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setSubView('retrieval')}
-                    className="flex-1 inline-flex items-center justify-center px-2 py-1 rounded-[5px] bg-surface-container border border-outline text-on-surface text-[11px] font-medium hover:border-primary cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center px-2 py-1 rounded-md bg-surface-container border border-outline text-on-surface text-label font-medium hover:border-primary"
                   >
                     Recall testen
                   </button>
@@ -370,7 +370,7 @@ export function MainObservatoryWindow({
                     <button
                       type="button"
                       onClick={() => onOpenDesktopWindow('diagnostics')}
-                      className="inline-flex items-center justify-center px-2 py-1 rounded-[5px] bg-surface border border-outline-variant text-on-surface-variant text-[11px] hover:border-primary hover:text-on-surface cursor-pointer"
+                      className="inline-flex items-center justify-center px-2 py-1 rounded-md bg-surface border border-outline-variant text-on-surface-variant text-label hover:border-primary hover:text-on-surface"
                     >
                       MCP
                     </button>
@@ -383,7 +383,7 @@ export function MainObservatoryWindow({
       ) : (
         <div
           role="status"
-          className="bg-verified-container/30 border border-verified rounded-[8px] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-on-verified-container"
+          className="bg-verified-container/30 border border-verified rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-caption font-mono text-on-verified-container"
         >
           <span>
             LIVE PYTHON-API (SQLite-WAL) · Verbunden mit {backend.apiBase} ({backend.latencyMs ?? 1} ms) · Adapter: {adapterMode.toUpperCase()}
@@ -391,7 +391,7 @@ export function MainObservatoryWindow({
           <button
             type="button"
             onClick={onDisconnectBackend}
-            className="px-2 py-0.5 rounded-[4px] bg-surface border border-outline-variant text-on-surface hover:border-primary cursor-pointer"
+            className="px-2 py-1 rounded-sm bg-surface border border-outline-variant text-on-surface hover:border-primary"
           >
             Trennen
           </button>
@@ -401,7 +401,7 @@ export function MainObservatoryWindow({
       {/* Central Observatory Navigation & Primary Actions */}
       <section
         aria-label="Zentrale Observatory-Steuerung"
-        className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-3"
+        className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="tablist" aria-label="Observatory-Ansichten" className="flex flex-wrap items-center gap-1">
@@ -422,7 +422,7 @@ export function MainObservatoryWindow({
                   aria-controls={`obs-panel-${tab.id}`}
                   onClick={() => setSubView(tab.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-md text-label font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                     active
                       ? 'bg-primary text-on-primary'
                       : 'bg-surface border border-outline-variant text-on-surface-variant hover:text-on-surface'
@@ -440,7 +440,7 @@ export function MainObservatoryWindow({
               <button
                 type="button"
                 onClick={onToggleAchMode}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary-container border border-primary text-on-primary-container font-mono text-[11px] whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary-container border border-primary text-on-primary-container font-mono text-caption whitespace-nowrap"
               >
                 {state.achEncodingMode ? 'ACh: Aufnahme (0.88)' : 'ACh: Abruf (0.24)'}
               </button>
@@ -450,7 +450,7 @@ export function MainObservatoryWindow({
             <button
               type="button"
               onClick={onRunSleepReplay}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-surface border border-outline-variant text-[12px] text-on-surface hover:border-primary whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-on-surface hover:border-primary whitespace-nowrap"
             >
               <Moon className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
               <span>Schlaf-Replay</span>
@@ -460,7 +460,7 @@ export function MainObservatoryWindow({
               <button
                 type="button"
                 onClick={onExecutePruning}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-primary text-on-primary text-[12px] font-medium hover:bg-on-primary-container whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary text-label font-medium hover:bg-on-primary-container whitespace-nowrap"
               >
                 <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Sicher bereinigen</span>
@@ -473,7 +473,7 @@ export function MainObservatoryWindow({
         {/* Compact Backend Connector (nur im Browser; das Fenster spricht immer seinen eigenen Server an) */}
         {!isDesktopShell && (
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-outline-variant">
-          <label htmlFor="main-python-url" className="text-[11px] text-on-surface-variant whitespace-nowrap">
+          <label htmlFor="main-python-url" className="text-label text-on-surface-variant whitespace-nowrap">
             Python-API:
           </label>
           <input
@@ -482,7 +482,7 @@ export function MainObservatoryWindow({
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="http://127.0.0.1:8000"
-            className="flex-1 min-w-[180px] bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+            className="flex-1 min-w-[180px] bg-surface border border-outline-variant rounded-md px-3 py-1 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
           />
           <label htmlFor="main-python-token" className="sr-only">
             API-Token
@@ -494,12 +494,12 @@ export function MainObservatoryWindow({
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="Leer lassen für automatisches Token"
-            className="w-44 bg-surface border border-outline-variant rounded-[5px] px-2.5 py-1 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+            className="w-44 bg-surface border border-outline-variant rounded-md px-3 py-1 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
           />
           <button
             type="button"
             onClick={() => onConnectBackend(urlInput, tokenInput)}
-            className="px-2.5 py-1 rounded-[5px] bg-primary text-on-primary font-mono text-[11px] font-medium whitespace-nowrap cursor-pointer"
+            className="px-3 py-1 rounded-md bg-primary text-on-primary font-mono text-caption font-medium whitespace-nowrap"
           >
             {isLive ? 'Neu synchronisieren' : 'Verbinden'}
           </button>

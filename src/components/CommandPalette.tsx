@@ -117,10 +117,10 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
         role="dialog"
         aria-modal="true"
         aria-label="Befehlspalette"
-        className="w-full max-w-xl rounded-[10px] bg-surface-container border border-outline shadow-[0_24px_64px_rgba(0,0,0,0.75)] overflow-hidden flex flex-col max-h-[74vh]"
+        className="w-full max-w-xl rounded-lg bg-surface-container border border-outline shadow-3 overflow-hidden flex flex-col max-h-[74vh]"
       >
         {/* Search Header */}
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-outline-variant bg-surface-container-low">
+        <div className="flex items-center gap-3 px-4 py-2 border-b border-outline-variant bg-surface-container-low">
           <Search className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -133,19 +133,19 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Befehl, Fenster oder Aktion suchen..."
-            className="flex-1 bg-transparent text-[13px] text-on-surface placeholder:text-on-surface-variant focus:outline-none"
+            className="flex-1 bg-transparent text-label text-on-surface placeholder:text-on-surface-variant focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Suche leeren"
-              className="p-1 rounded-[4px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+              className="p-1 rounded-sm text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
-          <kbd className="hidden sm:inline-flex px-1.5 py-0.5 rounded-[4px] bg-surface border border-outline-variant font-mono text-[10px] text-on-surface-variant">
+          <kbd className="hidden sm:inline-flex px-2 py-1 rounded-sm bg-surface border border-outline-variant font-mono text-caption text-on-surface-variant">
             ESC
           </kbd>
         </div>
@@ -160,21 +160,21 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
         >
           {filtered.length === 0 ? (
             <div className="py-8 px-4 text-center flex flex-col items-center gap-2">
-              <p className="text-[12px] text-on-surface-variant">
+              <p className="text-label text-on-surface-variant">
                 Kein Befehl für „{query}“ gefunden.
               </p>
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="px-3 py-1 rounded-[5px] bg-surface border border-outline-variant text-[11px] text-primary hover:border-primary cursor-pointer"
+                className="px-3 py-1 rounded-md bg-surface border border-outline-variant text-label text-primary hover:border-primary"
               >
                 Suche zurücksetzen
               </button>
             </div>
           ) : (
             Object.entries(grouped).map(([category, items]) => (
-              <div key={category} className="flex flex-col gap-0.5">
-                <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-on-surface-variant">
+              <div key={category} className="flex flex-col gap-1">
+                <div className="px-3 py-1 text-caption font-mono uppercase tracking-wider text-on-surface-variant">
                   {category}
                 </div>
                 {items.map(({ action, index }) => {
@@ -190,28 +190,28 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
                       aria-selected={isActive}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => runAction(action)}
-                      className={`w-full text-left px-2.5 py-2 rounded-[6px] flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      className={`w-full text-left px-3 py-2 rounded-md flex items-center justify-between gap-3 transition-colors ${
                         isActive
                           ? 'bg-primary-container border border-primary text-on-primary-container'
                           : 'border border-transparent text-on-surface hover:bg-surface-container-high'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <Icon
                           className={`w-4 h-4 shrink-0 ${isActive ? 'text-primary' : 'text-on-surface-variant'}`}
                           aria-hidden="true"
                         />
                         <div className="flex flex-col min-w-0">
-                          <span className="text-[12px] font-medium truncate">{action.label}</span>
-                          <span className="text-[11px] text-on-surface-variant truncate">
+                          <span className="text-label font-medium truncate">{action.label}</span>
+                          <span className="text-label text-on-surface-variant truncate">
                             {action.description}
                           </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         {action.shortcut && (
-                          <kbd className="px-1.5 py-0.5 rounded-[4px] bg-surface border border-outline-variant font-mono text-[10px] text-on-surface-variant whitespace-nowrap">
+                          <kbd className="px-2 py-1 rounded-sm bg-surface border border-outline-variant font-mono text-caption text-on-surface-variant whitespace-nowrap">
                             {action.shortcut}
                           </kbd>
                         )}
@@ -226,7 +226,7 @@ export function CommandPalette({ open, actions, onClose }: CommandPaletteProps) 
         </div>
 
         {/* Footer Hint */}
-        <div className="px-3.5 py-2 border-t border-outline-variant bg-surface-container-low flex items-center justify-between text-[10px] font-mono text-on-surface-variant">
+        <div className="px-4 py-2 border-t border-outline-variant bg-surface-container-low flex items-center justify-between text-caption font-mono text-on-surface-variant">
           <span>↑↓ navigieren · Enter ausführen · Esc schließen</span>
           <span>{filtered.length} Befehle</span>
         </div>

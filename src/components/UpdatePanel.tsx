@@ -89,10 +89,10 @@ export function UpdatePanel({ apiBase }: UpdatePanelProps) {
   return (
     <section
       aria-labelledby="app-update-title"
-      className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+      className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="app-update-title" className="text-[12px] font-medium text-on-surface">
+        <h3 id="app-update-title" className="text-label font-medium text-on-surface">
           Programm-Update
         </h3>
         {view?.action && (
@@ -100,16 +100,16 @@ export function UpdatePanel({ apiBase }: UpdatePanelProps) {
             type="button"
             disabled={sending}
             onClick={() => void handleAction(view.action!.name)}
-            className="px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer"
+            className="px-3 py-1 rounded-md bg-surface-container border border-outline-variant text-label text-on-surface hover:border-primary disabled:opacity-50"
           >
             {view.action.label}
           </button>
         )}
       </div>
-      <p className="text-[11px] text-on-surface-variant">
+      <p className="text-label text-on-surface-variant">
         SYNAPSE fragt nur auf deinen Klick bei GitHub nach. Notizen, Einstellungen und Suchmodell bleiben erhalten.
       </p>
-      <p role="status" className={`text-[12px] ${isError ? 'text-quarantined' : 'text-on-surface'}`}>
+      <p role="status" className={`text-label ${isError ? 'text-quarantined' : 'text-on-surface'}`}>
         {text}
       </p>
       {view?.progress && (

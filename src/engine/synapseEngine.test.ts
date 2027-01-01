@@ -91,7 +91,9 @@ test('sleep replay, safe pruning, cue recall, and policy selection work determin
   assert.equal(recall.episode?.traceId, 'tr_seq_412');
 
   const pol = selectMatchingPolicy(s0, ['port_9443', 'ingress_tls']);
-  assert.equal(pol.policyId, 'pol_tls_port_update');
+  assert.equal(pol?.policyId, 'pol_tls_port_update');
+  // Frische Datenbank ohne gelernte Policies: kein Absturz, sondern „keine Policy“.
+  assert.equal(selectMatchingPolicy({ ...s0, policies: [] }, ['port_9443']), undefined);
 
   const extracted = extractTriplesFromText('Das Auto parkt auf lot_14.');
   assert.equal(extracted[0]?.subject, 'auto');
