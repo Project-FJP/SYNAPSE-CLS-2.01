@@ -45,6 +45,8 @@ def _launch(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
+        # On Windows, Python writes the umlauts of the help text in the ANSI code page.
+        errors="replace",
         timeout=120,
         check=False,
     )
