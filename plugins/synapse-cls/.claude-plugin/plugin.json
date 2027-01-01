@@ -1,0 +1,9 @@
+{
+  "name": "synapse-cls",
+  "description": "Continual hybrid memory for AI agents with 8,192-bit SDR recall, bi-temporal knowledge graphs, conflict governance, and deterministic unlearning.",
+  "author": {
+    "name": "Project-FJP"
+  },
+  "repository": "https://github.com/Project-FJP/SYNAPSE-CLS-2.01",
+  "license": "MIT"
+}
