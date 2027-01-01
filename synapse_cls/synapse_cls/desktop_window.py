@@ -31,6 +31,7 @@ MIN_SIZE = (1024, 680)
 DEFAULT_SIZE = (1366, 820)
 CHILD_SIZE = (1100, 760)
 CHILD_MIN_SIZE = (720, 520)
+ZOOM_RANGE = (90.0, 125.0)
 # Ein Fenster gilt als erreichbar, wenn so viel von seiner Titelleiste auf einem Bildschirm liegt.
 _VISIBLE_PART = (160, 40)
 _MAX_SIZE = 16_384
@@ -82,6 +83,8 @@ def load_window_state(path: Path, screens: list[tuple[int, int, int, int]]) -> W
     state.height = min(max(state.height, MIN_SIZE[1]), max(MIN_SIZE[1], largest_h))
     if state.x is None or state.y is None or not _reachable(state, screens):
         state.x = state.y = None
+    else:
+        _pull_onto_screen(state, screens)
     return state
 
 
@@ -93,6 +96,23 @@ def _reachable(state: WindowState, screens: list[tuple[int, int, int, int]]) -> 
         if overlap_w >= _VISIBLE_PART[0] and title_inside:
             return True
     return False
+
+
+def _pull_onto_screen(state: WindowState, screens: list[tuple[int, int, int, int]]) -> None:
+    """Rückt ein Fenster, das über den Rand ragt, ganz auf den Bildschirm, den es am meisten bedeckt."""
+    assert state.x is not None and state.y is not None
+    x, y = state.x, state.y
+
+    def covered(screen: tuple[int, int, int, int]) -> int:
+        sx, sy, sw, sh = screen
+        w = min(x + state.width, sx + sw) - max(x, sx)
+        h = min(y + state.height, sy + sh) - max(y, sy)
+        return max(0, w) * max(0, h)
+
+    sx, sy, sw, sh = max(screens, key=covered)
+    # Breiter oder höher als dieser Bildschirm: links bzw. oben bündig, damit die Titelleiste sichtbar bleibt.
+    state.x = max(sx, min(x, sx + sw - state.width))
+    state.y = max(sy, min(y, sy + sh - state.height))
 
 
 def save_window_state(path: Path, state: WindowState) -> None:
@@ -170,7 +190,7 @@ def find_icon() -> Path | None:
 def loading_html(status: str, *, error: str | None = None) -> str:
     """Ladebildschirm in der Hintergrundfarbe der App; erscheint, bevor die Datenbank offen ist."""
     message = html.escape(error or status)
-    tone = "#F43F5E" if error else "#94A3B8"
+    tone = "#FB7185" if error else "#94A3B8"
     hint = (
         '<p class="hint">Das Fenster lässt sich schließen. Hilfe: SYNAPSE aus einem Terminal starten, '
         "dann stehen die Einzelheiten dort.</p>"
@@ -244,6 +264,9 @@ class _Bridge:
     def get_window_state(self) -> dict[str, Any]:
         return self._app.window_state(self._window)
 
+    def set_zoom(self, percent: float = 100) -> float:
+        return self._app.set_zoom(self._window, percent)
+
 
 class DesktopApp:
     """Hauptfenster mit Ladebildschirm, weitere Fenster für die Oberfläche und der gespeicherte Fensterzustand."""
@@ -263,6 +286,7 @@ class DesktopApp:
         self._codes: LaunchCodes | None = None
         self._boot_thread: threading.Thread | None = None
         self._closing = False
+        self._menus_enabled: set[str] = set()
 
     # -- Lebenszyklus -------------------------------------------------------------------------------------------------
 
@@ -373,7 +397,15 @@ class DesktopApp:
             self._maximized.discard(uid)
             self._minimized.discard(uid)
 
+        def on_loaded() -> None:
+            # Browser-Menüs nur in Textfeldern (Ausschneiden/Kopieren/Einfügen); den Rest unterdrückt die
+            # Oberfläche selbst. Ohne debug schaltet pywebview die Menüs sonst überall ab.
+            if not self._debug and uid not in self._menus_enabled:
+                self._menus_enabled.add(uid)
+                _with_webview(window, _enable_default_menus)
+
         window.events.shown += on_shown
+        window.events.loaded += on_loaded
         window.events.minimized += on_minimized
         window.events.maximized += on_maximized
         window.events.restored += on_restored
@@ -491,6 +523,13 @@ class DesktopApp:
             else:
                 window.maximize()
 
+    def set_zoom(self, window: Any, percent: float) -> float:
+        """Einstellung „Oberflächengröße“: WebView2-Zoom statt Browser-Zoom, auf 90–125 % begrenzt."""
+        factor = clamp_zoom(percent) / 100
+        if window is not None:
+            _with_webview(window, lambda control: setattr(control, "ZoomFactor", factor))
+        return round(factor * 100)
+
     def window_state(self, window: Any) -> dict[str, Any]:
         uid = str(window.uid) if window is not None else ""
         return {
@@ -515,6 +554,38 @@ class DesktopApp:
             if str(main.uid) in self._minimized:
                 main.restore()
             main.show()
+
+
+def clamp_zoom(percent: float) -> float:
+    try:
+        value = float(percent)
+    except (TypeError, ValueError):
+        return 100.0
+    if value != value:  # NaN
+        return 100.0
+    return min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], value))
+
+
+def _with_webview(window: Any, action: Callable[[Any], None]) -> bool:
+    """Führt `action` mit dem WebView2-Steuerelement im UI-Thread des Fensters aus (nur WinForms/EdgeChromium)."""
+    form = getattr(window, "native", None)
+    control = getattr(getattr(form, "browser", None), "webview", None)
+    if form is None or control is None:
+        return False
+    try:
+        from System import Func, Type  # type: ignore[import-not-found]  # pythonnet, nur im Desktop-Modus
+
+        form.Invoke(Func[Type](lambda: action(control)))
+    except Exception:  # kosmetisch, das Fenster funktioniert auch ohne
+        logger.debug("WebView2-Einstellung nicht übernommen", exc_info=True)
+        return False
+    return True
+
+
+def _enable_default_menus(control: Any) -> None:
+    core = control.CoreWebView2
+    if core is not None:
+        core.Settings.AreDefaultContextMenusEnabled = True
 
 
 def _native_handle(window: Any) -> int:

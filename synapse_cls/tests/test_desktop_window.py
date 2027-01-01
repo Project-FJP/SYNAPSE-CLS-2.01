@@ -41,6 +41,22 @@ def test_window_off_screen_is_centered_and_size_clamped(tmp_path: Path) -> None:
     assert state.width == MIN_SIZE[0] and state.height == 1080
 
 
+def test_window_hanging_over_the_edge_is_pulled_onto_its_screen(tmp_path: Path) -> None:
+    """Erreichbar, aber teils außerhalb: Das Fenster rückt ganz auf seinen Bildschirm, soweit es dort passt."""
+    path = tmp_path / "w.json"
+    path.write_text(json.dumps({"width": 1920, "height": 1040, "x": 40, "y": 60, "maximized": False}))
+    state = load_window_state(path, SCREEN)
+    assert (state.x, state.y, state.width, state.height) == (0, 40, 1920, 1040)
+
+    two = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)]
+    path.write_text(json.dumps({"width": 1366, "height": 820, "x": 3900, "y": 20, "maximized": False}))
+    state = load_window_state(path, two)
+    assert (state.x, state.y) == (1920 + 2560 - 1366, 20)
+
+    path.write_text(json.dumps({"width": 1366, "height": 820, "x": 100, "y": 50, "maximized": False}))
+    assert load_window_state(path, two).x == 100  # passt schon: bleibt, wo es war
+
+
 @pytest.mark.parametrize("content", ["kaputt", "{}", json.dumps({"width": "x", "height": 1})])
 def test_broken_window_state_gives_defaults(tmp_path: Path, content: str) -> None:
     path = tmp_path / "w.json"
@@ -123,3 +139,15 @@ def test_window_runtime_is_preloaded_only_for_desktop_starts() -> None:
     assert _starts_desktop(["--mode", "selftest"]) is False
     assert _starts_desktop(["--desktop"]) is False
     assert _starts_desktop(["--mode", "desktop", "--browser"]) is False
+
+
+def test_ui_scale_is_clamped_for_the_webview_zoom() -> None:
+    """Einstellung „Oberflächengröße“: 90–125 %, Unsinn fällt auf 100 % zurück."""
+    from synapse_cls.desktop_window import clamp_zoom
+
+    assert clamp_zoom(100) == 100
+    assert clamp_zoom(80) == 90
+    assert clamp_zoom(200) == 125
+    assert clamp_zoom("110") == 110
+    assert clamp_zoom("abc") == 100
+    assert clamp_zoom(float("nan")) == 100
