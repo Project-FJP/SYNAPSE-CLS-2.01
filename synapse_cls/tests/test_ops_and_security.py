@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
+from dataclasses import astuple
 from pathlib import Path
 
 import pytest
 
 from synapse_cls import cli
 from synapse_cls.core.engine import SynapseEngine
+from synapse_cls.integrations import Places
 from synapse_cls.models import SemanticTriple
 from synapse_cls.ops import (
     CURRENT_SCHEMA_VERSION,
@@ -45,6 +48,18 @@ def test_resolve_runtime_paths_xdg_separation(tmp_path: Path, monkeypatch: pytes
     assert is_loopback_host("127.0.0.1") is True
     assert is_loopback_host("localhost") is True
     assert is_loopback_host("0.0.0.0") is False
+
+
+def test_default_paths_stay_out_of_the_real_user_profile(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Wächter für conftest.py: Ohne die Trennung zeigen diese Pfade in das echte Benutzerprofil.
+
+    Die übrigen Tests bemerken das in der CI nicht, weil dort keine Installation liegt.
+    """
+    base = tmp_path_factory.getbasetemp()
+    places = Places.current()
+    for path in (*astuple(resolve_runtime_paths()), places.home, places.roaming, places.local):
+        assert path.is_relative_to(base), path
+    assert not [key for key in os.environ if key.startswith("SYNAPSE_")]
 
 
 def test_online_backup_during_active_wal_writes_and_rotation(tmp_path: Path) -> None:
