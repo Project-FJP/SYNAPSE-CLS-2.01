@@ -6,10 +6,13 @@ import {
   describeDatabase,
   describeHermesMemory,
   describeProgram,
+  describeRules,
+  describeRulesChange,
   describeSwitch,
   nextSwitchStep,
   switchConfirmation,
   type ChangedProgram,
+  type ChangedRules,
   type ClaudeContext,
   type DatabaseSwitch,
   type FilledTemplate,
@@ -135,6 +138,19 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
       return null;
     });
 
+  const changeRules = (id: string, enabled: boolean) =>
+    run(async () => {
+      const changed = await postBackendJson<ChangedRules>(apiBase, '/api/memory-rules', { id, enabled });
+      setOverview(
+        (prev) =>
+          prev && {
+            ...prev,
+            rules: { ...prev.rules, files: prev.rules.files.map((f) => (f.id === changed.id ? changed : f)) },
+          }
+      );
+      return describeRulesChange(changed);
+    });
+
   const importHermes = () =>
     run(async () => {
       setHermes(await postBackendJson<HermesMemoryStatus>(apiBase, HERMES_PATH, {}));
@@ -243,6 +259,62 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
           })}
         </ul>
       </section>
+
+      {overview?.rules && (
+        <section aria-labelledby="integration-rules" className="flex flex-col gap-2">
+          <h3 id="integration-rules" className="text-label font-semibold text-on-surface">
+            Speicherregeln
+          </h3>
+          <p className="text-label text-on-surface-variant max-w-[60ch]">
+            Sagen den KIs, wann sie speichern: Korrekturen sofort, am Ende einer Aufgabe die wichtigste Erfahrung, nie
+            Passwörter. Jedes verbundene Programm bekommt sie über MCP. In der Anweisungsdatei des Programms wirken sie
+            zuverlässiger. Vor jeder Änderung sichert SYNAPSE die Datei.
+          </p>
+          <ul className="flex flex-col gap-2">
+            {overview.rules.files
+              .filter((file) => file.state !== 'missing' || file.detail)
+              .map((file) => {
+                const view = describeRules(file);
+                return (
+                  <li
+                    key={file.id}
+                    className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
+                      <span className="text-label font-medium text-on-surface">{file.name}</span>
+                      <span
+                        className={`text-label break-words ${file.state === 'on' ? TONE.ok : file.state === 'unreadable' ? TONE.error : TONE.neutral}`}
+                      >
+                        {view.text}
+                      </span>
+                      <span className="text-caption font-mono text-on-surface-variant break-all">{file.path}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {view.actions.map((action) => (
+                        <button
+                          key={action.label}
+                          type="button"
+                          disabled={busy}
+                          aria-label={`${file.name}: Speicherregeln ${action.label.toLowerCase()}`}
+                          onClick={() => void changeRules(file.id, action.enabled)}
+                          className={BUTTON}
+                        >
+                          {action.label}
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+                );
+              })}
+          </ul>
+          <details className="text-label text-on-surface-variant">
+            <summary className="cursor-pointer">Wortlaut der Regeln, auch zum Einfügen in andere Programme</summary>
+            <pre className="mt-2 text-caption font-mono text-on-surface whitespace-pre-wrap break-words">
+              {overview.rules.text}
+            </pre>
+          </details>
+        </section>
+      )}
 
       {context && (
         <section aria-labelledby="integration-context" className="flex flex-col gap-2">
