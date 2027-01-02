@@ -24,6 +24,11 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **A correction replaces the old note:** `remember(text=..., corrects=<record_id>)` takes the wrong note out of recall, session start and vault for every connected program, also for free sentences. Before, both versions came back.
 * **Nothing is deleted:** The old note stays in the history, and `undo_correction` brings it back. Programs cannot replace notes from a more trusted source, such as notes written by hand in Obsidian.
 
+## Memory rules (not released yet)
+
+* **When to save:** Every connected program receives the same short rules over MCP: save corrections at once, save the most important lesson at the end of a task, never save passwords.
+* **Instruction files:** With one click under *Integrationen*, SYNAPSE also writes them into the global instruction file of Claude Code, Gemini CLI and Antigravity (shared file), VS Code Copilot, Codex and Hermes. Only the marked section changes, and the file is backed up first. Claude Desktop, Cursor and LM Studio have no such file; copy the text there by hand.
+
 ## What's New in `v6.10.0`
 
 **Better order of search results, measured with public questions.** Rare words shared with the question now count more than many common ones, and a half match no longer hides other hits. Nothing has to be reinstalled or re-indexed.

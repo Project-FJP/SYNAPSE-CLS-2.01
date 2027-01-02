@@ -42,6 +42,19 @@ export interface ClaudeContext {
   switch: DatabaseSwitch | null;
 }
 
+export type RulesState = 'missing' | 'off' | 'on' | 'outdated' | 'unreadable';
+
+/** Anweisungsdatei eines Programms, in der die Speicherregeln stehen können. */
+export interface RulesFile {
+  id: string;
+  name: string;
+  state: RulesState;
+  detail: string | null;
+  path: string;
+}
+
+export type ChangedRules = RulesFile & { backup: string | null };
+
 export interface HermesMemoryStatus {
   folder: string;
   found: number;
@@ -55,6 +68,7 @@ export interface IntegrationOverview {
   database: DatabaseInfo;
   programs: IntegrationProgram[];
   claude_context: ClaudeContext;
+  rules: { text: string; files: RulesFile[] };
   templates: IntegrationTemplate[];
 }
 
@@ -125,6 +139,29 @@ export function describeContext(context: ClaudeContext): { text: string; action:
     case 'unreadable':
       return { text: context.detail ?? 'Einstellungen nicht lesbar.', action: null };
   }
+}
+
+type RulesActions = { label: string; enabled: boolean }[];
+
+export function describeRules(file: RulesFile): { text: string; actions: RulesActions } {
+  const remove = { label: 'Entfernen', enabled: false };
+  switch (file.state) {
+    case 'missing':
+      return { text: file.detail ?? 'Auf diesem Rechner nicht gefunden.', actions: [] };
+    case 'off':
+      return { text: 'Noch nicht eingetragen.', actions: [{ label: 'Eintragen', enabled: true }] };
+    case 'on':
+      return { text: 'Eingetragen.', actions: [remove] };
+    case 'outdated':
+      return { text: 'Eine andere Fassung ist eingetragen.', actions: [{ label: 'Aktualisieren', enabled: true }, remove] };
+    case 'unreadable':
+      return { text: file.detail ?? 'Anweisungsdatei nicht lesbar.', actions: [] };
+  }
+}
+
+export function describeRulesChange(changed: ChangedRules): string {
+  const done = changed.state === 'on' ? 'eingetragen, sie gelten ab der nächsten Sitzung.' : 'entfernt.';
+  return `${changed.name}: Speicherregeln ${done}${changed.backup ? ` Sicherung der alten Datei: ${changed.backup}` : ''}`;
 }
 
 const sections = (count: number) => (count === 1 ? '1 Erinnerung' : `${count} Erinnerungen`);

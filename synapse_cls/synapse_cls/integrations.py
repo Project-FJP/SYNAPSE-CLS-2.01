@@ -27,6 +27,14 @@ from ruamel.yaml.error import YAMLError
 from ruamel.yaml.util import load_yaml_guess_indent
 
 from synapse_cls.backups import count_notes
+from synapse_cls.memory_rules import (
+    BrokenRulesBlock,
+    find_rules,
+    has_current_rules,
+    rules_text,
+    with_rules,
+    without_rules,
+)
 from synapse_cls.models import AgentPolicy, TrustBucket
 from synapse_cls.ops import RuntimePaths, resolve_runtime_paths
 
@@ -115,9 +123,51 @@ def _gemini_cli(places: Places) -> tuple[Path, list[Path]]:
     return file, [file]
 
 
+def _own_folder(variable: str, default: Path) -> Path:
+    custom = os.environ.get(variable, "").strip()
+    return Path(custom).expanduser() if custom else default
+
+
 def _claude_code_settings(places: Places) -> Path:
-    custom = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
-    return (Path(custom).expanduser() if custom else places.home / ".claude") / "settings.json"
+    return _own_folder("CLAUDE_CONFIG_DIR", places.home / ".claude") / "settings.json"
+
+
+class RulesFile(NamedTuple):
+    """Anweisungsdatei, die ein Programm in jeder Sitzung liest, unabhängig vom Ordner."""
+
+    id: str
+    name: str
+    # Liefert die Datei und die Ordner, an denen eine Installation erkennbar ist.
+    locate: Callable[[Places], tuple[Path, list[Path]]]
+    # Hermes ersetzt mit SOUL.md seine eingebaute Rolle; eine Datei nur mit Regeln nähme sie ihm.
+    must_exist: bool = False
+
+
+def _in_claude_code(places: Places) -> tuple[Path, list[Path]]:
+    folder = _claude_code_settings(places).parent
+    return folder / "CLAUDE.md", [folder]
+
+
+def _in_codex(places: Places) -> tuple[Path, list[Path]]:
+    folder = _own_folder("CODEX_HOME", places.home / ".codex")
+    return folder / "AGENTS.md", [folder]
+
+
+def _in_gemini(places: Places) -> tuple[Path, list[Path]]:
+    return places.home / ".gemini" / "GEMINI.md", [_gemini_cli(places)[0], *_antigravity(places)[1]]
+
+
+# Claude Desktop, Cursor und LM Studio haben keine solche Datei; sie bekommen die Regeln nur über MCP.
+RULES_FILES: tuple[RulesFile, ...] = (
+    RulesFile("claude-code", "Claude Code", _in_claude_code),
+    RulesFile("gemini", "Gemini CLI und Antigravity", _in_gemini),
+    RulesFile(
+        "vscode", "VS Code (Copilot)",
+        lambda p: (p.home / ".copilot" / "copilot-instructions.md", [p.roaming / "Code" / "User"]),
+    ),
+    RulesFile("codex", "OpenAI Codex", _in_codex),
+    RulesFile("hermes", "Hermes Agent", lambda p: (_hermes(p)[0].parent / "SOUL.md", _hermes(p)[1]), must_exist=True),
+)
 
 
 PROGRAMS: tuple[Program, ...] = (
@@ -277,30 +327,35 @@ class _ConfigFile:
         content = self._with_line_ends(self._render())
         if self._parse(content) != self.data:
             raise IntegrationError(f"{self.path} ließe sich nicht verlustfrei schreiben und bleibt unverändert.")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        current = self.path.read_bytes() if self.path.is_file() else None
-        if current != self._raw:
-            raise IntegrationError(f"{self.path} wurde gerade von einem anderen Programm geändert. Bitte erneut versuchen.")
-        saved: Path | None = None
+        return _replace_file(self.path, self._raw, content)
+
+
+def _replace_file(path: Path, before: bytes | None, content: bytes) -> Path | None:
+    """Sichert die Datei und ersetzt sie in einem Schritt; ``before`` ist der Stand, auf dem ``content`` beruht."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = path.read_bytes() if path.is_file() else None
+    if current != before:
+        raise IntegrationError(f"{path} wurde gerade von einem anderen Programm geändert. Bitte erneut versuchen.")
+    saved: Path | None = None
+    if current is not None:
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        saved = path.with_name(f"{path.name}.vor-synapse-{stamp}")
+        shutil.copy2(path, saved)
+    # mkstemp legt die Datei nur für den Benutzer lesbar an; sie kann fremde Schlüssel enthalten.
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
         if current is not None:
-            stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            saved = self.path.with_name(f"{self.path.name}.vor-synapse-{stamp}")
-            shutil.copy2(self.path, saved)
-        # mkstemp legt die Datei nur für den Benutzer lesbar an; sie kann fremde Schlüssel enthalten.
-        fd, name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
-            if current is not None:
-                shutil.copymode(self.path, name)
-            os.replace(name, self.path)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(name)
-            raise
-        return saved
+            shutil.copymode(path, name)
+        os.replace(name, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+    return saved
 
 
 class Integrations:
@@ -315,6 +370,7 @@ class Integrations:
             "database": _database_info(self._paths.db_path),
             "programs": [self._describe(program) for program in PROGRAMS],
             "claude_context": self._describe_context(),
+            "rules": {"text": rules_text(), "files": [self._describe_rules(file) for file in RULES_FILES]},
             "templates": [{"id": t.id, "name": t.name, "hint": t.hint} for t in TEMPLATES],
         }
 
@@ -417,6 +473,42 @@ class Integrations:
                     del config.data["hooks"]
             backup = self._save(config)
             return {**self._describe_context(), "backup": str(backup) if backup else None}
+
+    def set_rules(self, file_id: str, enabled: bool) -> dict[str, Any]:
+        """Schreibt die Speicherregeln in die Anweisungsdatei eines Programms oder nimmt sie wieder heraus."""
+        with self._lock:
+            file = next((f for f in RULES_FILES if f.id == file_id), None)
+            if file is None:
+                raise KeyError(file_id)
+            state = self._describe_rules(file)
+            if state["state"] in {"missing", "unreadable"}:
+                raise IntegrationError(state["detail"] or f"{file.name} wurde auf diesem Rechner nicht gefunden.")
+            path = file.locate(self._places)[0].resolve()
+            raw = path.read_bytes() if path.is_file() else None
+            text = (raw or b"").decode()
+            changed = with_rules(text) if enabled else without_rules(text)
+            backup = None
+            if changed != text:
+                try:
+                    backup = _replace_file(path, raw, changed.encode())
+                except OSError as exc:
+                    raise IntegrationError(f"{path} konnte nicht geschrieben werden: {exc}") from exc
+            return {**self._describe_rules(file), "backup": str(backup) if backup else None}
+
+    def _describe_rules(self, file: RulesFile) -> dict[str, Any]:
+        path, marks = file.locate(self._places)
+        state, detail = "missing", None
+        if any(mark.exists() for mark in marks):
+            try:
+                text = path.read_bytes().decode() if path.is_file() else ""
+                if file.must_exist and not text.strip():
+                    detail = f"{path} fehlt noch. Bitte {file.name} einmal starten, dann legt es die Datei an."
+                else:
+                    state = "on" if has_current_rules(text) else "off" if find_rules(text) is None else "outdated"
+            except (BrokenRulesBlock, UnicodeDecodeError, OSError) as exc:
+                reason = "Die Datei ist kein UTF-8-Text." if isinstance(exc, UnicodeDecodeError) else str(exc)
+                state, detail = "unreadable", f"{path}: {reason}"
+        return {"id": file.id, "name": file.name, "state": state, "detail": detail, "path": str(path)}
 
     def _describe_context(self) -> dict[str, Any]:
         path = _claude_code_settings(self._places)

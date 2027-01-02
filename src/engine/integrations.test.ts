@@ -6,6 +6,8 @@ import {
   describeHermesMemory,
   describeChange,
   describeProgram,
+  describeRules,
+  describeRulesChange,
   describeSwitch,
   nextSwitchStep,
   switchConfirmation,
@@ -92,4 +94,17 @@ test('describeHermesMemory counts what is new and what was taken over', () => {
   assert.equal(describeHermesMemory({ ...status, new: 0 }), 'Alle 10 Erinnerungen sind schon in SYNAPSE.');
   assert.equal(describeHermesMemory({ ...status, new: 0, imported: 1 }), '1 Erinnerung übernommen.');
   assert.match(describeHermesMemory({ ...status, found: 0, new: 0 }), /Keine Erinnerungen in \/h/);
+});
+
+test('describeRules offers only the steps that make sense', () => {
+  const file = { id: 'hermes', name: 'Hermes Agent', detail: null, path: '/h/SOUL.md' };
+  const steps = (state: 'missing' | 'off' | 'on' | 'outdated' | 'unreadable') =>
+    describeRules({ ...file, state }).actions.map((a) => a.label);
+  assert.deepEqual(steps('missing'), []);
+  assert.deepEqual(steps('unreadable'), []);
+  assert.deepEqual(steps('off'), ['Eintragen']);
+  assert.deepEqual(steps('on'), ['Entfernen']);
+  assert.deepEqual(steps('outdated'), ['Aktualisieren', 'Entfernen']);
+  assert.match(describeRulesChange({ ...file, state: 'on', backup: '/h/alt' }), /nächsten Sitzung.*\/h\/alt/);
+  assert.equal(describeRulesChange({ ...file, state: 'off', backup: null }), 'Hermes Agent: Speicherregeln entfernt.');
 });

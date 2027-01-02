@@ -15,6 +15,7 @@ from synapse_cls.bridges.state import (
 from synapse_cls.core.errors import SecretDetectedError
 from synapse_cls.core.scope import ScopeACL, ScopeContext, resolve_scope
 from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT, current_triples, superseded_ids
+from synapse_cls.memory_rules import strip_rules
 from synapse_cls.ops import _atomic_write_text, validate_vault_path
 
 if TYPE_CHECKING:
@@ -98,7 +99,8 @@ def extract_markdown_facts(markdown_text: str) -> list[tuple[str, str, str]]:
     current_heading = ""
     in_fence = False
 
-    for raw_line in markdown_text.splitlines():
+    # Die Speicherregeln sind eine Anweisung von SYNAPSE selbst, kein Fakt des Menschen.
+    for raw_line in strip_rules(markdown_text).splitlines():
         if _FENCE_RE.match(raw_line):
             in_fence = not in_fence
             continue

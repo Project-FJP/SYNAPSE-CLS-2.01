@@ -383,6 +383,13 @@ class IntegrationRequest(SwitchConfirmation):
     action: Literal["connect", "disconnect", "template"]
 
 
+class MemoryRulesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    enabled: bool
+
+
 class ClaudeContextRequest(SwitchConfirmation):
     enabled: bool
 
@@ -665,6 +672,16 @@ def create_app(
         _require_loopback_client(request, "Integrationen sind")
         try:
             return integrations.set_claude_context(req.enabled, replace=req.replace, accept_empty=req.accept_empty)
+        except (IntegrationError, OSError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/memory-rules")
+    def api_memory_rules(req: MemoryRulesRequest, request: Request) -> dict[str, Any]:
+        _require_loopback_client(request, "Integrationen sind")
+        try:
+            return integrations.set_rules(req.id, req.enabled)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Unbekannte Anweisungsdatei.") from exc
         except (IntegrationError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
