@@ -30,4 +30,13 @@ Call `remember(...)` with:
 - Exact `symbols` and classification `tags` (for targeted GDPR unlearning)
 - `location` (e.g. `repo/backend`) and `session_id` when applicable
 
+## Correcting a Note
+
+When the user corrects something, do not just store the new version next to the old one:
+
+1. `recall` the wrong note and take its `provenance[].record_id`.
+2. Call `remember(text=<right version>, corrects=<record_id>)`.
+
+The old note then no longer appears in `recall`, at session start or in the vault, for any program. It stays in the history (`recall(include_history=True)`, field `corrected_by`). `undo_correction(episode_id=<id of the correcting note>)` brings it back. Notes the user entered by hand can only be changed in SYNAPSE or Obsidian.
+
 See `references/predicates-and-trust.md` for canonical predicates, trust buckets, and role presets.

@@ -14,6 +14,7 @@ from synapse_cls.bridges.state import (
 )
 from synapse_cls.core.errors import SecretDetectedError
 from synapse_cls.core.scope import ScopeACL, ScopeContext, resolve_scope
+from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT, current_triples, superseded_ids
 from synapse_cls.ops import _atomic_write_text, validate_vault_path
 
 if TYPE_CHECKING:
@@ -209,17 +210,18 @@ def render_managed_memory_block(
             fact_lines.append(f"- `{subj}` {pred} `{obj}` (trust={float(row['trust_tier']):.2f})")
 
         conflict_row = rconn.execute(
-            """
+            f"""
             SELECT COUNT(*)
             FROM conflict_links c
             JOIN episodic_traces e ON e.episode_id = c.new_episode_id
-            WHERE c.resolution_state = 'OPEN'
+            WHERE c.resolution_state = 'OPEN' AND {CONFLICT_IS_CURRENT}
               AND e.tenant_id = ?
               AND e.project_id = ?
             """,
             (scope.tenant_id, scope.project_id),
         ).fetchone()
         open_conflicts = int(conflict_row[0]) if conflict_row else 0
+        outdated = superseded_ids(rconn, scope)
 
     nodes = sorted(
         partition.semantic_memory.list_nodes(),
@@ -237,7 +239,7 @@ def render_managed_memory_block(
             and not any(ep in allowed_eps for ep in node.support_episode_ids)
         ):
             continue
-        for tr in node.canonical_triples:
+        for tr in current_triples(node, outdated):
             subj = _WHITESPACE_RE.sub(" ", tr.subject).strip()
             pred = _WHITESPACE_RE.sub(" ", tr.predicate).strip()
             obj = _WHITESPACE_RE.sub(" ", tr.object).strip()

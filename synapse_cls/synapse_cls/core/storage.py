@@ -104,7 +104,8 @@ DDL_STATEMENTS: tuple[str, ...] = (
         soft_deleted_at_iso  TEXT,
         role_preset          TEXT DEFAULT 'worker',
         phasor_angles_blob   BLOB,
-        event_ts             INTEGER
+        event_ts             INTEGER,
+        superseded_by_id     TEXT
     );
     """,
     "CREATE INDEX IF NOT EXISTS idx_ep_status ON episodic_traces(status, consolidation_stage);",
@@ -353,6 +354,7 @@ _EPISODIC_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("role_preset", "TEXT DEFAULT 'worker'"),
     ("phasor_angles_blob", "BLOB"),
     ("event_ts", "INTEGER"),
+    ("superseded_by_id", "TEXT"),
 )
 
 _TEMPORAL_TRIPLE_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -659,6 +661,9 @@ class SQLiteWALManager:
         SQLiteWALManager._rebuild_ca3_weights_for_scope(conn)
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_ep_event_ts ON episodic_traces(event_ts);")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ep_superseded ON episodic_traces(tenant_id, project_id, superseded_by_id) WHERE superseded_at_iso IS NOT NULL;"
+        )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_ep_scope_status ON episodic_traces(tenant_id, project_id, status, created_at DESC);"
         )

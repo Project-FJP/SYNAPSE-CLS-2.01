@@ -16,6 +16,7 @@ from synapse_cls.core.relevance import Relevance, assess_relevance, fulltext_que
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.sdr import unpack_bits
 from synapse_cls.core.semantic import SemanticNodeRecord
+from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT, current_triples, superseded_ids
 from synapse_cls.core.temporal_models import (
     TemporalSemanticTriple,
     matches_bitemporal_window,
@@ -137,7 +138,7 @@ class RetrievalService:
                 tx.after_commit(lambda eid=ep_id, wm=working_memory: wm.evict(eid))
 
     def _fulltext_candidates(
-        self, query_text: str | None, scope: ScopeContext, *, limit: int
+        self, query_text: str | None, scope: ScopeContext, *, limit: int, hidden: set[str]
     ) -> list[tuple[str, float]]:
         """Liefert (episode_id, Stärke 0..1) der besten BM25-Treffer im Mandanten."""
         match = fulltext_query(query_text or "")
@@ -155,8 +156,9 @@ class RetrievalService:
                 ORDER BY cost, e.episode_id
                 LIMIT ?
                 """,
-                (match, scope.tenant_id, scope.project_id, limit),
+                (match, scope.tenant_id, scope.project_id, limit + len(hidden)),
             ).fetchall()
+        rows = [r for r in rows if str(r["episode_id"]) not in hidden][:limit]
         # bm25() ist negativ; je kleiner, desto besser.
         best = min((float(r["cost"]) for r in rows), default=0.0) or -1.0
         return [(str(r["episode_id"]), float(r["cost"]) / best) for r in rows]
@@ -268,6 +270,12 @@ class RetrievalService:
         t_write_ms = parse_iso_ms(norm_as_of_write)
         ref_now_ms = parse_iso_ms(norm_as_of_write or norm_as_of_event) or now_ms
 
+        # Korrigierte Notizen zeigt nur der Verlauf. Sie fallen vor der Auswahl weg, damit sie keinen Platz belegen.
+        hidden: set[str] = set()
+        if not include_history and not is_point_in_time:
+            with eng.storage.read_connection() as rconn:
+                hidden = superseded_ids(rconn, eff_scope)
+
         query_aliases: Sequence[str] | None = None
         if symbols is None and query_text:
             q_tokens = re.findall(r"[\w\-]+", query_text)
@@ -307,7 +315,7 @@ class RetrievalService:
             else min(eng.config.min_candidate_overlap, max(1, len(query_bits) // 2))
         )
         direct_candidates = partition.index.query(
-            query_bits, top_k=max(top_k, 10), min_overlap=initial_min_ov
+            query_bits, top_k=max(top_k, 10) + len(hidden), min_overlap=initial_min_ov
         )
 
         completed_bits = partition.hippocampus.complete_pattern(query_bits)
@@ -317,7 +325,7 @@ class RetrievalService:
             else min(eng.config.min_candidate_overlap, max(1, len(completed_bits) // 2))
         )
         completed_candidates = partition.index.query(
-            completed_bits, top_k=max(top_k, 10), min_overlap=completed_min_ov
+            completed_bits, top_k=max(top_k, 10) + len(hidden), min_overlap=completed_min_ov
         )
 
         query_set = set(query_bits)
@@ -327,10 +335,14 @@ class RetrievalService:
         direct_keys: set[tuple[RecordType, str]] = set()
         merged_scores: dict[tuple[RecordType, str], float] = {}
         for c in direct_candidates:
+            if c.record_id in hidden:
+                continue
             key = (c.record_type, c.record_id)
             direct_keys.add(key)
             merged_scores[key] = max(merged_scores.get(key, 0.0), c.score * 2.0)
         for c in completed_candidates:
+            if c.record_id in hidden:
+                continue
             key = (c.record_type, c.record_id)
             cand_bits = partition.index.get_active_bits(c.record_type, c.record_id)
             q_ov = len(query_set.intersection(cand_bits)) if cand_bits else 0
@@ -350,7 +362,7 @@ class RetrievalService:
         # Volltext-Treffer (BM25) führen, der SDR-Abgleich ergänzt und entscheidet bei ähnlicher Stärke.
         fulltext_keys: set[tuple[RecordType, str]] = set()
         top_sdr_score = max(merged_scores.values(), default=1.0) or 1.0
-        fulltext_hits = self._fulltext_candidates(query_text, eff_scope, limit=max(top_k, 10))
+        fulltext_hits = self._fulltext_candidates(query_text, eff_scope, limit=max(top_k, 10), hidden=hidden)
         if fulltext_hits:
             merged_scores = {key: score * _SDR_SHARE for key, score in merged_scores.items()}
         for ep_id, strength in fulltext_hits:
@@ -363,7 +375,11 @@ class RetrievalService:
         )[: max(top_k * 3, 15)]
 
         # Bedeutungstreffer kommen immer in die engere Wahl, auch ohne gemeinsames Wort.
-        similarity = eng.meaning.similarities(query_text, eff_scope)
+        similarity = {
+            ep_id: sim
+            for ep_id, sim in eng.meaning.similarities(query_text, eff_scope).items()
+            if ep_id not in hidden
+        }
         chosen = {key for key, _ in ranked_keys}
         closest = sorted(similarity.items(), key=lambda kv: (-kv[1], kv[0]))[: max(top_k, 10)]
         for ep_id, sim in closest:
@@ -393,7 +409,7 @@ class RetrievalService:
                         SELECT e.episode_id, e.agent_id, e.user_id, e.sdr_blob, e.context_meta_json,
                                e.canonical_triples, e.raw_summary_ref, e.trust_bucket, e.status,
                                e.content_hash, e.created_at,
-                               e.valid_from_iso, e.valid_until_iso, e.superseded_at_iso,
+                               e.valid_from_iso, e.valid_until_iso, e.superseded_at_iso, e.superseded_by_id,
                                e.expires_at_iso, e.soft_deleted_at_iso,
                                COALESCE(h.ca3_attractor_seed, '[]') AS ca3_seed
                         FROM episodic_traces e
@@ -532,6 +548,7 @@ class RetrievalService:
                             "bits": {int(b) for b in unpack_bits(sdr_bytes, eng.config.total_bits)},
                             "session_id": ctx_raw.get("session_id"),
                             "text": str(row["raw_summary_ref"] or ""),
+                            "corrected_by": row["superseded_by_id"],
                             # Alle Fakten des Eintrags sind ersetzt oder abgelaufen
                             "is_stale": bool(ep_tt_rows) and not ep_triples_tuple,
                         }
@@ -593,7 +610,7 @@ class RetrievalService:
                         auth_eps: set[str] = set()
                         for eid in cand_eps:
                             erow = ep_meta.get(eid)
-                            if erow is None:
+                            if erow is None or eid in hidden:
                                 continue
                             if EpisodeStatus(str(erow["status"])) in (
                                 EpisodeStatus.QUARANTINED,
@@ -699,13 +716,26 @@ class RetrievalService:
                                 allowed_sem_nodes.add(rid)
                                 allowed_sem_triples[rid] = tuple(kept_triples)
 
+                if hidden and not filter_sem:
+                    # Im Schlaf gebildete Konzepte tragen die Fakten korrigierter Notizen weiter.
+                    filter_sem = True
+                    for rid in sem_ids:
+                        node = partition.semantic_memory.get_node(rid)
+                        if node is None:
+                            continue
+                        current = current_triples(node, hidden)
+                        if current or not node.canonical_triples:
+                            allowed_sem_nodes.add(rid)
+                            allowed_sem_triples[rid] = current
+
                 all_target_ids = list(verified_episodes.keys()) + sem_ids
                 if all_target_ids:
                     t_placeholders = ",".join("?" for _ in all_target_ids)
                     conflict_sql = f"""
                         SELECT conflict_id, new_episode_id, existing_target_id
-                        FROM conflict_links
+                        FROM conflict_links c
                         WHERE resolution_state = 'OPEN'
+                          AND {CONFLICT_IS_CURRENT}
                           AND (existing_target_id IN ({t_placeholders})
                                OR new_episode_id IN ({t_placeholders}))
                     """
@@ -814,6 +844,7 @@ class RetrievalService:
                         conflict_ids=cids,
                         text=None if ep["is_stale"] else (ep["text"] or None),
                         similarity=round(similarity[rid], 4) if rid in similarity else None,
+                        corrected_by=ep["corrected_by"],
                     )
                 )
                 for tr in ep["triples"]:
@@ -970,7 +1001,8 @@ class RetrievalService:
                 """
                 SELECT e.episode_id, e.agent_id, e.created_at, e.trust_bucket, e.status,
                        e.raw_summary_ref, e.canonical_triples, e.tags_json,
-                       COALESCE(h.replay_priority, 0.5) AS replay_priority, e.consolidation_stage
+                       COALESCE(h.replay_priority, 0.5) AS replay_priority, e.consolidation_stage,
+                       e.superseded_at_iso, e.superseded_by_id
                 FROM episodic_traces e
                 LEFT JOIN hippocampal_indices h ON h.episode_id = e.episode_id
                 WHERE e.soft_deleted_at_iso IS NULL
@@ -1019,6 +1051,8 @@ class RetrievalService:
                         "conflict_links": open_conflict_map.get(ep_id, []),
                         "salience": float(r["replay_priority"]),
                         "consolidated": float(r["consolidation_stage"]) > 0.0,
+                        "superseded": r["superseded_at_iso"] is not None,
+                        "corrected_by": r["superseded_by_id"],
                     }
                 )
         return episodes

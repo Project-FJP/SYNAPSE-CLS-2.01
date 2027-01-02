@@ -19,6 +19,11 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **Program folder instead of a single file:** The Windows release now comes as `synapse-cls-windows-x64.zip`: `synapse-cls.exe` plus the folder `_internal-<version>` next to it. SYNAPSE no longer unpacks about 136 MB to `%TEMP%` at every start, so the window and every MCP start of Claude and Hermes come much sooner. Keep both in the same folder; Claude and Hermes keep using the path of `synapse-cls.exe`.
 * **Updates of the program folder:** *Einstellungen → Programm-Update* unpacks the folder of the new version next to the old one, starts it once as a test and then replaces only `synapse-cls.exe`. Running MCP processes of Claude and Hermes keep their folder until their next start; SYNAPSE deletes folders nobody uses at its next start. An installation that is still a single `synapse-cls.exe` updates as before (the release keeps a single-file `synapse-cls.exe` for the transition) and then offers *Auf schnellen Start umstellen*.
 
+## Corrections (not released yet)
+
+* **A correction replaces the old note:** `remember(text=..., corrects=<record_id>)` takes the wrong note out of recall, session start and vault for every connected program, also for free sentences. Before, both versions came back.
+* **Nothing is deleted:** The old note stays in the history, and `undo_correction` brings it back. Programs cannot replace notes from a more trusted source, such as notes written by hand in Obsidian.
+
 ## What's New in `v6.10.0`
 
 **Better order of search results, measured with public questions.** Rare words shared with the question now count more than many common ones, and a half match no longer hides other hits. Nothing has to be reinstalled or re-indexed.

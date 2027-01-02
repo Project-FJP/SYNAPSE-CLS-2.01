@@ -488,6 +488,7 @@ class ConsolidationService:
                       AND e.project_id = ?
                       AND e.status = 'ACTIVE'
                       AND e.soft_deleted_at_iso IS NULL
+                      AND e.superseded_at_iso IS NULL
                       AND (e.expires_at_iso IS NULL OR e.expires_at_iso > ?)
                       AND e.consolidation_stage < 1.0
                     ORDER BY h.replay_priority DESC, e.created_at ASC
