@@ -7,6 +7,7 @@ import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -357,12 +358,21 @@ class MeaningRequest(BaseModel):
     enabled: bool
 
 
-class IntegrationRequest(BaseModel):
+class SwitchConfirmation(BaseModel):
+    """Bestätigt das Umstellen eines Eintrags, der bisher auf eine andere Datenbank zeigt."""
+
+    # Die Datenbank, die der Mensch als bisherige gesehen hat; gilt nur, solange sie noch eingetragen ist.
+    replace: str | None = Field(default=None, max_length=4096)
+    # Zweite Bestätigung: von einer Datenbank mit Notizen auf eine leere.
+    accept_empty: bool = False
+
+
+class IntegrationRequest(SwitchConfirmation):
     id: str = Field(max_length=40)
     action: Literal["connect", "disconnect", "template"]
 
 
-class ClaudeContextRequest(BaseModel):
+class ClaudeContextRequest(SwitchConfirmation):
     enabled: bool
 
 
@@ -628,7 +638,7 @@ def create_app(
     ) -> dict[str, Any]:
         _require_loopback_client(request, "Integrationen sind")
         step = {
-            "connect": integrations.connect,
+            "connect": partial(integrations.connect, replace=req.replace, accept_empty=req.accept_empty),
             "disconnect": integrations.disconnect,
             "template": integrations.template,
         }[req.action]
@@ -643,7 +653,7 @@ def create_app(
     def api_claude_context(req: ClaudeContextRequest, request: Request) -> dict[str, Any]:
         _require_loopback_client(request, "Integrationen sind")
         try:
-            return integrations.set_claude_context(req.enabled)
+            return integrations.set_claude_context(req.enabled, replace=req.replace, accept_empty=req.accept_empty)
         except (IntegrationError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

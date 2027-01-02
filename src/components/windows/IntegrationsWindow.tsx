@@ -3,15 +3,21 @@ import { getBackendJson, postBackendJson } from '../../engine/apiClient';
 import {
   describeChange,
   describeContext,
+  describeDatabase,
   describeHermesMemory,
   describeProgram,
+  describeSwitch,
+  nextSwitchStep,
+  switchConfirmation,
   type ChangedProgram,
   type ClaudeContext,
+  type DatabaseSwitch,
   type FilledTemplate,
   type HermesMemoryStatus,
   type IntegrationAction,
   type IntegrationOverview,
   type IntegrationProgram,
+  type SwitchStep,
 } from '../../engine/integrations';
 import { BusyText } from '../Busy';
 
@@ -27,12 +33,47 @@ interface IntegrationsWindowProps {
   apiBase: string | null;
 }
 
+/** Offene Rückfrage vor dem Umstellen eines Eintrags auf eine andere Datenbank. */
+interface PendingSwitch {
+  /** Programm-ID oder CONTEXT für das Wissen am Sitzungsbeginn. */
+  key: string;
+  step: SwitchStep;
+}
+
+const CONTEXT = 'claude-context';
+
+interface SwitchQuestionProps {
+  name: string;
+  change: DatabaseSwitch;
+  step: SwitchStep;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+function SwitchQuestion({ name, change, step, onConfirm, onCancel }: SwitchQuestionProps) {
+  const question = describeSwitch(name, change, step);
+  return (
+    <div role="alertdialog" aria-label={`${name}: Datenbank umstellen`} className="basis-full flex flex-col gap-2 border-t border-outline-variant pt-2">
+      <p className={`text-label break-words ${step === 2 ? 'text-quarantined' : 'text-on-surface'}`}>{question.text}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onConfirm} className={BUTTON}>
+          {question.confirm}
+        </button>
+        <button type="button" onClick={onCancel} className={BUTTON}>
+          Abbrechen
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   const [overview, setOverview] = useState<IntegrationOverview | null>(null);
   const [hermes, setHermes] = useState<HermesMemoryStatus | null>(null);
   const [template, setTemplate] = useState<FilledTemplate | null>(null);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingSwitch | null>(null);
 
   const run = useCallback(async (work: () => Promise<string | null>) => {
     setBusy(true);
@@ -47,6 +88,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
   }, []);
 
   const load = useCallback(async () => {
+    setPending(null);
     if (apiBase) {
       setOverview(await getBackendJson<IntegrationOverview>(apiBase, PATH));
       setHermes(await getBackendJson<HermesMemoryStatus>(apiBase, HERMES_PATH));
@@ -65,18 +107,30 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
     return <p className="p-4 text-label text-on-surface">Nur mit verbundenem Backend verfügbar.</p>;
   }
 
-  const change = (program: IntegrationProgram, action: IntegrationAction) =>
+  /** Stellt um, wenn nichts zu bestätigen ist oder der letzte Schritt bestätigt wurde; sonst fragt es nach. */
+  const confirmSwitch = (key: string, change: DatabaseSwitch | null, proceed: (confirmed: object) => void) => {
+    if (!change) return proceed({});
+    const next = nextSwitchStep(change, pending?.key === key ? pending.step : null);
+    if (next !== 'switch') return setPending({ key, step: next });
+    setPending(null);
+    proceed(switchConfirmation(change));
+  };
+
+  const change = (program: IntegrationProgram, action: IntegrationAction, confirmed: object = {}) =>
     run(async () => {
-      const changed = await postBackendJson<ChangedProgram>(apiBase, PATH, { id: program.id, action });
+      const changed = await postBackendJson<ChangedProgram>(apiBase, PATH, { id: program.id, action, ...confirmed });
       setOverview((prev) =>
         prev && { ...prev, programs: prev.programs.map((p) => (p.id === changed.id ? changed : p)) }
       );
       return describeChange(changed, action);
     });
 
-  const switchContext = (enabled: boolean) =>
+  const switchContext = (enabled: boolean, confirmed: object = {}) =>
     run(async () => {
-      const claude_context = await postBackendJson<ClaudeContext>(apiBase, '/api/claude-context', { enabled });
+      const claude_context = await postBackendJson<ClaudeContext>(apiBase, '/api/claude-context', {
+        enabled,
+        ...confirmed,
+      });
       setOverview((prev) => prev && { ...prev, claude_context });
       return null;
     });
@@ -89,6 +143,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
 
   const context = overview && describeContext(overview.claude_context);
   const contextAction = context?.action;
+  const contextSwitch = contextAction?.enabled ? (overview?.claude_context.switch ?? null) : null;
 
   const showTemplate = (id: string) =>
     run(async () => {
@@ -119,6 +174,13 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
         </button>
       </div>
 
+      {overview && (
+        <p className="text-label text-on-surface-variant break-words">
+          Datenbank dieses SYNAPSE:{' '}
+          <span className="font-mono text-on-surface break-all">{describeDatabase(overview.database)}</span>
+        </p>
+      )}
+
       <p
         role="status"
         className={`text-label break-words ${message?.isError ? 'text-quarantined' : 'text-on-surface'}`}
@@ -145,20 +207,37 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
                     <span className="text-caption font-mono text-on-surface-variant break-all">{program.config_path}</span>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {view.actions.map((action) => (
-                    <button
-                      key={action.name}
-                      type="button"
-                      disabled={busy}
-                      aria-label={`${program.name}: ${action.label}`}
-                      onClick={() => void change(program, action.name)}
-                      className={BUTTON}
-                    >
-                      {action.label}
-                    </button>
-                  ))}
-                </div>
+                {pending?.key !== program.id && (
+                  <div className="flex flex-wrap gap-2">
+                    {view.actions.map((action) => (
+                      <button
+                        key={action.name}
+                        type="button"
+                        disabled={busy}
+                        aria-label={`${program.name}: ${action.label}`}
+                        onClick={() =>
+                          action.name === 'connect'
+                            ? confirmSwitch(program.id, program.switch, (c) => void change(program, 'connect', c))
+                            : void change(program, action.name)
+                        }
+                        className={BUTTON}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {pending?.key === program.id && program.switch && (
+                  <SwitchQuestion
+                    name={program.name}
+                    change={program.switch}
+                    step={pending.step}
+                    onConfirm={() =>
+                      confirmSwitch(program.id, program.switch, (c) => void change(program, 'connect', c))
+                    }
+                    onCancel={() => setPending(null)}
+                  />
+                )}
               </li>
             );
           })}
@@ -178,15 +257,28 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
                 Dieser Auszug geht dabei an Anthropic.
               </p>
             </div>
-            {contextAction && (
+            {contextAction && pending?.key !== CONTEXT && (
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void switchContext(contextAction.enabled)}
+                onClick={() =>
+                  confirmSwitch(CONTEXT, contextSwitch, (c) => void switchContext(contextAction.enabled, c))
+                }
                 className={BUTTON}
               >
                 {contextAction.label}
               </button>
+            )}
+            {pending?.key === CONTEXT && contextAction && contextSwitch && (
+              <SwitchQuestion
+                name="Claude Code"
+                change={contextSwitch}
+                step={pending.step}
+                onConfirm={() =>
+                  confirmSwitch(CONTEXT, contextSwitch, (c) => void switchContext(contextAction.enabled, c))
+                }
+                onCancel={() => setPending(null)}
+              />
             )}
           </div>
         </section>
