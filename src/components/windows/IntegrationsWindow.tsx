@@ -325,8 +325,8 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
             <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
               <p className="text-label text-on-surface break-words">{context.text}</p>
               <p className="text-label text-on-surface-variant">
-                Claude Code bekommt dann in jeder neuen Sitzung einen Auszug mit Angaben zu dir und den neuesten Notizen.
-                Dieser Auszug geht dabei an Anthropic.
+                Claude Code bekommt dann in jeder neuen Sitzung einen Auszug: Angaben zu dir, Korrekturen und
+                Erfahrungen, dann die neuesten Notizen. Dieser Auszug geht dabei an Anthropic.
               </p>
             </div>
             {contextAction && pending?.key !== CONTEXT && (
