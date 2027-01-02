@@ -91,6 +91,7 @@ import { rememberToken, takeLaunchToken } from './engine/launchToken';
 import { createObservatoryDataSource } from './engine/observatoryDataSource';
 import type { AgentPolicyRecord, ProceduralPolicySummaryRecord } from './types/synapse';
 import { hasOsBridge, osClient } from './engine/osClient';
+import { startUiStateSync, uiStateServer } from './engine/uiState';
 import {
   cascadeUnlearnTag,
   createInitialObservatoryState,
@@ -173,6 +174,15 @@ const launchCode = takeLaunchCode(window.location, window.history);
 /** Ohne OS-Bridge (Seite vom Python-Server) gibt es den Bereich „Log & Terminal“ nicht. */
 function availableWindows(list: DesktopWindowState[]): DesktopWindowState[] {
   return hasOsBridge ? list : list.filter((w) => w.kind !== 'logs');
+}
+
+/**
+ * Einstellungen und Layout auch beim Python-Server ablegen, damit sie einen Portwechsel überstehen. Nicht mit der
+ * Node-Bridge (die hat ihre eigene Ablage) und nicht in gelösten Fenstern (sie teilen den Speicher des Hauptfensters).
+ */
+function keepUiStateOnServer(apiBase: string): void {
+  if (hasOsBridge || isSecondaryShellWindow) return;
+  void startUiStateSync(uiStateServer(apiBase), window.localStorage, { reload: () => window.location.reload() });
 }
 
 export default function App() {
@@ -671,12 +681,14 @@ export default function App() {
         .then((token) => {
           rememberToken(window.sessionStorage, token);
           setBackendApiToken(token);
+          keepUiStateOnServer(origin);
         })
         // Verbrauchter Link: Die Verbindung meldet unten selbst, dass die Anmeldung fehlt.
         .catch(() => undefined)
         .then(() => syncFromBackend(origin));
       return;
     }
+    if (launchToken) keepUiStateOnServer(launchToken.apiBase);
     void syncFromBackend(launchToken?.apiBase ?? settings.backendUrl);
   }, [settings.autoConnectBackend, settings.backendUrl, syncFromBackend]);
 
