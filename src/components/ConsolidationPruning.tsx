@@ -24,15 +24,16 @@ export function ConsolidationPruning({
 }: ConsolidationPruningProps) {
   const { reduced } = useMotionPrefs();
   const revealId = `chart-reveal-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const [tagInput, setTagInput] = useState('retention_tag: pii_user42');
+  const [tagInput, setTagInput] = useState(isLive ? '' : 'retention_tag: pii_user42');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
   const confirmInputRef = useRef<HTMLInputElement | null>(null);
 
-  const cleanTag = tagInput.replace(/^retention_tag:\s*/i, '').trim() || 'pii_user42';
-  const affectedEpisodes = state.episodes.filter(
-    (ep) =>
+  const cleanTag = tagInput.replace(/^retention_tag:\s*/i, '').trim();
+  // Verbunden löscht der Server nur nach Tag, deshalb zählt hier auch nur der Tag.
+  const affectedEpisodes = state.episodes.filter((ep) =>
+    isLive ? ep.tags.includes(cleanTag) :
       ep.tags.includes(cleanTag) ||
       ep.summary.toLowerCase().includes(cleanTag.toLowerCase()) ||
       ep.triples.some((t) => t.subject.includes(cleanTag) || t.object.includes(cleanTag))
@@ -69,6 +70,8 @@ export function ConsolidationPruning({
     triggerBtnRef.current?.focus();
   }
 
+  // Verbunden zählen nur echte Löschungen, nicht die Beispiele der Demo.
+  const certificates = isLive ? state.unlearnCertificates.filter((c) => c.live) : state.unlearnCertificates;
   const canConfirm = confirmText.trim() === cleanTag;
 
   return (
@@ -88,8 +91,9 @@ export function ConsolidationPruning({
               <TermHint term="QUBO" />
             </span>
             <p className="font-mono text-label text-on-surface tabular-nums">
-              Letzte Fehleränderung (Validation Delta): +{state.lastValidationErrorDelta.toFixed(3)} ·{' '}
-              {isLive ? 'Live-Planer verbunden' : 'Demo-Vorschau'}
+              {isLive
+                ? 'Läuft von selbst, wenn SYNAPSE gerade nichts zu tun hat.'
+                : `Letzte Fehleränderung (Validation Delta): +${state.lastValidationErrorDelta.toFixed(3)} · Demo-Vorschau`}
             </p>
           </div>
         </div>
@@ -115,7 +119,9 @@ export function ConsolidationPruning({
                   <TermHint term="4-%-Circuit-Breaker" />
                 </h2>
                 <p className="text-label text-on-surface-variant">
-                  Speichereinträge sortiert nach Relevanz relativ zum Schwellenwert ({pruneRetentionThreshold.toFixed(2)}).
+                  {isLive
+                    ? `„Sicher bereinigen“ entfernt Suchspuren und Verknüpfungen unter dem Schwellenwert ${pruneRetentionThreshold.toFixed(2)}. Die Texte deiner Notizen bleiben erhalten.`
+                    : `Speichereinträge sortiert nach Relevanz relativ zum Schwellenwert (${pruneRetentionThreshold.toFixed(2)}).`}
                 </p>
               </div>
               <span className="font-mono text-caption text-probable tabular-nums shrink-0">
@@ -123,9 +129,11 @@ export function ConsolidationPruning({
               </span>
             </header>
 
+            {/* Gezeichnete Beispielverteilung, keine Messung. */}
+            {!isLive && (
             <div className="bg-surface border border-outline-variant rounded-lg p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-caption text-on-surface-variant">Einträge / Score-Bereich</span>
+                <span className="font-mono text-caption text-on-surface-variant">Einträge / Score-Bereich (Beispiel)</span>
                 <div className="flex items-center gap-4">
                   <span className="inline-flex items-center gap-2 font-mono text-caption text-probable">
                     <span className="w-2 h-2 rounded-sm bg-probable" aria-hidden="true" /> Bereinigen (&lt;{pruneRetentionThreshold.toFixed(2)})
@@ -183,9 +191,11 @@ export function ConsolidationPruning({
                 <span className="font-mono text-caption text-on-surface-variant tabular-nums">1.00</span>
               </div>
             </div>
+            )}
           </div>
 
-          {/* Hard Guards Toggle List */}
+          {/* Hard Guards Toggle List: Die Schalter ändern nur die Demo, der Server kennt sie nicht. */}
+          {!isLive && (
           <section aria-label="Sicherheits-Sperren (Hard Guards)" className="flex flex-col gap-2">
             <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
               Sicherheits-Sperren (Hard Guards)
@@ -237,6 +247,7 @@ export function ConsolidationPruning({
               })}
             </div>
           </section>
+          )}
         </article>
 
         {/* Right Card: GDPR / Machine Unlearning Console */}
@@ -272,15 +283,16 @@ export function ConsolidationPruning({
 
             <div className="flex flex-col gap-2">
               <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
-                Geschätzter Löschumfang ({isLive ? 'lokale Vorschau der geladenen Episoden' : 'Demo-Schätzung'})
+                Geschätzter Löschumfang ({isLive ? 'unter den zuletzt geladenen Notizen' : 'Demo-Schätzung'})
               </span>
-              <div className="grid grid-cols-3 gap-3">
+              <div className={`grid gap-3 ${isLive ? 'grid-cols-1' : 'grid-cols-3'}`}>
                 <div className="bg-surface border border-outline-variant rounded-lg p-3 flex flex-col gap-1">
                   <span className="font-mono text-metric text-on-surface tabular-nums">
                     {blastEpisodes}
                   </span>
                   <span className="text-label text-on-surface-variant">Episoden</span>
                 </div>
+                {!isLive && (<>
                 <div className="bg-surface border border-outline-variant rounded-lg p-3 flex flex-col gap-1">
                   <span className="font-mono text-metric text-on-surface tabular-nums">
                     {blastNodes}
@@ -293,17 +305,19 @@ export function ConsolidationPruning({
                   </span>
                   <span className="text-label text-on-surface-variant">Kanten (ca.)</span>
                 </div>
+                </>)}
               </div>
             </div>
 
             <button
               ref={triggerBtnRef}
               type="button"
+              disabled={!cleanTag}
               onClick={() => {
                 setConfirmText('');
                 setConfirmOpen(true);
               }}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-quarantined text-on-quarantined text-label font-medium transition-colors hover:bg-on-quarantined-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-quarantined"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-quarantined text-on-quarantined text-label font-medium disabled:opacity-40 transition-colors hover:bg-on-quarantined-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-quarantined"
             >
               <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Kaskadierend löschen &amp; prüfen</span>
@@ -318,21 +332,25 @@ export function ConsolidationPruning({
               <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
                 Audit-Zertifikate
               </span>
+              {!isLive && (
               <span className="font-mono text-caption text-verified tabular-nums">
                 Rest-Rekonstruierbarkeit = 0.00
               </span>
+              )}
             </header>
-            {state.unlearnCertificates.length === 0 ? (
-              <p className="text-label text-on-surface-variant">Noch keine Lösch-Zertifikate protokolliert.</p>
+            {certificates.length === 0 ? (
+              <p className="text-label text-on-surface-variant">{isLive ? 'In dieser Sitzung wurde nichts gelöscht.' : 'Noch keine Lösch-Zertifikate protokolliert.'}</p>
             ) : (
               <ul className="flex flex-col gap-2">
-                {state.unlearnCertificates.slice(0, 5).map((cert) => (
+                {certificates.slice(0, 5).map((cert) => (
                   <li key={cert.id} className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-caption text-on-surface-variant tabular-nums">
                       {cert.timestampUtc} UTC · {cert.tag}
                     </span>
                     <span className="font-mono text-caption text-verified tabular-nums">
-                      VERIFIZIERT · {cert.purgedCount} entfernt · {cert.residualReconstructability}
+                      {isLive
+                        ? `${cert.purgedCount} Notizen gelöscht`
+                        : `VERIFIZIERT · ${cert.purgedCount} entfernt · ${cert.residualReconstructability}`}
                     </span>
                   </li>
                 ))}

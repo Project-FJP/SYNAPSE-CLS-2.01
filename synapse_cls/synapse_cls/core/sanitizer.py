@@ -55,6 +55,17 @@ _ASSIGNMENT_RE = re.compile(
     r"\s*[:=]\s*[\"']?([^\s\"'`;,]{20,})[\"']?"
 )
 
+# Passwörter in ganzen Sätzen: "Passwort für das WLAN ist …", "password: …". Der Wert muss direkt folgen.
+_PASSWORD_RE = re.compile(
+    r"(?i)(?:\b|_)(?:passwor[dt]|passwd|pwd|kennwort|passphrase)"
+    r"(?:\s+(?:für|fuer|for|of|von|vom|zu|zum|zur)\s+[^:=\n.]{1,40}?)?"
+    r"(?:\s*[:=]\s*|\s+(?:ist|lautet|is)\s+)[\"'`„“]?([^\s\"'`“”]{6,})"
+)
+# Kein Passwort, sondern eine Aussage darüber: "password is sha256-hashed", "Passwort: 1Password".
+_NOT_A_PASSWORD_RE = re.compile(r"(?i)^(?:\$\{|<|https?:|sha-?\d|md5|bcrypt|argon2|pbkdf2|aes-?\d|rsa-?\d|base64|1password)")
+# Nur groß geschrieben, damit Steckerbelegungen ("pin 1234") nicht gemeint sind.
+_PIN_RE = re.compile(r"\bPIN\b[^.:=\n\d]{0,40}?(?:\s*[:=]\s*|\s+(?:ist|lautet|is)\s+)\d{4,8}\b")
+
 _CARD_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_./:-])\d(?:[\s-]?\d){12,18}(?![A-Za-z0-9_./:-])")
 _IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:[\s-]?[A-Z0-9]{4}){3,7}\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -84,6 +95,22 @@ def _scan_string(value: str, field_name: str, seen: set[tuple[str, str]], out: l
             out.append(SecretFinding(rule_id="SECRET_ASSIGNMENT", field_name=field_name))
             break
 
+    key = ("PASSWORD", field_name)
+    if key not in seen and _contains_password(value):
+        seen.add(key)
+        out.append(SecretFinding(rule_id="PASSWORD", field_name=field_name))
+
+
+def _contains_password(value: str) -> bool:
+    for match in _PASSWORD_RE.finditer(value):
+        candidate = match.group(1)
+        if _NOT_A_PASSWORD_RE.match(candidate) or any(m in candidate.lower() for m in _PLACEHOLDER_MARKERS):
+            continue
+        # Ohne Ziffer neben Buchstaben ist es meist ein normales Wort ("Passwort: siehe Tresor").
+        if any(c.isdigit() for c in candidate) and any(c.isalpha() for c in candidate):
+            return True
+    return _PIN_RE.search(value) is not None
+
 
 def _scan_nested(obj: Any, prefix: str, seen: set[tuple[str, str]], out: list[SecretFinding]) -> None:
     if obj is None:
@@ -107,7 +134,7 @@ def detect_secrets(
     context: ContextMetadata | None = None,
     extra_texts: Mapping[str, Any] | None = None,
 ) -> list[SecretFinding]:
-    """Prüft Schreib-Payloads auf harte Secrets (API-Keys, Private Keys, Tokens)."""
+    """Prüft Schreib-Payloads auf harte Secrets (API-Keys, Private Keys, Tokens, erkennbare Passwörter und PINs)."""
     seen: set[tuple[str, str]] = set()
     findings: list[SecretFinding] = []
 

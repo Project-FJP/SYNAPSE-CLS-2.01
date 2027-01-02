@@ -6,6 +6,7 @@ import type { ConnectedAgent, SynapseObservatoryState } from '../../engine/synap
 
 interface SessionsAgentsWindowProps {
   state: SynapseObservatoryState;
+  isLive: boolean;
   processes: ManagedProcessInfo[];
   processBusyId: string | null;
   processError: string | null;
@@ -25,6 +26,7 @@ interface SessionsAgentsWindowProps {
 
 export function SessionsAgentsWindow({
   state,
+  isLive,
   processes,
   processBusyId,
   processError,
@@ -377,7 +379,7 @@ export function SessionsAgentsWindow({
                 <div className="flex items-center gap-3 text-caption font-mono text-on-surface-variant tabular-nums">
                   <span>Trust: {agent.sourceTrustTier.toFixed(2)}</span>
                   <span>
-                    WM-Slots: {agent.wmQuotaUsed}/{agent.wmQuotaMax}
+                    {isLive ? `max. ${agent.wmQuotaMax} Zugriffe/min` : `WM-Slots: ${agent.wmQuotaUsed}/${agent.wmQuotaMax}`}
                   </span>
                 </div>
               </div>

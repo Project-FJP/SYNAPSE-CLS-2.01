@@ -7,6 +7,8 @@ import { FlashOnChange } from '../LiveValue';
 
 interface DashboardWindowProps {
   state: SynapseObservatoryState;
+  /** Beispieldaten im Browser. Sonst zeigt die Zeitreihe nur gemessene Antwortzeiten. */
+  isDemo: boolean;
   timeSeries: TimeSeriesPoint[];
   autoRefreshEnabled: boolean;
   refreshIntervalMs: number;
@@ -21,6 +23,7 @@ type SubsystemFilter = 'all' | 'episodic' | 'consolidated' | 'conflicts';
 
 export function DashboardWindow({
   state,
+  isDemo,
   timeSeries,
   autoRefreshEnabled,
   refreshIntervalMs,
@@ -57,7 +60,7 @@ export function DashboardWindow({
   // Eindeutige, in url(#…) gültige ID für die Maske des Aufzeichnens.
   const revealId = `chart-reveal-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const maxLatency = Math.max(20, ...seriesSlice.map((p) => p.retrievalLatencyMs));
-  const maxErr = Math.max(0.25, ...seriesSlice.map((p) => p.predictionError));
+  const maxErr = Math.max(0.25, ...seriesSlice.map((p) => p.predictionError ?? 0));
 
   const latencyPath = seriesSlice
     .map((pt, idx) => {
@@ -67,10 +70,10 @@ export function DashboardWindow({
     })
     .join(' ');
 
-  const errorPath = seriesSlice
+  const errorPath = (isDemo ? seriesSlice : [])
     .map((pt, idx) => {
       const x = seriesSlice.length > 1 ? Math.round((idx / (seriesSlice.length - 1)) * width) : 0;
-      const y = Math.round(height - 12 - (pt.predictionError / maxErr) * (height - 24));
+      const y = Math.round(height - 12 - ((pt.predictionError ?? 0) / maxErr) * (height - 24));
       return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
     })
     .join(' ');
@@ -78,7 +81,7 @@ export function DashboardWindow({
   const avgLatency =
     seriesSlice.length > 0
       ? (seriesSlice.reduce((acc, p) => acc + p.retrievalLatencyMs, 0) / seriesSlice.length).toFixed(1)
-      : '0.0';
+      : null;
   const latestThroughput = seriesSlice[seriesSlice.length - 1]?.throughputOps ?? 0;
 
   function handleExport(fmt: 'csv' | 'json') {
@@ -148,7 +151,7 @@ export function DashboardWindow({
       </div>
 
       {/* KPI Row */}
-      <div className="grid grid-cols-2 @sm:grid-cols-4 gap-3">
+      <div className={`grid grid-cols-2 gap-3 ${isDemo ? '@sm:grid-cols-4' : '@sm:grid-cols-3'}`}>
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Gefilterte Traces</div>
           <div className="font-mono text-metric text-on-surface tabular-nums">
@@ -158,17 +161,19 @@ export function DashboardWindow({
           </div>
         </div>
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
-          <div className="text-label text-on-surface-variant">Ø Recall-Latenz</div>
+          <div className="text-label text-on-surface-variant">{isDemo ? 'Ø Recall-Latenz (Demo)' : 'Ø Antwortzeit des Servers'}</div>
           <div className="font-mono text-metric text-primary tabular-nums">
-            <FlashOnChange value={avgLatency}>{avgLatency} ms</FlashOnChange>
+            <FlashOnChange value={avgLatency ?? ''}>{avgLatency === null ? '–' : `${avgLatency} ms`}</FlashOnChange>
           </div>
         </div>
-        <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
-          <div className="text-label text-on-surface-variant">Durchsatz</div>
-          <div className="font-mono text-metric text-verified tabular-nums">
-            <FlashOnChange value={latestThroughput}>{latestThroughput} ops/s</FlashOnChange>
+        {isDemo && (
+          <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
+            <div className="text-label text-on-surface-variant">Durchsatz (Demo)</div>
+            <div className="font-mono text-metric text-verified tabular-nums">
+              <FlashOnChange value={latestThroughput}>{latestThroughput} ops/s</FlashOnChange>
+            </div>
           </div>
-        </div>
+        )}
         <div className="bg-surface-container-low border border-outline-variant rounded-lg p-3">
           <div className="text-label text-on-surface-variant">Konflikte</div>
           <div className="font-mono text-metric text-probable tabular-nums">
@@ -182,11 +187,13 @@ export function DashboardWindow({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-label font-semibold text-on-surface flex items-center">
-              Zeitreihe: Recall-Latenz (ms) &amp; Prädiktionsfehler
-              <TermHint term="RPE" />
+              {isDemo ? 'Zeitreihe: Recall-Latenz (ms) & Prädiktionsfehler (Beispieldaten)' : 'Antwortzeit des Servers (ms)'}
+              {isDemo && <TermHint term="RPE" />}
             </h3>
             <p className="text-label text-on-surface-variant">
-              Cyan = Latenz (ms) · Violett = Prädiktionsfehler (RPE)
+              {isDemo
+                ? 'Cyan = Latenz (ms) · Violett = Prädiktionsfehler (RPE)'
+                : 'Gemessen bei jeder Aktualisierung, seit dieses Fenster verbunden ist.'}
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 rounded-md bg-surface border border-outline-variant">
@@ -208,7 +215,7 @@ export function DashboardWindow({
         <svg
           viewBox={`0 0 ${width} ${height}`}
           role="img"
-          aria-label="Live-Zeitreihe für Recall-Latenz und Prädiktionsfehler"
+          aria-label={isDemo ? 'Beispiel-Zeitreihe für Recall-Latenz und Prädiktionsfehler' : 'Verlauf der gemessenen Antwortzeit'}
           className="w-full h-32 bg-surface border border-outline-variant rounded-md p-2"
         >
           <line x1="0" y1="28" x2={width} y2="28" className="stroke-outline-variant" strokeWidth="1" />

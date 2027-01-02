@@ -50,6 +50,8 @@ interface MainObservatoryWindowProps {
     trustTier: number;
     sequenceEpoch: string;
     semanticBackend?: string;
+    verdict: string;
+    trustBucket: string | null;
   } | null>;
   onReconsolidate: (params: {
     traceId: string;
@@ -437,6 +439,8 @@ export function MainObservatoryWindow({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Wirkt nur auf die Beispieldaten, das Backend kennt diesen Schalter nicht. */}
+            {!isLive && (
             <span className="inline-flex items-center">
               <button
                 type="button"
@@ -447,6 +451,7 @@ export function MainObservatoryWindow({
               </button>
               <TermHint term="ACh-Gate" />
             </span>
+            )}
 
             <button
               type="button"
@@ -525,6 +530,7 @@ export function MainObservatoryWindow({
         )}
         {subView === 'retrieval' && (
           <RetrievalAudit
+            key={isLive ? 'live' : 'demo'}
             state={state}
             isLive={isLive}
             onRecallText={onRecallText}
@@ -534,6 +540,7 @@ export function MainObservatoryWindow({
         )}
         {subView === 'consolidation' && (
           <ConsolidationPruning
+            key={isLive ? 'live' : 'demo'}
             state={state}
             isLive={isLive}
             pruneRetentionThreshold={pruneRetentionThreshold}

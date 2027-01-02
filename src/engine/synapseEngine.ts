@@ -51,6 +51,8 @@ export interface AuditEvent {
 }
 
 export interface UnlearnCertificate {
+  /** Echte Löschung auf dem Server; fehlt bei den Beispielen der Demo. */
+  live?: boolean;
   id: string;
   timestampUtc: string;
   tag: string;

@@ -233,7 +233,7 @@ def test_reconsolidate_port_8080_to_9443_and_trust_gate(tmp_path: Path) -> None:
         engine.close()
 
 
-def test_compression_hash_invariance_and_pruning_4pct_circuit_breaker(tmp_path: Path) -> None:
+def test_pruning_keeps_texts_and_4pct_circuit_breaker(tmp_path: Path) -> None:
     engine, clock = _create_engine(tmp_path, retention_prune_threshold=0.25, pruning_max_error_increase=0.04)
     try:
         for i in range(10):
@@ -266,7 +266,6 @@ def test_compression_hash_invariance_and_pruning_4pct_circuit_breaker(tmp_path: 
             )
 
         prune_res = engine.execute_pruning_cycle(agent_id="system_admin")
-        assert prune_res.compressed_episodes == 10
         assert prune_res.rolled_back is True
         assert prune_res.pruned_hippocampal_indices == 0
         assert prune_res.post_prune_error_rate > prune_res.baseline_error_rate
@@ -275,7 +274,7 @@ def test_compression_hash_invariance_and_pruning_4pct_circuit_breaker(tmp_path: 
             raw_ref = rconn.execute(
                 "SELECT raw_summary_ref FROM episodic_traces WHERE episode_id = 'ep_anchor_0'"
             ).fetchone()[0]
-            assert raw_ref is None
+            assert raw_ref == "Service0 produktiv auf port:8100 mit unique_tok_0"
             assert rconn.execute("SELECT COUNT(*) FROM hippocampal_indices").fetchone()[0] == 10
 
         rec = engine.recall(query_text="Service0 unique_tok_0", symbols=["port:8100"])
@@ -299,6 +298,25 @@ def test_compression_hash_invariance_and_pruning_4pct_circuit_breaker(tmp_path: 
         prune_ok = engine.execute_pruning_cycle(agent_id="system_admin")
         assert prune_ok.rolled_back is False
         assert prune_ok.pruned_semantic_edges == 1
+    finally:
+        engine.close()
+
+
+def test_pruning_never_loses_note_text(tmp_path: Path) -> None:
+    """Notizen ohne Fakten-Tripel haben nur ihren Text; ohne ihn wären sie leer und nicht mehr auffindbar."""
+    engine, _clock = _create_engine(tmp_path)
+    text = "Ich trinke Kaffee am liebsten schwarz."
+    try:
+        engine.remember(agent_id="system_admin", episode_id="ep_kaffee", text=text)
+        for _ in range(3):
+            engine.consolidate_and_replay(cycles=1)
+        with engine.storage.write_transaction() as tx:
+            tx.conn.execute("UPDATE hippocampal_indices SET retention_score = 0.05, is_protected = 0")
+
+        assert engine.execute_pruning_cycle(agent_id="system_admin").pruned_hippocampal_indices == 1
+
+        rec = engine.recall(query_text="Was trinke ich gern, Kaffee?")
+        assert text in [p.text for p in rec.provenance]
     finally:
         engine.close()
 
