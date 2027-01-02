@@ -252,7 +252,7 @@ export function SettingsWindow({
             Retention-Pruning-Schwelle (0.05 – 0.60)
             <TermHint
               term="Retention-Schwelle"
-              explanation="Was bewirkt das? Niedrig bewertete Episoden unterhalb dieses Schwellenwerts werden bei 'Sicher bereinigen' als Löschkandidaten vorgeschlagen."
+              explanation="Was bewirkt das? 'Sicher bereinigen' entfernt Suchspuren und Verknüpfungen, die unter diesem Wert liegen. Die Texte deiner Notizen bleiben erhalten."
             />
           </label>
           <input

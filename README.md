@@ -366,7 +366,7 @@ npm run package:python
 | `POST` | `/reconsolidate` | Labilizes and updates an episode and resolves linked conflicts (trust-gated) |
 | `POST` | `/unlearn` | Deterministic cascade deletion by `tag` with optional WAL checkpoint |
 | `POST` | `/sleep` | Triggers interleaved offline replay consolidation |
-| `POST` | `/prune` | Executes compression / retention pruning guarded by the 4% error circuit breaker |
+| `POST` | `/prune` | Removes weak index traces and graph edges, guarded by the 4% error circuit breaker; note texts are never deleted |
 | `POST` | `/api/policy/select` | Selects matching `BasalGangliaProceduralMemory` policy for cues & goal |
 | `GET` | `/policies/procedural` | Lists distilled procedural policies |
 | `GET` | `/conflicts` / `/api/conflicts/detailed` | Lists tracked or detailed open `ConflictLink` records |

@@ -408,6 +408,11 @@ def render_inspector_html(tools: SynapseMCPTools) -> str:
 </html>"""
 
 
+def _take_text_lines(provenance: list[dict[str, Any]]) -> list[str]:
+    """Originaltexte gehören nur in den markierten Block, nicht lose in die Herkunftsliste."""
+    return [f"- [{p.get('record_id', '')}] {text}" for p in provenance if (text := p.pop("text", None))]
+
+
 class SynapseMCPTools:
     """Transport-independent MCP tool implementation for SYNAPSE-CLS v5.0."""
 
@@ -564,10 +569,13 @@ class SynapseMCPTools:
                 fmt_out["content"] = wrap_untrusted_memory(fmt_out["content"])
             payload["formatted_output"] = fmt_out
             payload.pop("semantic_triples", None)
+            provenance = neutralize_untrusted_sentinels(payload.pop("provenance", []))
+            # content enthält nur Tripel; ohne die Originaltexte fehlten Notizen, aus denen keins entstand.
+            text_lines = _take_text_lines(provenance)
+            if text_lines:
+                payload["untrusted_data_block"] = wrap_untrusted_memory("\n".join(text_lines))
             if include_debug_bits:
-                payload["provenance"] = neutralize_untrusted_sentinels(payload.get("provenance", []))
-            else:
-                payload.pop("provenance", None)
+                payload["provenance"] = provenance
         else:
             payload["semantic_triples"] = neutralize_untrusted_sentinels(payload.get("semantic_triples", []))
             payload["provenance"] = neutralize_untrusted_sentinels(payload.get("provenance", []))
@@ -576,12 +584,7 @@ class SynapseMCPTools:
                 for t in payload["semantic_triples"]
                 if isinstance(t, dict)
             ]
-            # Originaltexte gehören nur in den markierten Block, nicht lose in die Herkunftsliste.
-            text_lines = [
-                f"- [{p.get('record_id', '')}] {text}"
-                for p in payload["provenance"]
-                if (text := p.pop("text", None))
-            ]
+            text_lines = _take_text_lines(payload["provenance"])
             if triple_lines or text_lines:
                 payload["untrusted_data_block"] = wrap_untrusted_memory("\n".join(triple_lines + text_lines))
         payload["untrusted_data_notice"] = _UNTRUSTED_DATA_NOTICE

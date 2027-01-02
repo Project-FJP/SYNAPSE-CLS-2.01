@@ -229,7 +229,6 @@ class ReconsolidateResult(BaseModel):
 class PruningResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    compressed_episodes: int = Field(ge=0)
     pruned_hippocampal_indices: int = Field(ge=0)
     pruned_semantic_edges: int = Field(ge=0)
     rolled_back: bool = False

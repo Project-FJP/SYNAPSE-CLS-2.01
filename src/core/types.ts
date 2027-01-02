@@ -116,10 +116,10 @@ export interface OsFileEntry {
 export interface TimeSeriesPoint {
   tsLabel: string;
   timestampMs: number;
-  predictionError: number;
+  /** null bei gemessenen Punkten: Den Wert liefert die API nicht. */
+  predictionError: number | null;
   retrievalLatencyMs: number;
-  ca3LoadPct: number;
-  throughputOps: number;
+  throughputOps: number | null;
 }
 
 export interface AppNotificationItem {

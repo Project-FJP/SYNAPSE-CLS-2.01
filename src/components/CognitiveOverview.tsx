@@ -91,7 +91,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
               <span className="font-sans text-label font-normal text-on-surface-variant">SDR-Einträge</span>
             </p>
             <p className="font-mono text-caption text-on-surface-variant tabular-nums flex items-center flex-wrap">
-              <span>CA3-Last: {state.ca3LoadPct}% · Referenzen: {state.ca3PairRefcountSize.toLocaleString()}</span>
+              <span>{isLive ? '' : `CA3-Last: ${state.ca3LoadPct}% · `}Referenzen: {state.ca3PairRefcountSize.toLocaleString()}</span>
               <TermHint term="Dentate Gyrus" />
             </p>
           </div>
@@ -130,12 +130,20 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 <FlashOnChange value={state.conflictCount}>{state.conflictCount}</FlashOnChange>{' '}
                 <span className="font-sans text-label font-normal text-on-surface-variant">markierte Traces</span>
               </p>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-probable-container border border-probable text-on-probable-container shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-probable shrink-0" aria-hidden="true" />
-                <span className="font-mono text-caption">QUARANTÄNE</span>
-              </span>
+              {state.conflictCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-probable-container border border-probable text-on-probable-container shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-probable shrink-0" aria-hidden="true" />
+                  <span className="font-mono text-caption">{isLive ? 'OFFEN' : 'QUARANTÄNE'}</span>
+                </span>
+              )}
             </div>
-            <p className="font-mono text-caption text-quarantined tabular-nums">{state.conflictDetail}</p>
+            {isLive ? (
+              <p className="text-caption text-on-surface-variant">
+                {state.conflictCount > 0 ? 'Widersprüche warten auf deine Entscheidung (Tab „Kognition“).' : 'Keine offenen Widersprüche.'}
+              </p>
+            ) : (
+              <p className="font-mono text-caption text-quarantined tabular-nums">{state.conflictDetail}</p>
+            )}
           </div>
         </article>
       </section>
@@ -150,7 +158,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                 Dual-Speicher-Architektur &amp; Datenfluss
               </h2>
               <p className="text-label text-on-surface-variant">
-                Wähle ein Subsystem aus, um Bit-Dichte, Durchsatz und Latenz zu prüfen.
+                {isLive ? 'Weg einer Notiz durch das Gedächtnis.' : 'Wähle ein Subsystem aus, um Bit-Dichte, Durchsatz und Latenz zu prüfen.'}
               </p>
             </div>
             <div className="flex items-center gap-4">
@@ -203,7 +211,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                     <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
                   </div>
                   <span className="text-body font-semibold text-on-surface">Sensory Gating</span>
-                  <span className="font-mono text-caption text-on-surface-variant tabular-nums">1,420 tok/s · θ=0.72</span>
+                  <span className="font-mono text-caption text-on-surface-variant tabular-nums">{isLive ? 'Prüft neue Notizen' : '1,420 tok/s · θ=0.72'}</span>
                   <div className="flex items-center gap-1 pt-1">
                     {[1, 0, 1, 0, 0, 1].map((b, i) => (
                       <span
@@ -232,7 +240,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                   </div>
                   <span className="text-body font-semibold text-on-surface">Working Memory</span>
                   <span className="font-mono text-caption text-on-surface-variant tabular-nums">
-                    {state.wmSlotsUsed} / {state.wmSlotsMax} slots · 4.2ms
+                    {state.wmSlotsUsed} / {state.wmSlotsMax} slots{isLive ? '' : ' · 4.2ms'}
                   </span>
                   <div className="flex items-center gap-1 pt-1">
                     {[1, 1, 0, 1, 1, 0].map((b, i) => (
@@ -262,7 +270,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
                   </div>
                   <span className="text-body font-semibold text-on-surface">Hippocampal Index</span>
                   <span className="font-mono text-caption text-on-surface-variant tabular-nums">
-                    {state.hmsTraceCount.toLocaleString()} · CA3 {state.ca3LoadPct}%
+                    {state.hmsTraceCount.toLocaleString()} {isLive ? 'Einträge' : `· CA3 ${state.ca3LoadPct}%`}
                   </span>
                   <div className="flex items-center gap-1 pt-1">
                     {[1, 0, 0, 1, 1, 0].map((b, i) => (
@@ -311,7 +319,8 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
             </div>
           </div>
 
-          {/* Node Inspector Bar */}
+          {/* Node Inspector Bar: Bit-Dichte, Rate und Latenz je Subsystem misst das Backend nicht. */}
+          {!isLive && (
           <footer className="bg-surface border border-outline-variant rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-mono text-caption text-primary shrink-0">AUSGEWÄHLT</span>
@@ -335,20 +344,20 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
               </div>
             </div>
           </footer>
+          )}
         </article>
 
         {/* Right Column */}
         <div className="@5xl:col-span-5 flex flex-col gap-5">
-          {/* Neuromodulatory State */}
+          {/* Neuromodulatory State: nur Beispielwerte, das Backend liefert keine. */}
+          {!isLive && (
           <article className="bg-surface-container-low border border-outline-variant rounded-lg p-5 flex flex-col gap-4">
             <header className="flex items-center justify-between gap-2">
               <h2 className="text-body font-semibold leading-5 tracking-[-0.01em] text-on-surface flex items-center">
                 Neuromodulatorischer Zustand
                 <TermHint term="ACh-Gate" />
               </h2>
-              <span className={`font-mono text-caption ${isLive ? 'text-verified' : 'text-probable'}`}>
-                {isLive ? 'LIVE-WERTE' : 'DEMO-WERTE'}
-              </span>
+              <span className="font-mono text-caption text-probable">DEMO-WERTE</span>
             </header>
 
             <div className="flex flex-col gap-3">
@@ -424,6 +433,7 @@ export function CognitiveOverview({ state, isLive = false, onOpenSimulator }: Co
               </div>
             </div>
           </article>
+          )}
 
           {/* Recent Episodic Encodings */}
           <article className="flex-1 bg-surface-container-low border border-outline-variant rounded-lg p-5 flex flex-col gap-3">

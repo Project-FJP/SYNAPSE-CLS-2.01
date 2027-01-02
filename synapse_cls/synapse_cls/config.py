@@ -70,14 +70,13 @@ class SynapseConfig(BaseModel):
     ca3_query_clamp_gamma: float = Field(default=0.35, ge=0.0)
     ca3_max_active_episodes: int = Field(default=10000, ge=100)
 
-    # --- Schlaf-Konsolidierung, Kompression & Pruning ---
+    # --- Schlaf-Konsolidierung & Pruning ---
     idle_sleep_seconds: int = Field(default=300, ge=1)
     sleep_interleave_ratio_new: int = Field(default=4, ge=1)
     sleep_interleave_ratio_old: int = Field(default=2, ge=1)
     sleep_learning_rate: float = Field(default=0.15, gt=0.0, le=1.0)
     td_learning_rate: float = Field(default=0.25, gt=0.0, le=1.0)
     routine_merge_overlap_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
-    compression_stage_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
     retention_prune_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
     pruning_max_error_increase: float = Field(default=0.04, gt=0.0, le=1.0)
 

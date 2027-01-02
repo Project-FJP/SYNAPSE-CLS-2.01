@@ -39,6 +39,7 @@ import { WindowFrame } from './components/WindowFrame';
 import { useMotionPrefs } from './components/MotionPrefs';
 import { useWindowFlip } from './components/useWindowFlip';
 import { DURATION_MS, pose, tween } from './core/motion';
+import { appendMeasuredLatency, describeRecall } from './engine/liveValues';
 import { DashboardWindow } from './components/windows/DashboardWindow';
 import { DetachedSessionWindow } from './components/windows/DetachedSessionWindow';
 import { IntegrationsWindow } from './components/windows/IntegrationsWindow';
@@ -160,7 +161,6 @@ function buildInitialTimeSeries(state: SynapseObservatoryState): TimeSeriesPoint
       timestampMs: ts,
       predictionError: err,
       retrievalLatencyMs: Number((4.8 + err * 32).toFixed(1)),
-      ca3LoadPct: state.ca3LoadPct,
       throughputOps: Math.round(52 + (0.25 - Math.min(0.24, err)) * 90),
     };
   });
@@ -568,6 +568,7 @@ export default function App() {
       }
 
       const statePayload = liveState.value;
+      setTimeSeries((prev) => appendMeasuredLatency(prev, health.latencyMs));
       setBackend({
         mode: 'connected',
         apiBase: cleanBase,
@@ -696,6 +697,14 @@ export default function App() {
 
   const handleManualRefresh = useCallback(() => {
     const now = Date.now();
+    setLastUpdatedIso(new Date(now).toISOString());
+    void refreshOsData();
+    // Verbunden zählen nur gemessene Werte; syncFromBackend trägt sie ein.
+    if (backend.mode === 'connected') {
+      void syncFromBackend(backend.apiBase);
+      return;
+    }
+    if (backend.mode === 'error') return;
     const lastErr = state.predictionErrorHistory[state.predictionErrorHistory.length - 1] ?? 0.08;
     const jitter = Number((((now % 17) - 8) * 0.004).toFixed(3));
     const nextErr = Math.max(0.02, Math.min(0.35, Number((lastErr + jitter).toFixed(3))));
@@ -703,17 +712,11 @@ export default function App() {
       tsLabel: new Date(now).toISOString().slice(11, 19),
       timestampMs: now,
       predictionError: nextErr,
-      retrievalLatencyMs: Number((4.5 + nextErr * 30 + (backend.latencyMs ?? 1.5)).toFixed(1)),
-      ca3LoadPct: state.ca3LoadPct,
+      retrievalLatencyMs: Number((6 + nextErr * 30).toFixed(1)),
       throughputOps: Math.round(54 + (0.28 - Math.min(0.25, nextErr)) * 95),
     };
-    setTimeSeries((prev) => [...prev.slice(-29), nextPoint]);
-    setLastUpdatedIso(new Date(now).toISOString());
-    void refreshOsData();
-    if (backend.mode === 'connected') {
-      void syncFromBackend(backend.apiBase);
-    }
-  }, [backend.apiBase, backend.latencyMs, backend.mode, refreshOsData, state.ca3LoadPct, state.predictionErrorHistory, syncFromBackend]);
+    setTimeSeries((prev) => [...prev.filter((p) => p.predictionError !== null).slice(-29), nextPoint]);
+  }, [backend.apiBase, backend.mode, refreshOsData, state.predictionErrorHistory, syncFromBackend]);
 
   // Auto-Refresh Timer
   useEffect(() => {
@@ -1017,8 +1020,8 @@ export default function App() {
     if (backend.mode === 'connected') {
       try {
         const res = await postBackendJson<{
-          compressed_episodes?: number;
           pruned_hippocampal_indices?: number;
+          pruned_semantic_edges?: number;
           rolled_back?: boolean;
           baseline_error_rate?: number;
           post_prune_error_rate?: number;
@@ -1031,11 +1034,11 @@ export default function App() {
         );
         setState((prev) => ({ ...prev, lastValidationErrorDelta: delta }));
         await syncFromBackend(backend.apiBase);
-        const total = (res.compressed_episodes ?? 0) + (res.pruned_hippocampal_indices ?? 0);
+        const total = (res.pruned_hippocampal_indices ?? 0) + (res.pruned_semantic_edges ?? 0);
         showToast(
           res.rolled_back
             ? 'Live-Pruning per 4-%-Circuit-Breaker zurückgerollt'
-            : `Live-Pruning abgeschlossen · ${total} komprimiert/bereinigt (Δ=${delta.toFixed(3)})`,
+            : `Bereinigung abgeschlossen · ${total} schwache Spuren entfernt, alle Notiztexte sind noch da`,
           res.rolled_back ? 'warn' : 'success'
         );
       } catch (err) {
@@ -1088,6 +1091,7 @@ export default function App() {
           unlearnCertificates: [
             {
               id: `cert_${Date.now()}`,
+              live: true,
               timestampUtc: tsUtc,
               tag: cleanTag,
               purgedCount: deletedEp,
@@ -1223,26 +1227,26 @@ export default function App() {
                 record_id: string;
                 agent_id?: string | null;
                 trust_bucket: string;
+                text?: string | null;
               }[];
               formatted_output?: { content?: string } | null;
             }>(backend.apiBase, '/recall', { query_text: query, top_k: 5 });
 
             const primaryProv = res.provenance?.[0];
             const isVerified = res.verdict === 'gesichert' || res.verdict === 'wahrscheinlich';
-            const tripleSummary = res.semantic_triples
-              .map((t) => `${t.subject} ${t.predicate} ${t.object}`)
-              .join(' · ');
 
             return {
               matchedTraceId: primaryProv?.record_id ?? null,
               confidence: Number(Math.max(0.1, 1 - (res.reconstructed_gap_ratio ?? 0.2)).toFixed(2)),
               verified: isVerified,
               gapRatioPct: Math.max(0, Math.min(100, Math.round((res.reconstructed_gap_ratio ?? 0.1) * 100))),
-              summary: res.formatted_output?.content || tripleSummary || 'Kein Treffer in CA3.',
+              summary: describeRecall(res),
               sourceOrigin: primaryProv?.agent_id || primaryProv?.trust_bucket || 'semantic_prior',
               trustTier: res.verdict === 'gesichert' ? 0.94 : isVerified ? 0.78 : 0.45,
               sequenceEpoch: primaryProv ? `trace:${primaryProv.record_id}` : 'semantic_prior',
               semanticBackend: backend.semanticBackend,
+              verdict: res.verdict,
+              trustBucket: primaryProv?.trust_bucket ?? null,
             };
           } catch (err) {
             showToast(
@@ -1463,6 +1467,7 @@ export default function App() {
       {win.kind === 'dashboard' && (
         <DashboardWindow
           state={state}
+          isDemo={backend.mode === 'local'}
           timeSeries={timeSeries}
           autoRefreshEnabled={autoRefresh}
           refreshIntervalMs={settings.refreshIntervalMs}
@@ -1476,6 +1481,7 @@ export default function App() {
       {win.kind === 'sessions' && (
         <SessionsAgentsWindow
           state={state}
+          isLive={backend.mode === 'connected'}
           processes={processes}
           processBusyId={processBusyId}
           processError={processError}
@@ -1662,15 +1668,16 @@ export default function App() {
       icon: LifeBuoy,
       onSelect: () => updateWindows((prev) => openOrFocusWindow(prev, 'diagnostics', viewport)),
     },
-    {
+    // Der Schalter wirkt nur auf die Beispieldaten, das Backend kennt ihn nicht.
+    ...(backend.mode === 'connected' ? [] : [{
       id: 'act-ach',
       label: state.achEncodingMode ? 'ACh-Gate auf Abruf (0.24) umschalten' : 'ACh-Gate auf Aufnahme (0.88) umschalten',
       description: 'Wechselt zwischen schnellem Encoding und stabilem Recall',
-      category: 'Aktionen',
+      category: 'Aktionen' as const,
       keywords: ['ach', 'acetylcholin', 'gate', 'modus'],
       icon: RefreshCw,
       onSelect: handleToggleAchMode,
-    },
+    }]),
     {
       id: 'act-sleep',
       label: 'Schlaf-Replay starten',

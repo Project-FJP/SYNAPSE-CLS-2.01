@@ -183,9 +183,11 @@ class SleepRequest(BaseModel):
 
 
 class PruneRequest(BaseModel):
+    # Ältere Aufrufer mit compress_only sollen einen Fehler sehen statt einer vollen Bereinigung.
+    model_config = ConfigDict(extra="forbid")
+
     agent_id: str = Field(min_length=1)
     retention_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-    compress_only: bool = False
 
 
 class AgentPolicyUpdateRequest(BaseModel):
@@ -1047,7 +1049,6 @@ def create_app(
             return synced_engine.execute_pruning_cycle(
                 agent_id=req.agent_id,
                 retention_threshold=req.retention_threshold,
-                compress_only=req.compress_only,
             )
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc

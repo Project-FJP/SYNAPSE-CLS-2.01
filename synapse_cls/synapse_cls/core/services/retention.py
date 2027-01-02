@@ -195,7 +195,6 @@ class RetentionService:
         self,
         agent_id: str = "system_admin",
         retention_threshold: float | None = None,
-        compress_only: bool = False,
     ) -> PruningResult:
         eng = self._engine
         if not eng.is_initialized:
@@ -222,7 +221,6 @@ class RetentionService:
             return self._execute_pruning_cycle_locked(
                 agent_id=agent_id,
                 thresh=thresh,
-                compress_only=compress_only,
                 now_int=now_int,
             )
 
@@ -231,40 +229,10 @@ class RetentionService:
         *,
         agent_id: str,
         thresh: float,
-        compress_only: bool,
         now_int: int,
     ) -> PruningResult:
         eng = self._engine
         with eng.storage.write_transaction() as tx:
-            comp_cur = tx.conn.execute(
-                """
-                UPDATE episodic_traces
-                SET raw_summary_ref = NULL, updated_at = ?
-                WHERE consolidation_stage >= ?
-                  AND raw_summary_ref IS NOT NULL
-                  AND status = 'ACTIVE'
-                """,
-                (now_int, eng.config.compression_stage_threshold),
-            )
-            compressed_count = comp_cur.rowcount
-            if compressed_count:
-                eng.storage.purge_fulltext_remnants(tx.conn)
-
-            if compress_only:
-                eng.storage.append_audit_log(
-                    tx.conn,
-                    agent_id=agent_id,
-                    operation=AuditOperation.PRUNE,
-                    target_id=None,
-                    details={"compressed_episodes": compressed_count, "compress_only": True},
-                    timestamp=now_int,
-                )
-                return PruningResult(
-                    compressed_episodes=compressed_count,
-                    pruned_hippocampal_indices=0,
-                    pruned_semantic_edges=0,
-                )
-
             baseline_err, _ = self.evaluate_validation_anchors(tx.conn)
             pruned_hip_ids: set[str] = set()
             pruned_edge_ids: set[str] = set()
@@ -346,7 +314,6 @@ class RetentionService:
                     operation=AuditOperation.PRUNE,
                     target_id=None,
                     details={
-                        "compressed_episodes": compressed_count,
                         "pruned_hippocampal_indices": len(pruned_hip_ids),
                         "pruned_semantic_edges": len(pruned_edge_ids),
                         "baseline_error_rate": round(baseline_err, 4),
@@ -356,7 +323,6 @@ class RetentionService:
                 )
 
         return PruningResult(
-            compressed_episodes=compressed_count,
             pruned_hippocampal_indices=len(pruned_hip_ids),
             pruned_semantic_edges=len(pruned_edge_ids),
             rolled_back=rolled_back,

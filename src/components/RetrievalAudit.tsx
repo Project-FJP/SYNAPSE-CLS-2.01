@@ -17,6 +17,9 @@ interface LiveRecallResult {
   trustTier: number;
   sequenceEpoch: string;
   semanticBackend?: string;
+  /** Urteil des Servers, unverändert. */
+  verdict: string;
+  trustBucket: string | null;
 }
 
 interface RetrievalAuditProps {
@@ -35,12 +38,15 @@ interface RetrievalAuditProps {
 
 export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsolidate, onNotify }: RetrievalAuditProps) {
   const defaultEp = state.episodes[0];
-  const [cueQuery, setCueQuery] = useState('Why did pressure drop in B2?');
+  const [cueQuery, setCueQuery] = useState(isLive ? '' : 'Why did pressure drop in B2?');
+  // Verbunden gibt es vor der ersten Suche kein Ergebnis, auch kein Beispiel.
+  const [liveResult, setLiveResult] = useState<LiveRecallResult | null>(null);
   const [verified, setVerified] = useState(true);
   const [confidence, setConfidence] = useState(0.91);
   const [gapPct, setGapPct] = useState(8);
   const [sdrPattern, setSdrPattern] = useState<number[]>(VERIFIED_SDR_PATTERN);
   const [answerText, setAnswerText] = useState(
+    isLive ? 'Noch keine Suche. Stelle oben eine Frage an dein Gedächtnis.' :
     defaultEp?.summary ??
       'Coolant manifold pressure in datacenter_b2 dropped by 18.4 kPa at epoch seq_412 due to primary bypass valve V-14 cavitation.'
   );
@@ -53,10 +59,10 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
   const [bitInspector, setBitInspector] = useState('Hover or click any bit cell to inspect Cue vs CA3 state');
 
   // Reconsolidation state
-  const [reconTraceId, setReconTraceId] = useState(defaultEp?.traceId ?? 'tr_seq_412');
-  const [reconSubject, setReconSubject] = useState('valve_v14');
+  const [reconTraceId, setReconTraceId] = useState(isLive ? '' : defaultEp?.traceId ?? 'tr_seq_412');
+  const [reconSubject, setReconSubject] = useState(isLive ? '' : 'valve_v14');
   const [reconPredicate, setReconPredicate] = useState('cause');
-  const [reconObject, setReconObject] = useState('stabilized_v2');
+  const [reconObject, setReconObject] = useState(isLive ? '' : 'stabilized_v2');
   const [reconTrusted, setReconTrusted] = useState(true);
   const [reconStatus, setReconStatus] = useState<{ text: string; ok: boolean | null }>({
     text: 'POST /reconsolidate',
@@ -65,7 +71,9 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
 
   async function handleSimulateCompletion() {
     if (isLive && onRecallText) {
+      if (!cueQuery.trim()) return;
       const live = await onRecallText(cueQuery);
+      setLiveResult(live);
       if (live) {
         setVerified(live.verified);
         setConfidence(live.confidence);
@@ -158,7 +166,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
             htmlFor="cue-query-input"
             className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant whitespace-nowrap"
           >
-            Partial Cue
+            {isLive ? 'Frage' : 'Partial Cue'}
           </label>
         </div>
         <input
@@ -170,7 +178,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
             if (e.key === 'Enter') handleSimulateCompletion();
           }}
           className="flex-1 min-w-[220px] bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-label text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none"
-          placeholder="Enter partial memory cue or sequence anchor..."
+          placeholder={isLive ? 'Wonach suchst du in deinen Notizen?' : 'Enter partial memory cue or sequence anchor...'}
         />
         <button
           type="button"
@@ -178,7 +186,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
           className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Zap className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Simulate Pattern Completion</span>
+          <span>{isLive ? 'Suchen' : 'Simulate Pattern Completion'}</span>
         </button>
       </section>
 
@@ -198,6 +206,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
                 </span>
               </div>
 
+              {(!isLive || liveResult) && (
               <span
                 role="status"
                 className={`shrink-0 inline-flex items-center gap-2 px-3 py-1 rounded-full border ${
@@ -211,14 +220,19 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
                   aria-hidden="true"
                 />
                 <span className="font-mono text-caption tabular-nums">
-                  {verified ? `VERIFIED · ${confidence.toFixed(2)}` : `RECONSTRUCTED / UNCERTAIN · ${confidence.toFixed(2)}`}
+                  {liveResult
+                    ? liveResult.verdict
+                    : verified
+                      ? `VERIFIED · ${confidence.toFixed(2)}`
+                      : `RECONSTRUCTED / UNCERTAIN · ${confidence.toFixed(2)}`}
                 </span>
               </span>
+              )}
             </header>
 
             <div className="bg-surface border border-outline-variant rounded-lg p-4 flex flex-col gap-2">
               <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
-                Retrieved Episodic Trace
+                {isLive ? 'Bester Treffer' : 'Retrieved Episodic Trace'}
               </span>
               <p className="text-label leading-5 text-on-surface">{answerText}</p>
             </div>
@@ -307,6 +321,7 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
             </section>
 
             {/* Reconstructed Gap Ratio Bar */}
+            {(!isLive || liveResult) && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
@@ -329,9 +344,11 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
                 </span>
               </div>
             </div>
+            )}
           </div>
 
-          {/* 64-Bit SDR Activation Grid */}
+          {/* Gezeichnetes Beispielmuster, nicht die Bits der gefundenen Notiz. */}
+          {!isLive && (
           <section
             aria-label="64-bit Sparse Distributed Representation"
             className="bg-surface border border-outline-variant rounded-lg p-4 flex flex-col gap-3"
@@ -378,16 +395,19 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
               })}
             </div>
           </section>
+          )}
         </article>
 
         {/* Right Panel (5/11): Source-Monitoring & Conflict Lineage */}
+        {(!isLive || liveResult) && (
         <article className="@5xl:col-span-5 bg-surface-container-low border border-outline-variant rounded-lg p-5 flex flex-col justify-between gap-5">
           <div className="flex flex-col gap-4">
             <header className="flex items-center justify-between gap-2">
-              <h2 className="text-body font-semibold text-on-surface">Source-Monitoring &amp; Conflict Lineage</h2>
-              <span className="font-mono text-caption text-verified">ATTESTED</span>
+              <h2 className="text-body font-semibold text-on-surface">{isLive ? 'Herkunft' : 'Source-Monitoring & Conflict Lineage'}</h2>
+              {!isLive && <span className="font-mono text-caption text-verified">ATTESTED</span>}
             </header>
 
+            {!isLive && (
             <div className="bg-surface border border-outline-variant rounded-lg p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
@@ -404,29 +424,35 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
               </div>
               <p className="font-mono text-caption text-on-surface break-all tabular-nums">{shaDigest}</p>
             </div>
+            )}
 
             <div className="bg-surface border border-outline-variant rounded-lg divide-y divide-outline-variant">
               <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-label text-on-surface-variant">Source Origin</span>
+                <span className="text-label text-on-surface-variant">{isLive ? 'Gespeichert von' : 'Source Origin'}</span>
                 <span className="font-mono text-caption text-on-surface">{sourceOrigin}</span>
               </div>
               <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-label text-on-surface-variant">Trust Tier</span>
+                <span className="text-label text-on-surface-variant">{isLive ? 'Vertrauensstufe' : 'Trust Tier'}</span>
                 <span className="font-mono text-caption text-verified tabular-nums">
-                  {trustTier.toFixed(2)} · {trustTier >= 0.75 ? 'Tier 1 Hardware' : 'External Unverified'}
+                  {liveResult
+                    ? (liveResult.trustBucket ?? '–')
+                    : `${trustTier.toFixed(2)} · ${trustTier >= 0.75 ? 'Tier 1 Hardware' : 'External Unverified'}`}
                 </span>
               </div>
               <div className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="text-label text-on-surface-variant">Sequence Epoch</span>
-                <span className="font-mono text-caption text-primary tabular-nums">{sequenceEpoch}</span>
+                <span className="text-label text-on-surface-variant">{isLive ? 'Notiz' : 'Sequence Epoch'}</span>
+                <span className="font-mono text-caption text-primary tabular-nums">{liveResult ? (liveResult.matchedTraceId ?? '–') : sequenceEpoch}</span>
               </div>
+              {!isLive && (
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-label text-on-surface-variant">Replay Consolidation</span>
                 <span className="font-mono text-caption text-on-surface tabular-nums">2 cycles · 0 drift</span>
               </div>
+              )}
             </div>
           </div>
 
+          {!isLive && (
           <section
             aria-label="Conflict Quarantine Alert"
             className="bg-quarantined-container border border-quarantined rounded-lg p-4 flex flex-col gap-2"
@@ -453,7 +479,9 @@ export function RetrievalAudit({ state, isLive = false, onRecallText, onReconsol
               </span>
             </div>
           </section>
+          )}
         </article>
+        )}
       </section>
     </div>
   );

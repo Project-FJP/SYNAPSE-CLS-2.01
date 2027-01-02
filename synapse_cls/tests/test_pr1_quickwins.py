@@ -299,7 +299,7 @@ def test_write_methods_call_sync_if_stale_under_lock(
     try:
         engine.unlearn_tag("system_admin", "nonexistent")
         assert len(calls) == 1
-        engine.execute_pruning_cycle("system_admin", compress_only=True)
+        engine.execute_pruning_cycle("system_admin")
         assert len(calls) == 2
         engine.purge_expired_soft_deletes()
         assert len(calls) == 3

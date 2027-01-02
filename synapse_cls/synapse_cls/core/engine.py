@@ -844,12 +844,10 @@ class SynapseEngine:
         self,
         agent_id: str = "system_admin",
         retention_threshold: float | None = None,
-        compress_only: bool = False,
     ) -> PruningResult:
         return self.retention.execute_pruning_cycle(
             agent_id=agent_id,
             retention_threshold=retention_threshold,
-            compress_only=compress_only,
         )
 
     def unlearn_tag(
