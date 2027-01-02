@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from synapse_cls.core.semantic import SemanticNodeRecord
     from synapse_cls.core.storage import WriteTransactionContext
 
+# Unter dieser Kennung speichern der Obsidian-Abgleich und die Oberfläche, was der Mensch selbst eingetragen hat.
+_BY_HAND = "system_admin"
+
 # Bedingung für conflict_links c: Widersprüche mit einer ersetzten Notiz ruhen, solange die Korrektur gilt.
 CONFLICT_IS_CURRENT = """
     NOT EXISTS (
@@ -132,7 +135,11 @@ class CorrectionService:
     def _note(conn: sqlite3.Connection, episode_id: str, scope: ScopeContext, acl: ScopeACL | None) -> sqlite3.Row:
         row = conn.execute(
             """
-            SELECT episode_id, user_id, trust_bucket, superseded_at_iso, superseded_by_id
+            SELECT episode_id, agent_id, user_id, trust_bucket, superseded_at_iso, superseded_by_id,
+                   EXISTS (
+                       SELECT 1 FROM hippocampal_indices h
+                       WHERE h.episode_id = episodic_traces.episode_id AND h.is_protected = 1
+                   ) AS is_protected
             FROM episodic_traces
             WHERE episode_id = ? AND tenant_id = ? AND project_id = ?
               AND status = 'ACTIVE' AND soft_deleted_at_iso IS NULL
@@ -145,7 +152,14 @@ class CorrectionService:
         return row
 
     def _require_trust(self, agent_id: str, trust: TrustBucket, note: Mapping[str, Any]) -> None:
-        if TrustBucket(note["trust_bucket"]).rank > trust.rank:
+        needed = TrustBucket(note["trust_bucket"])
+        if note["is_protected"]:
+            needed = TrustBucket.TRUSTED_INTERNAL
+        elif needed is TrustBucket.TRUSTED_INTERNAL and note["agent_id"] != _BY_HAND:
+            # Hermes schreibt mit der höchsten Stufe. Ohne diese Ausnahme könnte kein anderes Programm seine Fehler
+            # berichtigen; die alte Notiz bleibt im Verlauf, und undo_correction holt sie zurück.
+            needed = TrustBucket.VERIFIED_AGENT
+        if needed.rank > trust.rank:
             raise GovernanceDeniedError(
                 f"Note {note['episode_id']!r} was entered by a more trusted source than {agent_id!r}. "
                 "Ask the user to change it in SYNAPSE or Obsidian."

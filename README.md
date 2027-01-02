@@ -22,7 +22,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 ## Corrections (not released yet)
 
 * **A correction replaces the old note:** `remember(text=..., corrects=<record_id>)` takes the wrong note out of recall, session start and vault for every connected program, also for free sentences. Before, both versions came back.
-* **Nothing is deleted:** The old note stays in the history, and `undo_correction` brings it back. Programs cannot replace notes from a more trusted source, such as notes written by hand in Obsidian.
+* **Nothing is deleted:** The old note stays in the history, and `undo_correction` brings it back. Connected programs can correct each other's notes, including those from Hermes. They cannot replace protected notes or notes you wrote or edited by hand in Obsidian.
 
 ## Memory rules (not released yet)
 

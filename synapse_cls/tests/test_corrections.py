@@ -140,6 +140,30 @@ def test_a_rejected_correction_stores_nothing(engine: SynapseEngine) -> None:
     assert found(engine, "Wie heißt der Hund?") == [by_hand]
 
 
+def test_programs_correct_each_other_but_not_the_human(engine: SynapseEngine) -> None:
+    """Hermes schreibt mit der höchsten Stufe; seine Fehler muss trotzdem jedes verbundene Programm berichtigen können."""
+    old = note(engine, "Der Drucker steht im Keller", agent="hermes")
+    new = note(engine, "Der Drucker steht im Büro", corrects=old)
+    assert found(engine, "Wo steht der Drucker?") == [new]
+    engine.undo_correction("claude", new)
+    assert found(engine, "Wo steht der Drucker?") == [old]
+
+    # Von Hand in Obsidian geändert: Ab jetzt ist es die Notiz des Menschen.
+    engine.reconsolidate(agent_id="system_admin", target_episode_id=old, new_triples=[], new_text="Der Drucker steht im Flur")
+    protected = note(engine, "Der Hund heißt Bello", agent="hermes", is_protected=True)
+    for target in (old, protected):
+        with pytest.raises(GovernanceDeniedError, match="more trusted source"):
+            note(engine, "Das stimmt nicht mehr", corrects=target)
+
+    from_hermes = note(engine, "Das Backup läuft jeden Montag", agent="hermes")
+    engine.update_agent_policy(
+        admin_agent_id="system_admin", target_agent_id="gast", max_trust_bucket=TrustBucket.UNVERIFIED_CHAT,
+        can_write=True, can_reconsolidate=False, can_unlearn=False,
+    )
+    with pytest.raises(GovernanceDeniedError, match="more trusted source"):
+        note(engine, "Das Backup läuft nie", agent="gast", corrects=from_hermes)
+
+
 def test_an_untrusted_note_does_not_replace_anything(engine: SynapseEngine) -> None:
     old_id = note(engine, "Der Hund heißt Bello")
     result = engine.remember(
