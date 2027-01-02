@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.semantic import SemanticEdgeRecord, SemanticNodeRecord
 from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT, current_triples, superseded_ids
+from synapse_cls.core.services.learned import current_notes, failed_actions, learned
 from synapse_cls.core.temporal_models import (
     matches_bitemporal_window,
     normalize_iso_utc,
@@ -779,6 +780,7 @@ class ReasoningService:
                 (now_iso,),
             ).fetchall()
             outdated = superseded_ids(rconn, resolve_scope(None))
+            lessons = learned(current_notes(rconn, now_iso, only_learned=True), failed_actions(rconn))
 
         trusted_facts: list[str] = []
         seen_f: set[tuple[str, str, str]] = set()
@@ -809,6 +811,12 @@ class ReasoningService:
             f"| {len(policies)} Routinen | {open_conflicts} offene Konflikte | {hyp_count} Hypothesen"
         )
         body_lines: list[str] = []
+        if lessons:
+            body_lines.append("## Korrekturen und Erfahrungen")
+            for note in lessons[:5]:
+                text = note.text if len(note.text) <= 200 else note.text[:196].rstrip() + " ..."
+                body_lines.append(f"- {note.kind}: {text}")
+
         if open_conflicts > 0:
             body_lines.append("## Offene Konflikte")
             for c in self.list_open_conflicts_detailed(limit=3):
