@@ -47,7 +47,9 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
   });
 
   // Policy Match
-  const [matchedPolicy, setMatchedPolicy] = useState<ProceduralPolicy>(state.policies[0]);
+  // Leer bei frischer Datenbank: Bis eine Policy gelernt ist, zeigt der Abschnitt einen Hinweis statt abzustürzen.
+  const [matchedPolicy, setMatchedPolicy] = useState<ProceduralPolicy | undefined>(state.policies[0]);
+  const shownPolicy = matchedPolicy ?? state.policies[0];
 
   function addChip(raw: string) {
     const clean = raw.trim();
@@ -122,13 +124,13 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
     }
     const selected = selectMatchingPolicy(state, tokens);
     setMatchedPolicy(selected);
-    onNotify(`Policy ${selected.policyId} ausgewählt (Demo)`);
+    onNotify(selected ? `Policy ${selected.policyId} ausgewählt (Demo)` : 'Noch keine Policy gelernt');
   }
 
   const passBadgeCls =
-    'inline-flex items-center px-2 py-0.5 rounded-full bg-verified-container border border-verified text-on-verified-container font-mono text-[11px] shrink-0';
+    'inline-flex items-center px-2 py-1 rounded-full bg-verified-container border border-verified text-on-verified-container font-mono text-caption shrink-0';
   const failBadgeCls =
-    'inline-flex items-center px-2 py-0.5 rounded-full bg-quarantined-container border border-quarantined text-on-quarantined-container font-mono text-[11px] shrink-0';
+    'inline-flex items-center px-2 py-1 rounded-full bg-quarantined-container border border-quarantined text-on-quarantined-container font-mono text-caption shrink-0';
 
   const serializedPreview = JSON.stringify(
     {
@@ -146,7 +148,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
       {/* Top Scenario Selector Bar */}
       <section
         aria-label="Simulation Scenarios"
-        className="bg-surface-container-low border border-outline-variant rounded-[8px] p-4 flex flex-wrap items-center justify-between gap-3"
+        className="bg-surface-container-low border border-outline-variant rounded-lg p-4 flex flex-wrap items-center justify-between gap-3"
       >
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {(Object.keys(SIMULATION_SCENARIOS) as ScenarioKey[]).map((key) => {
@@ -157,7 +159,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                 key={key}
                 type="button"
                 onClick={() => handleSelectScenario(key)}
-                className={`px-3 py-1 rounded-full border font-mono text-[11px] whitespace-nowrap transition-colors duration-120 cursor-pointer ${
+                className={`px-3 py-1 rounded-full border font-mono text-caption whitespace-nowrap transition-colors ${
                   isActive
                     ? 'bg-primary-container border-primary text-on-primary-container'
                     : 'bg-surface border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-outline'
@@ -172,7 +174,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
         <button
           type="button"
           onClick={handleRunSimulation}
-          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-[6px] bg-primary text-on-primary text-[13px] font-medium whitespace-nowrap transition-colors duration-120 hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
+          className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-primary text-on-primary text-label font-medium whitespace-nowrap transition-colors hover:bg-on-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <Play className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Run Trace Simulation</span>
@@ -180,32 +182,32 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
       </section>
 
       {/* Split Workspace (5/11 Left, 6/11 Right) */}
-      <section aria-label="Sensory Frame Builder and Pipeline Log" className="grid grid-cols-1 xl:grid-cols-11 gap-5 flex-1 items-stretch">
+      <section aria-label="Sensory Frame Builder and Pipeline Log" className="grid grid-cols-1 @5xl:grid-cols-11 gap-5 flex-1 items-stretch">
         {/* Left Panel: Input Sensory Frame Builder */}
-        <article className="xl:col-span-5 bg-surface-container-low border border-outline-variant rounded-[8px] p-5 flex flex-col justify-between gap-4">
+        <article className="@5xl:col-span-5 bg-surface-container-low border border-outline-variant rounded-lg p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-col gap-4">
             <header className="flex items-center justify-between gap-2">
-              <h2 className="text-[14px] font-semibold text-on-surface">Input Sensory Frame Builder</h2>
-              <span className="font-mono text-[11px] text-primary">JSON SCHEMA v2</span>
+              <h2 className="text-body font-semibold text-on-surface">Input Sensory Frame Builder</h2>
+              <span className="font-mono text-caption text-primary">JSON SCHEMA v2</span>
             </header>
 
             <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="input-modality-chip" className="font-mono text-[11px] text-on-surface-variant">
+              <div className="flex flex-col gap-2">
+                <label htmlFor="input-modality-chip" className="font-mono text-caption text-on-surface-variant">
                   Tokens / Tags (Enter zum Hinzufügen)
                 </label>
-                <div className="flex flex-wrap gap-1.5 p-2 rounded-[6px] bg-surface border border-outline-variant min-h-[38px]">
+                <div className="flex flex-wrap gap-2 p-2 rounded-md bg-surface border border-outline-variant min-h-[38px]">
                   {modalityChips.map((chip) => (
                     <span
                       key={chip}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-primary-container border border-primary text-on-primary-container font-mono text-[11px]"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-sm bg-primary-container border border-primary text-on-primary-container font-mono text-caption"
                     >
                       <span>{chip}</span>
                       <button
                         type="button"
                         onClick={() => removeChip(chip)}
                         aria-label={`Tag ${chip} entfernen`}
-                        className="hover:text-quarantined cursor-pointer"
+                        className="hover:text-quarantined"
                       >
                         <X className="w-3 h-3" aria-hidden="true" />
                       </button>
@@ -224,13 +226,13 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                         }
                       }}
                       placeholder="z. B. port:9443"
-                      className="flex-1 bg-transparent font-mono text-[11px] text-on-surface focus:outline-none"
+                      className="flex-1 bg-transparent font-mono text-caption text-on-surface focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => addChip(chipDraft)}
                       aria-label="Tag hinzufügen"
-                      className="p-0.5 rounded-[4px] text-primary hover:bg-surface-container cursor-pointer"
+                      className="p-1 rounded-sm text-primary hover:bg-surface-container"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -239,14 +241,14 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
               </div>
 
               <div className="flex flex-col gap-1">
-                <label htmlFor="input-predicate" className="font-mono text-[11px] text-on-surface-variant">
+                <label htmlFor="input-predicate" className="font-mono text-caption text-on-surface-variant">
                   Kanonisches Prädikat (Relation)
                 </label>
                 <select
                   id="input-predicate"
                   value={selectedPredicate}
                   onChange={(e) => setSelectedPredicate(e.target.value)}
-                  className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-1.5 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+                  className="w-full bg-surface border border-outline-variant rounded-md px-3 py-1 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
                 >
                   {CANONICAL_PREDICATE_NAMES.map((pred) => (
                     <option key={pred} value={pred}>
@@ -257,7 +259,7 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
               </div>
 
               <div className="flex flex-col gap-1">
-                <label htmlFor="input-place" className="font-mono text-[11px] text-on-surface-variant">
+                <label htmlFor="input-place" className="font-mono text-caption text-on-surface-variant">
                   place_anchor_id
                 </label>
                 <input
@@ -265,12 +267,12 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                   type="text"
                   value={placeAnchorId}
                   onChange={(e) => setPlaceAnchorId(e.target.value)}
-                  className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+                  className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
                 />
               </div>
 
               <div className="flex flex-col gap-1">
-                <label htmlFor="input-source" className="font-mono text-[11px] text-on-surface-variant">
+                <label htmlFor="input-source" className="font-mono text-caption text-on-surface-variant">
                   source_origin
                 </label>
                 <input
@@ -278,13 +280,13 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                   type="text"
                   value={sourceOrigin}
                   onChange={(e) => setSourceOrigin(e.target.value)}
-                  className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+                  className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="input-verification" className="font-mono text-[11px] text-on-surface-variant">
+                  <label htmlFor="input-verification" className="font-mono text-caption text-on-surface-variant">
                     verification_status
                   </label>
                   <input
@@ -292,11 +294,11 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                     type="text"
                     value={verificationStatus}
                     onChange={(e) => setVerificationStatus(e.target.value)}
-                    className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[11px] text-verified focus:border-primary focus:outline-none"
+                    className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-verified focus:border-primary focus:outline-none"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="input-reward" className="font-mono text-[11px] text-on-surface-variant">
+                  <label htmlFor="input-reward" className="font-mono text-caption text-on-surface-variant">
                     reward_outcome
                   </label>
                   <input
@@ -304,18 +306,18 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
                     type="text"
                     value={rewardOutcome}
                     onChange={(e) => setRewardOutcome(e.target.value)}
-                    className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-2 font-mono text-[11px] text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                    className="w-full bg-surface border border-outline-variant rounded-md px-3 py-2 font-mono text-caption text-on-surface tabular-nums focus:border-primary focus:outline-none"
                   />
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="bg-surface border border-outline-variant rounded-[8px] p-3 flex flex-col gap-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant">
+          <div className="bg-surface border border-outline-variant rounded-lg p-3 flex flex-col gap-1">
+            <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
               Serialized Frame
             </span>
-            <pre className="font-mono text-[11px] text-on-surface-variant overflow-x-auto leading-relaxed">
+            <pre className="font-mono text-caption text-on-surface-variant overflow-x-auto leading-relaxed">
               {serializedPreview}
             </pre>
           </div>
@@ -323,39 +325,39 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
           {/* Quick Free-Text Encode */}
           <section
             aria-label="Quick Free-Text Encode"
-            className="bg-surface border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+            className="bg-surface border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
           >
             <header className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant">
+              <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
                 Quick Free-Text Encode
               </span>
-              <span className="font-mono text-[11px] text-primary">POST /remember</span>
+              <span className="font-mono text-caption text-primary">POST /remember</span>
             </header>
             <input
               type="text"
               value={freeText}
               onChange={(e) => setFreeText(e.target.value)}
               aria-label="Free-text fact input"
-              className="w-full bg-surface-container-low border border-outline-variant rounded-[4px] px-2.5 py-1.5 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+              className="w-full bg-surface-container-low border border-outline-variant rounded-sm px-3 py-1 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
             />
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
                 value={ftSource}
                 onChange={(e) => setFtSource(e.target.value)}
                 aria-label="source_origin"
-                className="bg-surface-container-low border border-outline-variant rounded-[4px] px-2.5 py-1 font-mono text-[11px] text-on-surface focus:border-primary focus:outline-none"
+                className="bg-surface-container-low border border-outline-variant rounded-sm px-3 py-1 font-mono text-caption text-on-surface focus:border-primary focus:outline-none"
               />
               <input
                 type="text"
                 value={ftTrust}
                 onChange={(e) => setFtTrust(e.target.value)}
                 aria-label="source_trust_tier"
-                className="bg-surface-container-low border border-outline-variant rounded-[4px] px-2.5 py-1 font-mono text-[11px] text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                className="bg-surface-container-low border border-outline-variant rounded-sm px-3 py-1 font-mono text-caption text-on-surface tabular-nums focus:border-primary focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-1.5 font-mono text-[11px] text-on-surface-variant cursor-pointer">
+              <label className="inline-flex items-center gap-2 font-mono text-caption text-on-surface-variant">
                 <input
                   type="checkbox"
                   checked={ftTrustedInternal}
@@ -367,13 +369,13 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
               <button
                 type="button"
                 onClick={handleExtractAndEncode}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-primary text-on-primary font-mono text-[11px] font-medium hover:bg-on-primary-container transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-primary text-on-primary font-mono text-caption font-medium hover:bg-on-primary-container transition-colors"
               >
                 <span>Extract &amp; Encode</span>
               </button>
             </div>
             <p
-              className={`font-mono text-[11px] tabular-nums ${
+              className={`font-mono text-caption tabular-nums ${
                 ftResult.ok === true
                   ? 'text-verified'
                   : ftResult.ok === false
@@ -387,33 +389,33 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
         </article>
 
         {/* Right Panel: Step-by-Step Pipeline Execution Log */}
-        <article className="xl:col-span-6 bg-surface-container-low border border-outline-variant rounded-[8px] p-5 flex flex-col justify-between gap-4">
+        <article className="@5xl:col-span-6 bg-surface-container-low border border-outline-variant rounded-lg p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-col gap-4">
             <header className="flex items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-[14px] font-semibold text-on-surface">
+              <div className="flex flex-col gap-1">
+                <h2 className="text-body font-semibold text-on-surface">
                   Step-by-Step Pipeline Execution Log
                 </h2>
-                <p className="text-[12px] text-on-surface-variant">{scenario.subtitle}</p>
+                <p className="text-label text-on-surface-variant">{scenario.subtitle}</p>
               </div>
               <span className={scenario.overall === 'PASS' ? passBadgeCls : failBadgeCls}>
                 {scenario.overall}
               </span>
             </header>
 
-            <ol className="flex flex-col gap-2.5">
+            <ol className="flex flex-col gap-3">
               {scenario.steps.map((st, idx) => (
                 <li
                   key={st.title}
-                  className="bg-surface border border-outline-variant rounded-[8px] p-3 flex items-start justify-between gap-3"
+                  className="bg-surface border border-outline-variant rounded-lg p-3 flex items-start justify-between gap-3"
                 >
                   <div className="flex items-start gap-3 min-w-0">
-                    <span className="w-6 h-6 rounded-full bg-primary-container border border-primary text-on-primary-container font-mono text-[11px] flex items-center justify-center shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-primary-container border border-primary text-on-primary-container font-mono text-caption flex items-center justify-center shrink-0">
                       {idx + 1}
                     </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <h3 className="text-[14px] font-semibold text-on-surface">{st.title}</h3>
-                      <p className="font-mono text-[11px] text-on-surface-variant tabular-nums">{st.detail}</p>
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <h3 className="text-body font-semibold text-on-surface">{st.title}</h3>
+                      <p className="font-mono text-caption text-on-surface-variant tabular-nums">{st.detail}</p>
                     </div>
                   </div>
                   <span className={st.status === 'PASS' ? passBadgeCls : failBadgeCls}>{st.status}</span>
@@ -424,40 +426,45 @@ export function TraceSimulator({ state, isLive = false, onEncodeFreeText, onQuer
 
           <section
             aria-label="Matched Procedural Policy"
-            className="bg-surface border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+            className="bg-surface border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
           >
             <header className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-[0.02em] text-on-surface-variant">
+              <span className="text-caption font-medium uppercase tracking-[0.02em] text-on-surface-variant">
                 Matched Procedural Policy
               </span>
               <button
                 type="button"
                 onClick={handleQueryPolicy}
-                className="font-mono text-[11px] text-primary hover:text-on-primary-container transition-colors cursor-pointer"
+                className="font-mono text-caption text-primary hover:text-on-primary-container transition-colors"
               >
                 Query /api/policy/select
               </button>
             </header>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[12px] text-on-surface-variant">policy_id</span>
-                <span className="font-mono text-[11px] text-on-surface truncate">
-                  {matchedPolicy.policyId}
-                </span>
+            {shownPolicy ? (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="flex flex-col gap-1">
+                  <span className="text-label text-on-surface-variant">policy_id</span>
+                  <span className="font-mono text-caption text-on-surface truncate">{shownPolicy.policyId}</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <span className="text-label text-on-surface-variant">q_value_estimate</span>
+                  <span className="font-mono text-caption text-verified tabular-nums">
+                    {shownPolicy.qValueEstimate.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <span className="text-label text-on-surface-variant">action_sequence</span>
+                  <span className="font-mono text-caption text-primary truncate">
+                    [{shownPolicy.actionSequence.join(', ')}]
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[12px] text-on-surface-variant">q_value_estimate</span>
-                <span className="font-mono text-[11px] text-verified tabular-nums">
-                  {matchedPolicy.qValueEstimate.toFixed(2)}
-                </span>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[12px] text-on-surface-variant">action_sequence</span>
-                <span className="font-mono text-[11px] text-primary truncate">
-                  [{matchedPolicy.actionSequence.join(', ')}]
-                </span>
-              </div>
-            </div>
+            ) : (
+              <p className="text-label text-on-surface-variant">
+                Noch keine Procedural Policy gelernt. Sie entstehen aus bewerteten Handlungen
+                (<code className="font-mono text-caption">record_action_outcome</code>).
+              </p>
+            )}
           </section>
         </article>
       </section>

@@ -32,6 +32,9 @@ export function getOsBridgeToken(): string | undefined {
   return undefined;
 }
 
+/** Nur server.ts setzt das Token ein; ohne Token kommt die Seite vom Python-Server (Desktop-App) oder statisch. */
+export const hasOsBridge: boolean = Boolean(getOsBridgeToken());
+
 async function requestJson<T>(
   url: string,
   init?: RequestInit,
@@ -42,9 +45,11 @@ async function requestJson<T>(
       `timeoutMs muss in (0, ${MAX_OS_TIMEOUT_MS}] liegen, erhalten: ${timeoutMs}`
     );
   }
-  const headers = new Headers(init?.headers ?? {});
   const osToken = getOsBridgeToken();
-  if (osToken && !headers.has('X-Synapse-OS-Token')) {
+  // Ohne Bridge gäbe es nur 401/404 vom Python-Server, also gar nicht erst anfragen.
+  if (!osToken) throw new Error('Keine OS-Bridge: nur mit dem Node-Server verfügbar (npm run dev / npm start).');
+  const headers = new Headers(init?.headers ?? {});
+  if (!headers.has('X-Synapse-OS-Token')) {
     headers.set('X-Synapse-OS-Token', osToken);
   }
   const res = await fetch(url, {

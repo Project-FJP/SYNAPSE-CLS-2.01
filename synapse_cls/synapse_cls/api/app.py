@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.routing import Match, Mount
 
 from synapse_cls.backups import BackupError, Backups
@@ -49,7 +49,7 @@ from synapse_cls.core.temporal_models import (
     MemoryPresetConfig,
     TemporalSemanticTriple,
 )
-from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_PATH, LaunchCodes
+from synapse_cls.desktop import LAUNCH_CODE_PATH, LAUNCH_FOCUS_PATH, LAUNCH_PATH, LaunchCodes
 from synapse_cls.eval.runner import run_eval_suite
 from synapse_cls.hermes_memory import HermesMemory
 from synapse_cls.integrations import IntegrationError, Integrations
@@ -84,6 +84,7 @@ from synapse_cls.ops import (
     resolve_allowed_vault_dirs,
     sync_obsidian_vault,
 )
+from synapse_cls.ui_state import UiState
 from synapse_cls.updates import Updater
 from synapse_cls.vault import VaultError, VaultSync
 from synapse_cls.version import __version__
@@ -97,6 +98,9 @@ _DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
 
 
 class RememberRequest(BaseModel):
+    # Ein vertippter Feldname soll auffallen, statt Inhalt still zu verlieren.
+    model_config = ConfigDict(extra="forbid")
+
     agent_id: str
     tenant_id: str = "default"
     project_id: str = "default"
@@ -120,6 +124,9 @@ class RememberRequest(BaseModel):
 
 
 class RecallRequest(BaseModel):
+    # Ein vertippter Feldname soll auffallen, statt Inhalt still zu verlieren.
+    model_config = ConfigDict(extra="forbid")
+
     query_text: str | None = None
     symbols: list[str] | dict[str, Any] | None = None
     triples: list[SemanticTriple] | None = None
@@ -369,6 +376,10 @@ class VaultRequest(BaseModel):
     path: str = Field(default="", max_length=1024)
 
 
+class UiStateRequest(BaseModel):
+    values: dict[str, str]
+
+
 class UpdateRequest(BaseModel):
     action: Literal["check", "install", "restart"]
 
@@ -428,6 +439,8 @@ def create_app(
     updater: Updater | None = None,
     backups: Backups | None = None,
     vault: VaultSync | None = None,
+    focus_callback: Callable[[], None] | None = None,
+    ui_state: UiState | None = None,
 ) -> FastAPI:
     raw_token = api_token if api_token is not None else os.environ.get("SYNAPSE_API_TOKEN", "")
     effective_token = raw_token.strip() or None
@@ -503,7 +516,10 @@ def create_app(
             if (
                 request.method == "OPTIONS"
                 or request.url.path == "/health"
-                or (launch_codes is not None and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH})
+                or (
+                    launch_codes is not None
+                    and request.url.path in {LAUNCH_PATH, LAUNCH_CODE_PATH, LAUNCH_FOCUS_PATH}
+                )
                 or _is_public_ui_file(request)
             ):
                 return await call_next(request)
@@ -576,6 +592,16 @@ def create_app(
             if not launch_codes.knows(req.secret):
                 raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
             return {"code": launch_codes.issue()}
+
+        if focus_callback is not None:
+
+            @app.post(LAUNCH_FOCUS_PATH)
+            def api_launch_focus(req: LaunchCodeRequest) -> dict[str, bool]:
+                # Ein zweiter Doppelklick holt das offene Fenster nach vorne, statt einen zweiten Server zu starten.
+                if not launch_codes.knows(req.secret):
+                    raise HTTPException(status_code=403, detail="Unbekannte Instanz.")
+                focus_callback()
+                return {"focused": True}
 
     @app.get("/api/meaning")
     def api_meaning() -> dict[str, Any]:
@@ -678,6 +704,25 @@ def create_app(
         except (VaultError, BackupError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return active_vault.status()
+
+    def _require_ui_state() -> UiState:
+        if ui_state is None:
+            raise HTTPException(status_code=404, detail="Hier merkt sich der Server keine Werte der Oberfläche.")
+        return ui_state
+
+    @app.get("/api/ui-state")
+    def api_ui_state() -> dict[str, Any]:
+        return {"values": _require_ui_state().load()}
+
+    @app.put("/api/ui-state")
+    def api_save_ui_state(req: UiStateRequest) -> dict[str, Any]:
+        try:
+            _require_ui_state().save(req.values)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Werte nicht gespeichert: {exc}") from exc
+        return {"saved": True}
 
     @app.get("/api/update")
     def api_update() -> dict[str, Any]:

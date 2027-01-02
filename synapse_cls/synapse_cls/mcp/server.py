@@ -243,7 +243,7 @@ def _structured_error(exc: Exception) -> dict[str, str]:
         return {
             "error": msg,
             "code": "INVALID_ARGUMENT",
-            "hint": "Check allowed enum values and path/numeric constraints in the tool schema.",
+            "hint": "Use the exact parameter names of the tool schema (unknown names are ignored) and check allowed values.",
         }
     return {
         "error": f"{type(exc).__name__}: {exc}",

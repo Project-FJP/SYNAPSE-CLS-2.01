@@ -24,6 +24,9 @@ meaning = [
     "onnxruntime>=1.20",
     "tokenizers>=0.20,<1",
 ]
+desktop = [
+    "pywebview>=5.3",
+]
 mcp = [
     "mcp>=1.0",
     "ruamel.yaml>=0.18,<1",

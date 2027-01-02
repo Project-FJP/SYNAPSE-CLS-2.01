@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeMeaning, type MeaningStatus } from '../engine/meaningSearch';
+import { BusyText } from './Busy';
 
 const PATH = '/api/meaning';
 const POLL_MS = 1_000;
@@ -50,18 +51,18 @@ export function MeaningSearchPanel({ apiBase }: MeaningSearchPanelProps) {
   }
 
   const isError = requestError !== null || view?.tone === 'error';
-  const text =
+  const text: ReactNode =
     requestError ??
     view?.text ??
-    (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.');
+    (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.');
 
   return (
     <section
       aria-labelledby="meaning-search-title"
-      className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+      className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="meaning-search-title" className="text-[12px] font-medium text-on-surface">
+        <h3 id="meaning-search-title" className="text-label font-medium text-on-surface">
           Suche nach Bedeutung
         </h3>
         {view?.action && (
@@ -69,17 +70,17 @@ export function MeaningSearchPanel({ apiBase }: MeaningSearchPanelProps) {
             type="button"
             disabled={sending}
             onClick={() => void handleSwitch(view.action!.enable)}
-            className="px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer"
+            className="px-3 py-1 rounded-md bg-surface-container border border-outline-variant text-label text-on-surface hover:border-primary disabled:opacity-50"
           >
             {view.action.label}
           </button>
         )}
       </div>
-      <p className="text-[11px] text-on-surface-variant">
+      <p className="text-label text-on-surface-variant">
         Findet Notizen auch dann, wenn die Frage andere Wörter benutzt. Braucht rund 500 MB Arbeitsspeicher je
         laufendem SYNAPSE-Prozess und gilt sofort für alle.
       </p>
-      <p role="status" className={`text-[12px] ${isError ? 'text-quarantined' : 'text-on-surface'}`}>
+      <p role="status" className={`text-label ${isError ? 'text-quarantined' : 'text-on-surface'}`}>
         {text}
       </p>
       {view?.progress && (

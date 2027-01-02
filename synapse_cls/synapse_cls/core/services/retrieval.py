@@ -250,6 +250,8 @@ class RetrievalService:
         as_of_event_iso: str | None = None,
         as_of_write_iso: str | None = None,
     ) -> RecallResult:
+        if not ((query_text or "").strip() or symbols or triples or context):
+            raise ValueError("Nothing to search for: pass the question in 'query_text' (or 'symbols' / 'triples').")
         eng = self._engine
         eng.ensure_ready()
         norm_as_of_event = normalize_iso_utc(as_of_event_iso)

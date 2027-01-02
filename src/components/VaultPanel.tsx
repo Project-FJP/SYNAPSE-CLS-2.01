@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getBackendJson, postBackendJson } from '../engine/apiClient';
 import { describeVault, type VaultStatus } from '../engine/vault';
+import { BusyText } from './Busy';
 
 const PATH = '/api/vault';
 const BUTTON =
-  'px-3 py-1.5 rounded-[6px] bg-surface-container border border-outline-variant text-[12px] text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer';
+  'px-3 py-1 rounded-md bg-surface-container border border-outline-variant text-label text-on-surface hover:border-primary disabled:opacity-50';
 
 interface VaultPanelProps {
   /** Adresse des verbundenen Backends; null ohne Verbindung. */
@@ -44,10 +45,10 @@ export function VaultPanel({ apiBase }: VaultPanelProps) {
   return (
     <section
       aria-labelledby="vault-title"
-      className="bg-surface-container-low border border-outline-variant rounded-[8px] p-3 flex flex-col gap-2"
+      className="bg-surface-container-low border border-outline-variant rounded-lg p-3 flex flex-col gap-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="vault-title" className="text-[12px] font-medium text-on-surface">
+        <h3 id="vault-title" className="text-label font-medium text-on-surface">
           Wissen in Obsidian
         </h3>
         {status?.path && (
@@ -61,19 +62,19 @@ export function VaultPanel({ apiBase }: VaultPanelProps) {
           </div>
         )}
       </div>
-      <p className="text-[11px] text-on-surface-variant">
+      <p className="text-label text-on-surface-variant">
         Jede Notiz liegt als Datei in deinem Vault. Was du dort im Ordner notes änderst oder neu anlegst, übernimmt
         SYNAPSE nach kurzer Zeit. Eine gelöschte Datei kommt wieder, die Notiz bleibt erhalten. Andere Dateien im Vault
         bleiben unberührt.
       </p>
       <p
         role="status"
-        className={`text-[12px] break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
+        className={`text-label break-words ${shown?.isError ? 'text-quarantined' : 'text-on-surface'}`}
       >
-        {shown?.text ?? (apiBase ? 'Status wird geladen ...' : 'Nur mit verbundenem Backend verfügbar.')}
+        {shown?.text ?? (apiBase ? <BusyText text="Status wird geladen …" /> : 'Nur mit verbundenem Backend verfügbar.')}
       </p>
       {status && status.problems.length > 0 && (
-        <ul className="text-[12px] text-on-surface list-disc pl-4 break-words max-h-40 overflow-y-auto">
+        <ul className="text-label text-on-surface list-disc pl-4 break-words max-h-40 overflow-y-auto">
           {status.problems.map((problem, index) => (
             <li key={index}>{problem}</li>
           ))}
@@ -81,13 +82,14 @@ export function VaultPanel({ apiBase }: VaultPanelProps) {
       )}
       {status && !status.path && chosen && (
         <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1 text-[12px] text-on-surface flex-1 basis-[280px] min-w-0">
+          <label className="flex flex-col gap-1 text-label text-on-surface flex-1 basis-[280px] min-w-0">
             Vault auswählen
             <select
               value={chosen}
               disabled={busy}
               onChange={(e) => setSelected(e.target.value)}
-              className="w-full bg-surface border border-outline-variant rounded-[6px] px-3 py-1.5 text-[12px] text-on-surface"
+              title={chosen}
+              className="w-full truncate bg-surface border border-outline-variant rounded-md px-3 py-1 text-label text-on-surface"
             >
               {status.vaults.map((vault) => (
                 <option key={vault} value={vault}>
