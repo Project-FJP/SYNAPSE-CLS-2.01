@@ -67,6 +67,8 @@ export interface IntegrationOverview {
   /** Die Datenbank dieses SYNAPSE: auf sie zeigt jeder Eintrag nach dem Verbinden. */
   database: DatabaseInfo;
   programs: IntegrationProgram[];
+  /** Letzte Notiz je Programm in Sekunden seit 1970; null, wenn es noch nie gespeichert hat. */
+  last_saved: Record<string, number | null>;
   claude_context: ClaudeContext;
   rules: { text: string; files: RulesFile[] };
   templates: IntegrationTemplate[];
@@ -113,6 +115,25 @@ export function describeProgram(program: IntegrationProgram): ProgramView {
     case 'unreadable':
       return { text: program.detail ?? 'Konfiguration nicht lesbar.', tone: 'error', actions: [] };
   }
+}
+
+const DAY = 86_400;
+const QUIET_DAYS = 7;
+
+/** Wann ein verbundenes Programm zuletzt gespeichert hat; quiet hebt lange Stille hervor. */
+export function describeLastSaved(
+  program: IntegrationProgram,
+  savedAt: number | null | undefined,
+  now = Date.now() / 1000
+): { text: string; quiet: boolean } | null {
+  if (program.state !== 'connected' || savedAt === undefined) return null;
+  // Beide Claude-Programme melden sich bei SYNAPSE mit demselben Namen.
+  const shared = program.id === 'claude-desktop' ? ' (zusammen mit Claude Code)' : '';
+  if (savedAt === null) return { text: `Hat noch nichts gespeichert${shared}.`, quiet: true };
+  const date = new Date(savedAt * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  const days = Math.floor((now - savedAt) / DAY);
+  const quiet = days >= QUIET_DAYS;
+  return { text: `Zuletzt gespeichert${shared}: ${date}${quiet ? `, vor ${days} Tagen` : ''}`, quiet };
 }
 
 export function describeChange(changed: ChangedProgram, action: IntegrationAction): string {

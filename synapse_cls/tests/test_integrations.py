@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -535,3 +536,13 @@ def test_claude_code_settings_with_an_unexpected_shape_stay(menu: Integrations, 
     with pytest.raises(IntegrationError, match="unerwarteten Aufbau"):
         menu.set_claude_context(True)
     assert path.read_text(encoding="utf-8") == '{"hooks": {"SessionStart": "x"}}'
+
+
+def test_overview_tells_when_each_program_last_saved(menu: Integrations, engine: SynapseEngine) -> None:
+    assert set(menu.overview()["last_saved"].values()) == {None}
+    engine.encode_episode(agent_id="hermes", episode_id="hermes_abc", text="Aus MEMORY.md übernommen.")
+    assert menu.overview()["last_saved"]["hermes"] is None
+    before = int(time.time())
+    engine.encode_episode(agent_id="hermes", text="Der Drucker steht im Keller.")
+    saved = menu.overview()["last_saved"]
+    assert before <= saved["hermes"] <= time.time() and saved["cursor"] is None

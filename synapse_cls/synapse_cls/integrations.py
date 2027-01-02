@@ -27,6 +27,7 @@ from ruamel.yaml.error import YAMLError
 from ruamel.yaml.util import load_yaml_guess_indent
 
 from synapse_cls.backups import count_notes
+from synapse_cls.hermes_memory import IMPORT_PREFIX
 from synapse_cls.memory_rules import (
     BrokenRulesBlock,
     find_rules,
@@ -369,6 +370,7 @@ class Integrations:
         return {
             "database": _database_info(self._paths.db_path),
             "programs": [self._describe(program) for program in PROGRAMS],
+            "last_saved": self._last_saved(),
             "claude_context": self._describe_context(),
             "rules": {"text": rules_text(), "files": [self._describe_rules(file) for file in RULES_FILES]},
             "templates": [{"id": t.id, "name": t.name, "hint": t.hint} for t in TEMPLATES],
@@ -544,6 +546,20 @@ class Integrations:
         if not isinstance(groups, list):
             raise IntegrationError(f"{config.path}: hooks hat einen unerwarteten Aufbau.")
         return list(groups)
+
+    def _last_saved(self) -> dict[str, int | None]:
+        """Je Programm der Zeitpunkt der letzten eigenen Notiz in dieser Datenbank, in Sekunden seit 1970."""
+        with self._engine.storage.read_connection() as conn:
+            # Übernommene Hermes-Dateien tragen seinen Namen, gespeichert hat sie aber SYNAPSE.
+            rows = conn.execute(
+                """
+                SELECT agent_id, MAX(created_at) FROM episodic_traces
+                WHERE substr(episode_id, 1, ?) <> ? GROUP BY agent_id
+                """,
+                (len(IMPORT_PREFIX), IMPORT_PREFIX),
+            ).fetchall()
+        saved = {str(row[0]): int(row[1]) for row in rows}
+        return {program.id: saved.get(program.agent_id) for program in PROGRAMS}
 
     def _program(self, program_id: str) -> Program:
         program = next((p for p in PROGRAMS if p.id == program_id), None)
