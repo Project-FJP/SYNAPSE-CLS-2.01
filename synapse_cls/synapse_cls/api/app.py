@@ -7,6 +7,7 @@ import signal
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -121,6 +122,17 @@ class RememberRequest(BaseModel):
     valid_from_iso: str | None = None
     valid_to_iso: str | None = None
     redact_pii: bool | None = None
+    corrects: str | None = None
+
+
+class UndoCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    episode_id: str
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
 
 
 class RecallRequest(BaseModel):
@@ -357,12 +369,21 @@ class MeaningRequest(BaseModel):
     enabled: bool
 
 
-class IntegrationRequest(BaseModel):
+class SwitchConfirmation(BaseModel):
+    """Bestätigt das Umstellen eines Eintrags, der bisher auf eine andere Datenbank zeigt."""
+
+    # Die Datenbank, die der Mensch als bisherige gesehen hat; gilt nur, solange sie noch eingetragen ist.
+    replace: str | None = Field(default=None, max_length=4096)
+    # Zweite Bestätigung: von einer Datenbank mit Notizen auf eine leere.
+    accept_empty: bool = False
+
+
+class IntegrationRequest(SwitchConfirmation):
     id: str = Field(max_length=40)
     action: Literal["connect", "disconnect", "template"]
 
 
-class ClaudeContextRequest(BaseModel):
+class ClaudeContextRequest(SwitchConfirmation):
     enabled: bool
 
 
@@ -628,7 +649,7 @@ def create_app(
     ) -> dict[str, Any]:
         _require_loopback_client(request, "Integrationen sind")
         step = {
-            "connect": integrations.connect,
+            "connect": partial(integrations.connect, replace=req.replace, accept_empty=req.accept_empty),
             "disconnect": integrations.disconnect,
             "template": integrations.template,
         }[req.action]
@@ -643,7 +664,7 @@ def create_app(
     def api_claude_context(req: ClaudeContextRequest, request: Request) -> dict[str, Any]:
         _require_loopback_client(request, "Integrationen sind")
         try:
-            return integrations.set_claude_context(req.enabled)
+            return integrations.set_claude_context(req.enabled, replace=req.replace, accept_empty=req.accept_empty)
         except (IntegrationError, OSError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -844,13 +865,32 @@ def create_app(
                 valid_from_iso=req.valid_from_iso,
                 valid_to_iso=req.valid_to_iso,
                 redact_pii=req.redact_pii,
+                corrects=req.corrects,
             )
         except RateLimitExceededError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except EpisodeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except DuplicateEpisodeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/corrections/undo")
+    def undo_correction(req: UndoCorrectionRequest, synced_engine: SyncedEngine) -> dict[str, Any]:
+        scope = ScopeContext(
+            tenant_id=req.tenant_id, project_id=req.project_id, user_id=req.user_id, agent_id=req.agent_id
+        )
+        try:
+            return synced_engine.undo_correction(req.agent_id, req.episode_id, scope=scope)
+        except RateLimitExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except EpisodeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

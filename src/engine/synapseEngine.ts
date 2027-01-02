@@ -22,6 +22,8 @@ export interface EpisodicRecord {
   tags: string[];
   salience: number;
   consolidated: boolean;
+  /** Korrigiert oder zurückgenommen: steht nur noch im Verlauf. */
+  superseded?: boolean;
   sha256: string;
   conflictWith?: string;
 }

@@ -1,5 +1,20 @@
 export type ProgramState = 'missing' | 'available' | 'connected' | 'other' | 'disabled' | 'unreadable';
 
+/** Eine Datenbankdatei, wie SYNAPSE sie sieht; notes ist null, wenn sie sich nicht lesen lässt. */
+export interface DatabaseInfo {
+  path: string;
+  exists: boolean;
+  notes: number | null;
+}
+
+/** Was das Umstellen eines Eintrags auf dieses SYNAPSE an der Datenbank änderte. */
+export interface DatabaseSwitch {
+  current: DatabaseInfo;
+  target: DatabaseInfo;
+  /** Von einer Datenbank mit Notizen auf eine leere: braucht eine zweite Bestätigung. */
+  to_empty: boolean;
+}
+
 export interface IntegrationProgram {
   id: string;
   name: string;
@@ -7,6 +22,8 @@ export interface IntegrationProgram {
   detail: string | null;
   config_path: string;
   reload_hint: string;
+  /** Gesetzt, wenn der Eintrag bisher eine andere Datenbank nutzt. */
+  switch: DatabaseSwitch | null;
 }
 
 export interface IntegrationTemplate {
@@ -22,6 +39,7 @@ export interface ClaudeContext {
   state: ContextState;
   detail: string | null;
   config_path: string;
+  switch: DatabaseSwitch | null;
 }
 
 export interface HermesMemoryStatus {
@@ -33,6 +51,8 @@ export interface HermesMemoryStatus {
 }
 
 export interface IntegrationOverview {
+  /** Die Datenbank dieses SYNAPSE: auf sie zeigt jeder Eintrag nach dem Verbinden. */
+  database: DatabaseInfo;
   programs: IntegrationProgram[];
   claude_context: ClaudeContext;
   templates: IntegrationTemplate[];
@@ -70,7 +90,9 @@ export function describeProgram(program: IntegrationProgram): ProgramView {
       };
     case 'other':
       return {
-        text: `Verbunden mit einem anderen SYNAPSE oder einer anderen Datenbank${program.detail ? `: ${program.detail}` : '.'}`,
+        text: program.switch
+          ? `Nutzt eine andere Datenbank: ${describeDatabase(program.switch.current)}`
+          : `Verbunden mit einem anderen SYNAPSE${program.detail ? `: ${program.detail}` : '.'}`,
         tone: 'neutral',
         actions: [CONNECT('Auf dieses SYNAPSE umstellen'), DISCONNECT],
       };
@@ -95,7 +117,9 @@ export function describeContext(context: ClaudeContext): { text: string; action:
       return { text: 'Eingeschaltet, gilt ab der nächsten Sitzung.', action: { label: 'Ausschalten', enabled: false } };
     case 'other':
       return {
-        text: 'Zeigt auf ein anderes SYNAPSE oder eine andere Datenbank.',
+        text: context.switch
+          ? `Nutzt eine andere Datenbank: ${describeDatabase(context.switch.current)}`
+          : 'Zeigt auf ein anderes SYNAPSE.',
         action: { label: 'Auf dieses SYNAPSE umstellen', enabled: true },
       };
     case 'unreadable':
@@ -110,4 +134,47 @@ export function describeHermesMemory(status: HermesMemoryStatus): string {
   if (status.imported > 0) return `${sections(status.imported)} übernommen.`;
   if (status.new === 0) return `Alle ${sections(status.found)} sind schon in SYNAPSE.`;
   return `${sections(status.found)} gefunden, davon ${status.new} neu.`;
+}
+
+const notes = (count: number) => (count === 1 ? '1 Notiz' : `${count} Notizen`);
+
+export function describeNotes(database: DatabaseInfo): string {
+  if (!database.exists) return 'nicht vorhanden';
+  if (database.notes === null) return 'nicht lesbar';
+  return database.notes === 0 ? 'leer' : notes(database.notes);
+}
+
+export function describeDatabase(database: DatabaseInfo): string {
+  return `${database.path} (${describeNotes(database)})`;
+}
+
+export type SwitchStep = 1 | 2;
+
+/** Nach einem Klick: erst fragen, bei einer leeren neuen Datenbank ein zweites Mal, dann umstellen. */
+export function nextSwitchStep(change: DatabaseSwitch, asked: SwitchStep | null): SwitchStep | 'switch' {
+  if (asked === null) return 1;
+  return asked === 1 && change.to_empty ? 2 : 'switch';
+}
+
+/** Die Rückfrage vor dem Umstellen: erst beide Datenbanken, bei einer leeren neuen noch eine Warnung. */
+export function describeSwitch(name: string, change: DatabaseSwitch, step: SwitchStep): { text: string; confirm: string } {
+  if (step === 1) {
+    return {
+      text: `${name} nutzt bisher ${describeDatabase(change.current)}. Nach dem Umstellen nutzt es ${describeDatabase(change.target)}.`,
+      confirm: change.to_empty ? 'Weiter' : 'Umstellen',
+    };
+  }
+  const count = change.current.notes;
+  const lost = count ? `keine der ${notes(count)}` : 'keine der Notizen';
+  return {
+    text:
+      `Die neue Datenbank ist ${describeNotes(change.target)}. ${name} sieht danach ${lost} aus ` +
+      `${change.current.path} mehr. Gelöscht wird dort nichts.`,
+    confirm: 'Trotzdem auf die leere Datenbank umstellen',
+  };
+}
+
+/** Was der Server als Bestätigung erwartet: die gezeigte bisherige Datenbank und gegebenenfalls das Ja zur leeren. */
+export function switchConfirmation(change: DatabaseSwitch): { replace: string; accept_empty: boolean } {
+  return { replace: change.current.path, accept_empty: change.to_empty };
 }

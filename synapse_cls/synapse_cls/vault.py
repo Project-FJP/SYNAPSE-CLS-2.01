@@ -268,7 +268,7 @@ class VaultSync:
         for file in files.values():
             if file.id not in notes and file.settled:
                 if file.edited or file.meta.get("synapse_origin") == "obsidian":
-                    self._keep_aside(file, folder, "Die Notiz gibt es in SYNAPSE nicht mehr")
+                    self._keep_aside(file, folder, "Die Notiz wurde in SYNAPSE gelöscht oder korrigiert")
                     counts["conflicts"] += 1
                 file.path.unlink(missing_ok=True)
                 counts["removed"] += 1
@@ -317,7 +317,7 @@ class VaultSync:
                 SELECT episode_id, raw_summary_ref, canonical_triples, tags_json, agent_id, created_at
                 FROM episodic_traces
                 WHERE tenant_id = 'default' AND project_id = 'default' AND status = 'ACTIVE'
-                  AND soft_deleted_at_iso IS NULL AND (expires_at_iso IS NULL OR expires_at_iso > ?)
+                  AND superseded_at_iso IS NULL AND soft_deleted_at_iso IS NULL AND (expires_at_iso IS NULL OR expires_at_iso > ?)
                 ORDER BY created_at
                 """,
                 (self._engine.now_iso(),),

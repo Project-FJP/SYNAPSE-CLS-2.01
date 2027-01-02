@@ -74,6 +74,22 @@ def _wanted(menu: Integrations) -> dict[str, Any]:
     return menu._entry("x")
 
 
+def _database(path: Path, notes: int, *, keep_open: bool = False) -> SynapseEngine:
+    """Eine zweite Datenbank, etwa die echte neben der eines Testfensters."""
+    other = SynapseEngine(path)
+    other.initialize()
+    for number in range(notes):
+        other.encode_episode(agent_id="claude", text=f"Notiz {number}: Port {8000 + number}", symbols=[], tags=[])
+    if not keep_open:
+        other.close()
+    return other
+
+
+def _pointing_to(menu: Integrations, database: Path, *, mode: str = "mcp") -> dict[str, Any]:
+    entry = _wanted(menu) if mode == "mcp" else menu._context_hook()
+    return entry | {"args": [*entry["args"][:-1], str(database)]}
+
+
 def test_overview_finds_only_installed_programs_and_writes_nothing(menu: Integrations, places: Places) -> None:
     assert {p["state"] for p in menu.overview()["programs"]} == {"missing"}
     assert not places.home.exists()
@@ -158,7 +174,12 @@ def test_existing_entry_is_switched_in_place(menu: Integrations, engine: Synapse
     )
     program = next(p for p in menu.overview()["programs"] if p["id"] == "hermes")
     assert (program["state"], program["detail"]) == ("other", "C:\\alt\\synapse-cls.exe")
-    assert menu.connect("hermes")["state"] == "connected"
+    # Die alte Datenbank fehlt auf diesem Rechner: eine Bestätigung genügt, eine zweite braucht es nicht.
+    assert program["switch"]["current"] == {"path": "C:\\alt\\synapse.db", "exists": False, "notes": 0}
+    assert program["switch"]["to_empty"] is False
+    with pytest.raises(IntegrationError, match="bestätigen"):
+        menu.connect("hermes")
+    assert menu.connect("hermes", replace="C:\\alt\\synapse.db")["state"] == "connected"
     servers = YAML(typ="safe").load(path.read_text())["mcp_servers"]
     assert list(servers) == ["gedaechtnis"]
     entry = servers["gedaechtnis"]
@@ -168,6 +189,74 @@ def test_existing_entry_is_switched_in_place(menu: Integrations, engine: Synapse
     # Der Eintrag lief bisher ohne feste Identität; daran ändert das Umstellen nichts.
     assert "SYNAPSE_MCP_AGENT_ID" not in entry["env"]
     assert entry["args"][-1] == str(engine.storage.db_path)
+
+
+def test_switch_from_notes_to_an_empty_database_needs_two_confirmations(
+    menu: Integrations, engine: SynapseEngine, places: Places, tmp_path: Path
+) -> None:
+    """Der Vorfall vom 31.12.: Ein Testfenster mit leerer Datenbank stellt ein Programm auf sich um."""
+    real = tmp_path / "echt" / "synapse.db"
+    _database(real, 3)
+    path = _write(
+        places.home / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"synapse-cls": _pointing_to(menu, real)}})
+    )
+    original = path.read_bytes()
+    program = next(p for p in menu.overview()["programs"] if p["id"] == "cursor")
+    assert program["state"] == "other"
+    assert program["switch"] == {
+        "current": {"path": str(real), "exists": True, "notes": 3},
+        "target": {"path": str(engine.storage.db_path), "exists": True, "notes": 0},
+        "to_empty": True,
+    }
+
+    with pytest.raises(IntegrationError, match="bestätigen") as asked:
+        menu.connect("cursor")
+    assert str(real) in str(asked.value) and "3 Notizen" in str(asked.value)
+    with pytest.raises(IntegrationError, match="leer"):
+        menu.connect("cursor", replace=str(real))
+    # Eine Bestätigung für eine andere Datenbank als die eingetragene gilt nicht.
+    with pytest.raises(IntegrationError, match="bestätigen"):
+        menu.connect("cursor", replace=str(tmp_path / "andere.db"), accept_empty=True)
+    assert path.read_bytes() == original and not _backups(path)
+
+    assert menu.connect("cursor", replace=str(real), accept_empty=True)["state"] == "connected"
+    assert _backups(path)[0].read_bytes() == original
+
+
+def test_switch_between_databases_with_notes_needs_one_confirmation(
+    menu: Integrations, engine: SynapseEngine, places: Places, tmp_path: Path
+) -> None:
+    engine.encode_episode(agent_id="claude", text="Antworten auf Deutsch", symbols=[], tags=[])
+    old = tmp_path / "alt" / "synapse.db"
+    _database(old, 2)
+    _write(places.home / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"synapse-cls": _pointing_to(menu, old)}}))
+    switch = next(p for p in menu.overview()["programs"] if p["id"] == "cursor")["switch"]
+    assert (switch["current"]["notes"], switch["target"]["notes"], switch["to_empty"]) == (2, 1, False)
+    with pytest.raises(IntegrationError, match="bestätigen"):
+        menu.connect("cursor")
+    assert menu.connect("cursor", replace=str(old))["state"] == "connected"
+
+
+def test_same_database_needs_no_confirmation(menu: Integrations, engine: SynapseEngine, places: Places) -> None:
+    # Ein anderer Start (etwa eine ältere EXE) mit derselben Datenbank ist keine Umstellung.
+    entry = _wanted(menu) | {"command": "C:\\alt\\synapse-cls.exe"}
+    _write(places.home / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"synapse-cls": entry}}))
+    program = next(p for p in menu.overview()["programs"] if p["id"] == "cursor")
+    assert (program["state"], program["switch"]) == ("other", None)
+    assert menu.connect("cursor")["state"] == "connected"
+    assert menu.overview()["database"] == {"path": str(engine.storage.db_path), "exists": True, "notes": 0}
+
+
+def test_notes_of_a_database_in_use_are_counted(tmp_path: Path) -> None:
+    """Die Datenbank eines anderen Programms kann offen sein; ihre neuesten Notizen stehen dann noch im WAL."""
+    path = tmp_path / "offen" / "synapse.db"
+    other = _database(path, 2, keep_open=True)
+    try:
+        assert module.count_notes(path) == 2
+    finally:
+        other.close()
+    assert module.count_notes(path) == 2
+    assert not path.with_name("synapse.db-wal").exists()
 
 
 @pytest.mark.parametrize("flag", [{"disabled": True}, {"enabled": False}])
@@ -360,6 +449,34 @@ def test_api_needs_token_and_this_computer(
         assert client.get("/api/integrations").status_code == 403
 
 
+def test_api_asks_before_switching_the_database(
+    engine: SynapseEngine, places: Places, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(module.Places, "current", classmethod(lambda cls: places))
+    real = tmp_path / "echt" / "synapse.db"
+    _database(real, 1)
+    menu = Integrations(engine, places=places)
+    _write(places.home / ".cursor" / "mcp.json", json.dumps({"mcpServers": {"synapse-cls": _pointing_to(menu, real)}}))
+    app = create_app(engine, api_token="t" * 32)
+    with TestClient(
+        app, base_url="http://127.0.0.1", client=("127.0.0.1", 5000), headers={"Authorization": f"Bearer {'t' * 32}"}
+    ) as client:
+        body = {"id": "cursor", "action": "connect"}
+        answer = client.post("/api/integrations", json=body)
+        assert answer.status_code == 409 and str(real) in answer.json()["detail"]
+        assert client.post("/api/integrations", json=body | {"replace": str(real)}).status_code == 409
+        confirmed = body | {"replace": str(real), "accept_empty": True}
+        assert client.post("/api/integrations", json=confirmed).json()["state"] == "connected"
+
+        _write(
+            places.home / ".claude" / "settings.json",
+            json.dumps({"hooks": {"SessionStart": [{"hooks": [_pointing_to(menu, real, mode="context")]}]}}),
+        )
+        assert client.post("/api/claude-context", json={"enabled": True}).status_code == 409
+        confirmed_context = {"enabled": True, "replace": str(real), "accept_empty": True}
+        assert client.post("/api/claude-context", json=confirmed_context).json()["state"] == "on"
+
+
 def test_paths_come_from_the_open_database(engine: SynapseEngine) -> None:
     menu = Integrations(engine)
     assert menu._paths.db_path == engine.storage.db_path
@@ -386,6 +503,30 @@ def test_claude_code_reads_knowledge_at_session_start(
     assert menu.set_claude_context(False)["state"] == "off"
     assert json.loads(path.read_text(encoding="utf-8")) == original
     assert json.loads(_backups(path)[0].read_text(encoding="utf-8")) == original
+
+
+def test_session_start_switch_to_an_empty_database_needs_two_confirmations(
+    menu: Integrations, places: Places, tmp_path: Path
+) -> None:
+    real = tmp_path / "echt" / "synapse.db"
+    _database(real, 2)
+    hook = _pointing_to(menu, real, mode="context")
+    path = _write(
+        places.home / ".claude" / "settings.json",
+        json.dumps({"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [hook]}]}}),
+    )
+    context = menu.overview()["claude_context"]
+    assert context["state"] == "other"
+    assert (context["switch"]["current"]["notes"], context["switch"]["to_empty"]) == (2, True)
+    with pytest.raises(IntegrationError, match="bestätigen"):
+        menu.set_claude_context(True)
+    with pytest.raises(IntegrationError, match="leer"):
+        menu.set_claude_context(True, replace=str(real))
+    assert not _backups(path)
+    # Ausschalten fragt nicht: Es stellt nichts auf eine andere Datenbank um.
+    assert menu.set_claude_context(False)["state"] == "off"
+    _write(path, json.dumps({"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [hook]}]}}))
+    assert menu.set_claude_context(True, replace=str(real), accept_empty=True)["state"] == "on"
 
 
 def test_claude_code_settings_with_an_unexpected_shape_stay(menu: Integrations, places: Places) -> None:

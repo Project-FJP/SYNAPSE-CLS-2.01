@@ -555,6 +555,7 @@ export default function App() {
             tags: string[];
             salience: number;
             consolidated: boolean;
+            superseded?: boolean;
             conflict_links?: string[];
           }[];
         }>(cleanBase, '/api/episodes/recent?limit=20'),
@@ -600,6 +601,7 @@ export default function App() {
                 tags: ep.tags ?? [],
                 salience: ep.salience ?? 0.5,
                 consolidated: Boolean(ep.consolidated),
+                superseded: Boolean(ep.superseded),
                 sha256: `live:${ep.trace_id}`,
                 conflictWith: ep.conflict_links?.[0],
               }))

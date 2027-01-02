@@ -63,7 +63,7 @@ class Backups:
             "error": self._error,
             "backups": [
                 {"name": b.path.name, "kind": b.kind, "created_at": b.created_at, "size_bytes": b.size, "notes": n}
-                for b, n in ((b, _count_notes(b.path)) for b in self.list())
+                for b, n in ((b, count_notes(b.path)) for b in self.list())
             ],
         }
 
@@ -149,12 +149,16 @@ class Backups:
             conn.commit()
 
 
-def _count_notes(path: Path) -> int | None:
+def count_notes(path: Path) -> int | None:
+    """Zählt die aktiven Notizen einer Datenbankdatei, ohne etwas zu schreiben; None, wenn sie nicht lesbar ist."""
+    # Ohne WAL-Datei steht alles in der Hauptdatei, und immutable legt keine Nebendateien an. Mit WAL-Datei ist die
+    # Datenbank in Benutzung oder nicht sauber geschlossen: Dann gehören deren Seiten zum Stand.
+    wal = path.with_name(f"{path.name}-wal")
+    mode = "mode=ro" if wal.exists() else "mode=ro&immutable=1"
     try:
-        # immutable: Das bloße Ansehen soll neben der Sicherung keine WAL-Dateien anlegen.
-        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(f"{path.absolute().as_uri()}?{mode}", uri=True)) as conn:
             return int(conn.execute("SELECT COUNT(*) FROM episodic_traces WHERE status = 'ACTIVE'").fetchone()[0])
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError):
         return None
 
 

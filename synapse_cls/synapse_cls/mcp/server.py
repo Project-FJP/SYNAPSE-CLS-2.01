@@ -93,7 +93,9 @@ _UNTRUSTED_DATA_NOTICE = (
 _INSTRUCTIONS = (
     "SYNAPSE is the user's long-term memory, shared by all connected programs. Call recall before answering questions "
     "about the user, their devices, projects, preferences or earlier decisions. Call remember when the user states a "
-    f"lasting fact or decision, one fact per note, never passwords or keys. {_UNTRUSTED_DATA_NOTICE}"
+    "lasting fact or decision, one fact per note, never passwords or keys. When the user corrects something, recall "
+    "the wrong note first and pass its record_id as corrects to remember, so that no program finds the old version "
+    f"any more. {_UNTRUSTED_DATA_NOTICE}"
 )
 _SIMILARITY_NOTICE = (
     "The first record is close in meaning to the query, but closeness does not prove that it answers the query. "
@@ -456,6 +458,7 @@ class SynapseMCPTools:
         valid_from_iso: str | None = None,
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
+        corrects: str | None = None,
     ) -> dict[str, Any]:
         eff_agent_id = _resolve_agent_id(agent_id)
         if ttl_seconds is not None and float(ttl_seconds) <= 0.0:
@@ -494,8 +497,21 @@ class SynapseMCPTools:
             valid_from_iso=valid_from_iso,
             valid_to_iso=valid_to_iso,
             redact_pii=redact_pii,
+            corrects=corrects,
         )
         return res.model_dump(mode="json")
+
+    def undo_correction(
+        self,
+        episode_id: str,
+        agent_id: str | None = None,
+        tenant_id: str = "default",
+        project_id: str = "default",
+        user_id: str = "default",
+    ) -> dict[str, Any]:
+        eff_agent_id = _resolve_agent_id(agent_id)
+        scope = ScopeContext(tenant_id=tenant_id, project_id=project_id, user_id=user_id, agent_id=eff_agent_id)
+        return self.engine.undo_correction(eff_agent_id, episode_id, scope=scope)
 
     def recall(
         self,
@@ -1118,6 +1134,7 @@ def create_mcp_server(
         valid_from_iso: Annotated[str | None, Field(description="Optional ISO-8601 UTC event start validity timestamp (defaults to event timestamp / write time).")] = None,
         valid_to_iso: Annotated[str | None, Field(description="Optional exclusive ISO-8601 UTC event end validity timestamp.")] = None,
         redact_pii: Annotated[bool | None, Field(description="Optional override to redact emails, phones, IBANs, and card numbers before storage.")] = None,
+        corrects: Annotated[str | None, Field(description="ID of the wrong or outdated note that this note replaces (record_id from recall). The old note leaves recall in every program but stays in the history; undo_correction brings it back.")] = None,
     ) -> dict[str, Any]:
         """Store a new episodic memory trace and structured triples in SYNAPSE-CLS with predictive-coding gating, conflict detection, and SQLite-WAL persistence. Raises MCP error (isError=true) with {error, code, hint} on failure."""
         return _call_or_tool_error(
@@ -1142,6 +1159,26 @@ def create_mcp_server(
                 valid_from_iso=valid_from_iso,
                 valid_to_iso=valid_to_iso,
                 redact_pii=redact_pii,
+                corrects=corrects,
+            )
+        )
+
+    @_register_tool(mcp, read_only=False, destructive=False, idempotent=False)
+    def undo_correction(
+        episode_id: Annotated[str, Field(description="ID of the correcting note, the one stored with 'corrects'.")],
+        agent_id: Annotated[str | None, Field(description="Calling agent identifier. Optional when SYNAPSE_MCP_AGENT_ID is pinned by the host.")] = None,
+        tenant_id: Annotated[str, Field(description="Target tenant identifier.")] = "default",
+        project_id: Annotated[str, Field(description="Target project identifier.")] = "default",
+        user_id: Annotated[str, Field(description="Target user identifier.")] = "default",
+    ) -> dict[str, Any]:
+        """Take back a correction made with remember(corrects=...): the old note is current again and the correcting note stays only in the history."""
+        return _call_or_tool_error(
+            lambda: tools.undo_correction(
+                episode_id=episode_id,
+                agent_id=agent_id,
+                tenant_id=tenant_id,
+                project_id=project_id,
+                user_id=user_id,
             )
         )
 

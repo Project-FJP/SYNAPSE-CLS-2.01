@@ -26,6 +26,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.util import load_yaml_guess_indent
 
+from synapse_cls.backups import count_notes
 from synapse_cls.models import AgentPolicy, TrustBucket
 from synapse_cls.ops import RuntimePaths, resolve_runtime_paths
 
@@ -40,6 +41,10 @@ _PROGRAM_NAMES = {"synapse-cls", "synapse-cls-mcp"}
 
 class IntegrationError(RuntimeError):
     """Die Konfiguration eines Programms konnte nicht gelesen oder geändert werden."""
+
+
+class SwitchNotConfirmed(IntegrationError):
+    """Ein Eintrag würde auf eine andere Datenbank zeigen, und der Mensch hat das nicht bestätigt."""
 
 
 class Places(NamedTuple):
@@ -205,6 +210,19 @@ def _same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(os.path.abspath(left.expanduser())) == os.path.normcase(os.path.abspath(right))
 
 
+def _database_info(path: Path) -> dict[str, Any]:
+    file = path.expanduser()
+    exists = file.is_file()
+    return {"path": str(path), "exists": exists, "notes": count_notes(file) if exists else 0}
+
+
+def _notes_text(info: Mapping[str, Any]) -> str:
+    if not info["exists"]:
+        return "nicht vorhanden"
+    notes = info["notes"]
+    return "nicht lesbar" if notes is None else "leer" if notes == 0 else "1 Notiz" if notes == 1 else f"{notes} Notizen"
+
+
 class _ConfigFile:
     """Liest und schreibt JSON oder YAML, ohne fremde Einträge und Kommentare zu verlieren."""
 
@@ -294,12 +312,19 @@ class Integrations:
 
     def overview(self) -> dict[str, Any]:
         return {
+            "database": _database_info(self._paths.db_path),
             "programs": [self._describe(program) for program in PROGRAMS],
             "claude_context": self._describe_context(),
             "templates": [{"id": t.id, "name": t.name, "hint": t.hint} for t in TEMPLATES],
         }
 
-    def connect(self, program_id: str) -> dict[str, Any]:
+    def connect(self, program_id: str, *, replace: str | None = None, accept_empty: bool = False) -> dict[str, Any]:
+        """Trägt SYNAPSE ein oder stellt den vorhandenen Eintrag auf diese Datenbank um.
+
+        Zeigt der Eintrag bisher auf eine andere Datenbank, muss ``replace`` genau diese nennen. Hat sie Notizen und
+        ist die neue leer, braucht es zusätzlich ``accept_empty``: So hat ein Klick in einem Testfenster am 31.12.
+        die echten Einträge aus dem Blick von fünf Programmen genommen.
+        """
         with self._lock:
             program = self._program(program_id)
             path, marks = program.locate(self._places)
@@ -312,6 +337,7 @@ class Integrations:
             if names:
                 # Vorhandene Angaben wie Zeitlimits, Werkzeugfilter und die Identität bleiben, nur der Start zeigt hierher.
                 entry = servers[names[0]]
+                self._confirm_switch(program.name, self._switch(entry), replace, accept_empty)
                 entry["command"], entry["args"] = wanted["command"], wanted["args"]
                 env = dict(_env(entry))
                 entry["env"] = env
@@ -360,14 +386,22 @@ class Integrations:
     def hermes_memory_folder(self) -> Path:
         return _hermes(self._places)[0].parent / "memories"
 
-    def set_claude_context(self, enabled: bool) -> dict[str, Any]:
-        """Lässt Claude Code zu Beginn jeder Sitzung Wissen aus SYNAPSE lesen oder nimmt das zurück."""
+    def set_claude_context(
+        self, enabled: bool, *, replace: str | None = None, accept_empty: bool = False
+    ) -> dict[str, Any]:
+        """Lässt Claude Code zu Beginn jeder Sitzung Wissen aus SYNAPSE lesen oder nimmt das zurück.
+
+        Beim Einschalten gilt für einen Eintrag mit einer anderen Datenbank dieselbe Rückfrage wie bei ``connect``.
+        """
         with self._lock:
             path = _claude_code_settings(self._places)
             if not path.parent.is_dir():
                 raise IntegrationError("Claude Code wurde auf diesem Rechner nicht gefunden.")
             config = _ConfigFile(path)
             groups = self._session_hooks(config)
+            if enabled:
+                switch = next((s for s in map(self._switch, self._context_hooks(groups)) if s), None)
+                self._confirm_switch("Wissen am Sitzungsbeginn (Claude Code)", switch, replace, accept_empty)
             for group in groups:
                 if isinstance(group, dict) and isinstance(group.get("hooks"), list):
                     group["hooks"] = [hook for hook in group["hooks"] if not _is_context_hook(hook)]
@@ -386,20 +420,25 @@ class Integrations:
 
     def _describe_context(self) -> dict[str, Any]:
         path = _claude_code_settings(self._places)
-        state, detail = "missing", None
+        state, detail, switch = "missing", None, None
         if path.parent.is_dir():
             try:
-                found = [
-                    hook
-                    for group in self._session_hooks(_ConfigFile(path))
-                    if isinstance(group, dict) and isinstance(group.get("hooks"), list)
-                    for hook in group["hooks"]
-                    if _is_context_hook(hook)
-                ]
+                found = self._context_hooks(self._session_hooks(_ConfigFile(path)))
                 state = "off" if not found else "on" if found == [self._context_hook()] else "other"
+                switch = next((s for s in map(self._switch, found) if s), None)
             except (IntegrationError, OSError) as exc:
                 state, detail = "unreadable", str(exc)
-        return {"state": state, "detail": detail, "config_path": str(path)}
+        return {"state": state, "detail": detail, "config_path": str(path), "switch": switch}
+
+    @staticmethod
+    def _context_hooks(groups: list[Any]) -> list[Any]:
+        return [
+            hook
+            for group in groups
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+            for hook in group["hooks"]
+            if _is_context_hook(hook)
+        ]
 
     def _context_hook(self) -> dict[str, Any]:
         entry = self._entry("")
@@ -422,7 +461,7 @@ class Integrations:
 
     def _describe(self, program: Program) -> dict[str, Any]:
         path, marks = program.locate(self._places)
-        state, detail = "available", None
+        state, detail, switch = "available", None, None
         if not any(mark.exists() for mark in marks):
             state = "missing"
         else:
@@ -431,6 +470,7 @@ class Integrations:
                 entry = next((e for name, e in servers.items() if _is_synapse(str(name), e)), None)
                 if entry is not None:
                     state, detail = self._compare(entry)
+                    switch = self._switch(entry)
             except (IntegrationError, OSError) as exc:
                 state, detail = "unreadable", str(exc)
         return {
@@ -440,17 +480,46 @@ class Integrations:
             "detail": detail,
             "config_path": str(path),
             "reload_hint": program.reload_hint,
+            "switch": switch,
         }
+
+    def _entry_database(self, entry: Mapping[str, Any]) -> Path:
+        data_dir = _env(entry).get("SYNAPSE_DATA_DIR") or self._paths.data_dir
+        return _database(entry, Path(str(data_dir)) / "synapse.db")
+
+    def _switch(self, entry: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Was ein Umstellen des Eintrags an der Datenbank änderte; None, wenn er schon diese nutzt."""
+        current = self._entry_database(entry)
+        if _same_path(current, self._paths.db_path):
+            return None
+        before, after = _database_info(current), _database_info(self._paths.db_path)
+        # Nicht lesbar zählt vorsichtshalber als gefüllt (vorher) und als leer (nachher).
+        to_empty = before["notes"] != 0 and not after["notes"]
+        return {"current": before, "target": after, "to_empty": to_empty}
+
+    @staticmethod
+    def _confirm_switch(name: str, switch: Mapping[str, Any] | None, replace: str | None, accept_empty: bool) -> None:
+        if switch is None:
+            return
+        before, after = switch["current"], switch["target"]
+        if replace is None or not _same_path(Path(replace), Path(before["path"])):
+            raise SwitchNotConfirmed(
+                f"{name} nutzt bisher die Datenbank {before['path']} ({_notes_text(before)}). Das Umstellen auf "
+                f"{after['path']} ({_notes_text(after)}) bitte erst bestätigen."
+            )
+        if switch["to_empty"] and not accept_empty:
+            raise SwitchNotConfirmed(
+                f"Die Datenbank {after['path']} ist {_notes_text(after)}. {name} sähe danach keine der Notizen aus "
+                f"{before['path']} ({_notes_text(before)}) mehr. Das bitte ein zweites Mal bestätigen."
+            )
 
     def _compare(self, entry: Mapping[str, Any]) -> tuple[str, str | None]:
         wanted = self._entry("")
         command = str(entry.get("command", ""))
-        data_dir = _env(entry).get("SYNAPSE_DATA_DIR") or self._paths.data_dir
-        default = Path(str(data_dir)) / "synapse.db"
         same = (
             _same_path(Path(command), Path(wanted["command"]))
             and "mcp" in _args(entry)
-            and _same_path(_database(entry, default), self._paths.db_path)
+            and _same_path(self._entry_database(entry), self._paths.db_path)
         )
         if not same:
             return "other", command or None
