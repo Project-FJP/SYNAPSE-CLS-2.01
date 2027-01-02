@@ -5,6 +5,7 @@ import {
   describeContext,
   describeDatabase,
   describeHermesMemory,
+  describeLastSaved,
   describeProgram,
   describeRules,
   describeRulesChange,
@@ -211,6 +212,7 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
         <ul className="flex flex-col gap-2">
           {programs.map((program) => {
             const view = describeProgram(program);
+            const saved = describeLastSaved(program, overview?.last_saved?.[program.id]);
             return (
               <li
                 key={program.id}
@@ -219,6 +221,11 @@ export function IntegrationsWindow({ apiBase }: IntegrationsWindowProps) {
                 <div className="flex flex-col gap-1 min-w-0 flex-1 basis-[240px]">
                   <span className="text-label font-medium text-on-surface">{program.name}</span>
                   <span className={`text-label break-words ${TONE[view.tone]}`}>{view.text}</span>
+                  {saved && (
+                    <span className={`text-label break-words ${saved.quiet ? 'text-probable' : TONE.neutral}`}>
+                      {saved.text}
+                    </span>
+                  )}
                   {program.state !== 'missing' && (
                     <span className="text-caption font-mono text-on-surface-variant break-all">{program.config_path}</span>
                   )}

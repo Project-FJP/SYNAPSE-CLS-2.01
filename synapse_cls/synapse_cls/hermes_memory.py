@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from synapse_cls.core.engine import SynapseEngine
 
 AGENT_ID = "hermes"
+IMPORT_PREFIX = "hermes_"
 _FILES = {"USER.md": [PROFILE_TAG], "MEMORY.md": []}
 _MAX_BYTES = 1024 * 1024
 
@@ -26,7 +27,7 @@ class _Entry(NamedTuple):
     @property
     def id(self) -> str:
         # Am Inhalt erkennbar, auch wenn die Notiz später in SYNAPSE oder Obsidian geändert wurde.
-        return f"hermes_{hashlib.sha256(self.text.encode()).hexdigest()[:16]}"
+        return f"{IMPORT_PREFIX}{hashlib.sha256(self.text.encode()).hexdigest()[:16]}"
 
 
 class HermesMemory:

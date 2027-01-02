@@ -29,6 +29,7 @@ SYNAPSE-CLS is a bio-inspired, model-agnostic long-term memory and continual-lea
 * **When to save:** Every connected program receives the same short rules over MCP: save corrections at once, save the most important lesson at the end of a task, never save passwords.
 * **Instruction files:** With one click under *Integrationen*, SYNAPSE also writes them into the global instruction file of Claude Code, Gemini CLI and Antigravity (shared file), VS Code Copilot, Codex and Hermes. Only the marked section changes, and the file is backed up first. Claude Desktop, Cursor and LM Studio have no such file; copy the text there by hand.
 * **Session start:** The excerpt for Claude Code and the agent briefing now show corrections, lessons (tag `erfahrung`) and failed approaches before the newest notes.
+* **Last saved:** *Integrationen* shows for each connected program when it last saved a note, and highlights programs that have been silent for a week.
 
 ## What's New in `v6.10.0`
 

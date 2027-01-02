@@ -5,6 +5,7 @@ import {
   describeDatabase,
   describeHermesMemory,
   describeChange,
+  describeLastSaved,
   describeProgram,
   describeRules,
   describeRulesChange,
@@ -40,6 +41,18 @@ test('describeProgram offers only the steps that make sense', () => {
   assert.deepEqual(actions('connected'), ['disconnect']);
   assert.deepEqual(actions('other'), ['connect', 'disconnect']);
   assert.deepEqual(actions('disabled'), ['connect', 'disconnect']);
+});
+
+test('describeLastSaved makes long silence of a connected program stand out', () => {
+  const now = 1_800_000_000;
+  const connected = program('connected');
+  assert.equal(describeLastSaved(program('available'), null, now), null);
+  assert.deepEqual(describeLastSaved(connected, null, now), { text: 'Hat noch nichts gespeichert.', quiet: true });
+  assert.equal(describeLastSaved(connected, now - 3600, now)?.quiet, false);
+  const old = describeLastSaved(connected, now - 10 * 86_400, now);
+  assert.match(old?.text ?? '', /^Zuletzt gespeichert: .*2027.*, vor 10 Tagen$/);
+  assert.equal(old?.quiet, true);
+  assert.match(describeLastSaved({ ...connected, id: 'claude-desktop' }, null, now)?.text ?? '', /Claude Code/);
 });
 
 test('describeProgram names the foreign installation and the read error', () => {
