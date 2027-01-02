@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from synapse_cls.core.scope import ScopeContext, resolve_scope
 from synapse_cls.core.semantic import SemanticEdgeRecord, SemanticNodeRecord
+from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT, current_triples, superseded_ids
 from synapse_cls.core.temporal_models import (
     matches_bitemporal_window,
     normalize_iso_utc,
@@ -162,6 +163,8 @@ class ReasoningService:
                     "AND (e.expires_at_iso IS NULL OR e.expires_at_iso > ?)"
                 )
                 params.append(now_iso)
+            # Korrigierte Notizen gehören zum Verlauf; bei einem Zeitpunkt entscheidet das Zeitfenster.
+            history_clause = "" if include_history or is_point_in_time else "AND e.superseded_at_iso IS NULL"
             write_clause = ""
             if t_write_ms is not None:
                 write_clause = "AND e.created_at <= ?"
@@ -193,6 +196,7 @@ class ReasoningService:
                   AND e.tenant_id = ?
                   AND e.project_id = ?
                   {soft_exp_clause}
+                  {history_clause}
                   {write_clause}
                   AND COALESCE(
                         e.event_ts,
@@ -653,7 +657,7 @@ class ReasoningService:
         details: list[OpenConflictDetail] = []
         with eng.storage.read_connection(consistent_snapshot=True) as rconn:
             c_rows = rconn.execute(
-                """
+                f"""
                 SELECT c.conflict_id, c.conflict_reason, c.resolution_state, c.created_at,
                        c.new_episode_id, c.existing_target_id,
                        ne.agent_id AS new_agent_id, ne.trust_bucket AS new_trust_bucket,
@@ -661,7 +665,7 @@ class ReasoningService:
                        ne.canonical_triples AS new_triples_json
                 FROM conflict_links c
                 LEFT JOIN episodic_traces ne ON ne.episode_id = c.new_episode_id
-                WHERE c.resolution_state = 'OPEN'
+                WHERE c.resolution_state = 'OPEN' AND {CONFLICT_IS_CURRENT}
                 ORDER BY c.created_at DESC
                 LIMIT ?
                 """,
@@ -755,7 +759,7 @@ class ReasoningService:
                 ).fetchone()[0]
             )
             open_conflicts = int(
-                rconn.execute("SELECT COUNT(*) FROM conflict_links WHERE resolution_state = 'OPEN'").fetchone()[0]
+                rconn.execute(f"SELECT COUNT(*) FROM conflict_links c WHERE resolution_state = 'OPEN' AND {CONFLICT_IS_CURRENT}").fetchone()[0]
             )
             hyp_count = int(
                 rconn.execute("SELECT COUNT(*) FROM temporal_triples WHERE status = 'hypothesis'").fetchone()[0]
@@ -766,6 +770,7 @@ class ReasoningService:
                 FROM episodic_traces e
                 WHERE e.status = 'ACTIVE'
                   AND e.trust_bucket = 'TRUSTED_INTERNAL'
+                  AND e.superseded_at_iso IS NULL
                   AND e.soft_deleted_at_iso IS NULL
                   AND (e.expires_at_iso IS NULL OR e.expires_at_iso > ?)
                 ORDER BY e.created_at DESC
@@ -773,12 +778,13 @@ class ReasoningService:
                 """,
                 (now_iso,),
             ).fetchall()
+            outdated = superseded_ids(rconn, resolve_scope(None))
 
         trusted_facts: list[str] = []
         seen_f: set[tuple[str, str, str]] = set()
         for node in eng.semantic_memory.list_nodes():
             if node.trust_bucket is TrustBucket.TRUSTED_INTERNAL:
-                for tr in node.canonical_triples:
+                for tr in current_triples(node, outdated):
                     key = (tr.subject.casefold(), tr.predicate.casefold(), tr.object.casefold())
                     if key not in seen_f:
                         seen_f.add(key)

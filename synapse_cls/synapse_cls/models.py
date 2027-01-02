@@ -168,6 +168,8 @@ class ProvenanceRecord(BaseModel):
     text: str | None = None
     # Inhaltliche Nähe zur Frage (Kosinus); belegt nicht, dass der Eintrag die Frage beantwortet
     similarity: float | None = None
+    # Notiz, die diesen Eintrag korrigiert; nur im Verlauf sichtbar
+    corrected_by: str | None = None
 
 
 class RememberResult(BaseModel):
@@ -181,6 +183,7 @@ class RememberResult(BaseModel):
     content_hash: str | None = None
     dg_separated: bool = False
     conflict_ids: tuple[str, ...] = Field(default_factory=tuple)
+    corrected_episode_id: str | None = None
 
 
 class RecallResult(BaseModel):

@@ -35,6 +35,7 @@ from synapse_cls.core.semantic import SemanticEdgeRecord, SemanticNodeRecord
 from synapse_cls.core.services import (
     BackgroundSleepScheduler,
     ConsolidationService,
+    CorrectionService,
     GovernanceService,
     IngestionService,
     ReasoningService,
@@ -118,6 +119,7 @@ class SynapseEngine:
 
         self.governance = GovernanceService(self)
         self.ingestion = IngestionService(self)
+        self.corrections = CorrectionService(self)
         self.retrieval = RetrievalService(self)
         self.consolidation = ConsolidationService(self)
         self.reconsolidation = ReconsolidationService(self)
@@ -556,6 +558,7 @@ class SynapseEngine:
         valid_from_iso: str | None = None,
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
+        corrects: str | None = None,
     ) -> RememberResult:
         result = self.ingestion.encode_episode(
             agent_id=agent_id,
@@ -577,6 +580,7 @@ class SynapseEngine:
             valid_from_iso=valid_from_iso,
             valid_to_iso=valid_to_iso,
             redact_pii=redact_pii,
+            corrects=corrects,
         )
         if result.accepted:
             self.meaning.catch_up(limit=1)
@@ -603,6 +607,7 @@ class SynapseEngine:
         valid_from_iso: str | None = None,
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
+        corrects: str | None = None,
     ) -> RememberResult:
         result = self.ingestion.encode_episode(
             agent_id=agent_id,
@@ -624,6 +629,7 @@ class SynapseEngine:
             valid_from_iso=valid_from_iso,
             valid_to_iso=valid_to_iso,
             redact_pii=redact_pii,
+            corrects=corrects,
         )
         if result.accepted:
             self.meaning.catch_up(limit=1)
@@ -658,6 +664,11 @@ class SynapseEngine:
             as_of_event_iso=as_of_event_iso,
             as_of_write_iso=as_of_write_iso,
         )
+
+    def undo_correction(
+        self, agent_id: str, correction_id: str, *, scope: ScopeContext | None = None
+    ) -> dict[str, Any]:
+        return self.corrections.undo(agent_id, correction_id, scope=scope)
 
     def recall(
         self,

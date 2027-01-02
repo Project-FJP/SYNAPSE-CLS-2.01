@@ -15,6 +15,7 @@ from synapse_cls.core.sanitizer import (
     redact_triples_pii,
 )
 from synapse_cls.core.scope import ScopeContext, resolve_scope
+from synapse_cls.core.services.corrections import current_triples, superseded_ids
 from synapse_cls.core.storage import WriteTransactionContext
 from synapse_cls.core.temporal_models import (
     AgentRolePreset,
@@ -138,6 +139,7 @@ class IngestionService:
         *,
         scope: ScopeContext | None = None,
         partition: ScopePartition | None = None,
+        corrects: str | None = None,
     ) -> list[ConflictLink]:
         if not new_triples:
             return []
@@ -154,6 +156,12 @@ class IngestionService:
         ep_ids = [c.record_id for c in candidates if c.record_type is RecordType.EPISODIC]
         sem_ids = [c.record_id for c in candidates if c.record_type is RecordType.SEMANTIC]
         target_records: list[tuple[str, TrustBucket, list[SemanticTriple], bytes | None]] = []
+        # Was schon korrigiert ist oder gerade korrigiert wird, darf der neuen Notiz widersprechen.
+        with self._engine.storage.read_connection() as rconn:
+            outdated = superseded_ids(rconn, eff_scope)
+        if corrects is not None:
+            outdated.add(corrects)
+        ep_ids = [ep_id for ep_id in ep_ids if ep_id not in outdated]
 
         if ep_ids:
             placeholders = ",".join("?" for _ in ep_ids)
@@ -191,7 +199,7 @@ class IngestionService:
             node = eff_part.semantic_memory.get_node(nid)
             if node is not None and node.trust_bucket.rank >= TrustBucket.VERIFIED_AGENT.rank:
                 target_records.append(
-                    (node.node_id, node.trust_bucket, list(node.canonical_triples), None)
+                    (node.node_id, node.trust_bucket, list(current_triples(node, outdated)), None)
                 )
 
         new_sp_map: dict[tuple[str, str], str] = {
@@ -549,7 +557,9 @@ class IngestionService:
         valid_from_iso: str | None = None,
         valid_to_iso: str | None = None,
         redact_pii: bool | None = None,
+        corrects: str | None = None,
     ) -> RememberResult:
+        corrects = (corrects or "").strip() or None
         if not ((text or "").strip() or (raw_summary_ref or "").strip() or symbols or triples):
             raise ValueError("Nothing to remember: pass the note in 'text' (or 'symbols' / 'triples').")
         eng = self._engine
@@ -773,7 +783,8 @@ class IngestionService:
             salience, _ = partition.semantic_memory.compute_prediction_error(
                 sdr.active_bits, partition.index
             )
-            if not force_quarantine and salience < eng.config.salience_threshold:
+            # Eine Korrektur ähnelt der alten Notiz oft fast ganz; als Wiederholung verworfen bliebe der Fehler stehen.
+            if not force_quarantine and corrects is None and salience < eng.config.salience_threshold:
                 return RememberResult(
                     accepted=False, dropped_by_predictive_coding=True, salience=salience
                 )
@@ -828,6 +839,7 @@ class IngestionService:
                     created_at=now_int,
                     scope=eff_scope,
                     partition=partition,
+                    corrects=corrects,
                 )
             )
 
@@ -874,6 +886,22 @@ class IngestionService:
             )
             phasor_angles_blob = self.compute_phasor_blob(derived_triples)
 
+            def apply_correction(tx: WriteTransactionContext) -> None:
+                if corrects is not None and not force_quarantine:
+                    eng.corrections.apply(
+                        tx,
+                        old_id=corrects,
+                        new_id=ep_id,
+                        agent_id=agent_id,
+                        trust=eff_trust,
+                        scope=eff_scope,
+                        acl=scope_acl,
+                        now_iso=now_iso,
+                        now_int=now_int,
+                    )
+
+            corrected_id = None if force_quarantine else corrects
+
             with eng.storage.write_transaction() as tx:
                 if episode_id is not None:
                     existing_ep = tx.conn.execute(
@@ -895,6 +923,7 @@ class IngestionService:
                             and existing_ep["raw_summary_ref"] == eff_summary
                             and str(existing_ep["canonical_triples"]) == canonical_json(triples_json_list)
                         ):
+                            apply_correction(tx)
                             return RememberResult(
                                 accepted=True,
                                 episode_id=ep_id,
@@ -904,6 +933,7 @@ class IngestionService:
                                 content_hash=str(existing_ep["content_hash"]),
                                 dg_separated=False,
                                 conflict_ids=(),
+                                corrected_episode_id=corrected_id,
                             )
                         raise DuplicateEpisodeError(
                             f"Episode ID {ep_id!r} existiert bereits mit abweichendem Inhalt oder Status."
@@ -972,6 +1002,9 @@ class IngestionService:
                         tx=tx, episode_id=ep_id, ca3_bits=dg_bits, trust_weight=eff_trust.default_ca3_weight
                     )
 
+                # Vor den Fakten: Sonst schlösse ein neuer Port den alten unter seiner eigenen Kennung, und das
+                # Zurücknehmen fände ihn nicht.
+                apply_correction(tx)
                 self.persist_temporal_triples(
                     tx=tx,
                     episode_id=ep_id,
@@ -1012,6 +1045,8 @@ class IngestionService:
                     "role_preset": role_name,
                     "conflicts": [c.conflict_id for c in conflicts],
                 }
+                if corrected_id is not None:
+                    audit_details["corrects"] = corrected_id
                 if guard_quarantined:
                     audit_details["margin_guard_quarantined"] = True
                     audit_details["margin_score"] = round(float(margin_score or 0.0), 4)
@@ -1059,4 +1094,5 @@ class IngestionService:
                 content_hash=content_hash,
                 dg_separated=dg_separated,
                 conflict_ids=tuple(c.conflict_id for c in conflicts),
+                corrected_episode_id=corrected_id,
             )

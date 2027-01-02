@@ -329,7 +329,8 @@ export function DashboardWindow({
                       {ep.sourceOrigin}
                     </td>
                     <td className="py-1 px-3 text-on-surface max-w-[260px] truncate" title={ep.summary}>
-                      {ep.summary}
+                      {ep.superseded && <span className="text-on-surface-variant">Nicht mehr gültig: </span>}
+                      <span className={ep.superseded ? 'line-through opacity-60' : undefined}>{ep.summary}</span>
                     </td>
                   </tr>
                 ))

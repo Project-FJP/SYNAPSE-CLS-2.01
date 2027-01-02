@@ -31,7 +31,7 @@ def session_context(db_path: Path) -> str:
             SELECT raw_summary_ref, tags_json, created_at FROM episodic_traces
             WHERE tenant_id = 'default' AND project_id = 'default' AND status = 'ACTIVE'
               AND trust_bucket <> 'UNVERIFIED_CHAT'
-              AND soft_deleted_at_iso IS NULL AND (expires_at_iso IS NULL OR expires_at_iso > ?)
+              AND superseded_at_iso IS NULL AND soft_deleted_at_iso IS NULL AND (expires_at_iso IS NULL OR expires_at_iso > ?)
             ORDER BY created_at DESC, rowid DESC
             """,
             (now,),

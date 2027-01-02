@@ -12,6 +12,7 @@ from synapse_cls.core.scope import (
     ScopeACL,
     ScopeContext,
 )
+from synapse_cls.core.services.corrections import CONFLICT_IS_CURRENT
 from synapse_cls.models import (
     AgentPolicy,
     AuditOperation,
@@ -548,10 +549,10 @@ class GovernanceService:
         with self._engine.storage.read_connection() as rconn:
             if state is not None:
                 rows = rconn.execute(
-                    """
+                    f"""
                     SELECT conflict_id, new_episode_id, existing_target_id,
                            conflict_reason, resolution_state, created_at
-                    FROM conflict_links WHERE resolution_state = ?
+                    FROM conflict_links c WHERE resolution_state = ? AND (resolution_state <> 'OPEN' OR {CONFLICT_IS_CURRENT})
                     ORDER BY created_at DESC LIMIT ?
                     """,
                     (state.value, limit),

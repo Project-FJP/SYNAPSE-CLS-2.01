@@ -122,6 +122,17 @@ class RememberRequest(BaseModel):
     valid_from_iso: str | None = None
     valid_to_iso: str | None = None
     redact_pii: bool | None = None
+    corrects: str | None = None
+
+
+class UndoCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str
+    episode_id: str
+    tenant_id: str = "default"
+    project_id: str = "default"
+    user_id: str = "default"
 
 
 class RecallRequest(BaseModel):
@@ -854,13 +865,32 @@ def create_app(
                 valid_from_iso=req.valid_from_iso,
                 valid_to_iso=req.valid_to_iso,
                 redact_pii=req.redact_pii,
+                corrects=req.corrects,
             )
         except RateLimitExceededError as exc:
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except GovernanceDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except EpisodeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except DuplicateEpisodeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/corrections/undo")
+    def undo_correction(req: UndoCorrectionRequest, synced_engine: SyncedEngine) -> dict[str, Any]:
+        scope = ScopeContext(
+            tenant_id=req.tenant_id, project_id=req.project_id, user_id=req.user_id, agent_id=req.agent_id
+        )
+        try:
+            return synced_engine.undo_correction(req.agent_id, req.episode_id, scope=scope)
+        except RateLimitExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        except GovernanceDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except EpisodeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
